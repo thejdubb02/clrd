@@ -220,7 +220,8 @@ class SyncClient(
                 val seq = o.optLong("seq", n.seq)
                 if (replaying) {
                     // Only the marks change: the earlier event in this replay still decides whether it rings.
-                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks) } ?: run { marks[n.id] = n }
+                    // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
+                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
                 } else {
                     store.apply(listOf(n), seq, quiet = true)
