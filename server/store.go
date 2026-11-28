@@ -108,6 +108,10 @@ CREATE TRIGGER IF NOT EXISTS drop_device_theme AFTER DELETE ON tokens
 BEGIN
   DELETE FROM settings WHERE key = 'theme:d:' || OLD.id;
 END;
+CREATE TRIGGER IF NOT EXISTS drop_device_appearance AFTER DELETE ON tokens
+BEGIN
+  DELETE FROM settings WHERE key = 'appearance:d:' || OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS topics (topic TEXT PRIMARY KEY, icon TEXT NOT NULL DEFAULT '',
 	checkin_ms INTEGER, checkin_at INTEGER, checkin_late INTEGER NOT NULL DEFAULT 0, device_actions INTEGER NOT NULL DEFAULT 0, approvals INTEGER NOT NULL DEFAULT 0);
 -- Format check findings a user dismissed, by topic, rule and sending token ("" for every one); rule "" turns the check off for the topic (#320).
