@@ -1,1 +1,1 @@
-- Android: a "seen by" mark that arrives during catch-up after the phone was offline is kept with the right sequence number, so it is not lost or replayed out of order. Before, a mark folded into a card during catch-up could be dropped by the next save.
+- Android: a "seen by" mark that arrives while the phone is offline stays on the card after it reconnects, even when the phone acted on that card offline. Before, the answer to the phone's own action could wipe the mark.
