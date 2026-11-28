@@ -609,6 +609,7 @@ var restTools = map[string]struct {
 	"dismiss":             {"POST", "/api/v1/notifications/{id}/dismiss", true},
 	"reopen":              {"POST", "/api/v1/notifications/{id}/reopen", true},
 	"clear":               {"POST", "/api/v1/notifications/clear", true},
+	"device_clears":       {"PUT", "/api/v1/devices/{id}/clears", false},
 	"silences":            {"GET", "/api/v1/silences", false},
 	"silence":             {"POST", "/api/v1/silences", false},
 	"end_silence":         {"DELETE", "/api/v1/silences/{id}", false},

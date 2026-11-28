@@ -568,6 +568,18 @@
   }
  },
  {
+  "name": "device_clears",
+  "description": "Set whether a device's clears reach every device (everywhere true, the default) or hide the notification on that device only (false). Needs a token whose approve is allowed and that is on every topic; request_approve asks for that.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {"type": "string", "description": "Device id from devices, or this for the calling device"},
+    "everywhere": {"type": "boolean"}
+   },
+   "required": ["id", "everywhere"]
+  }
+ },
+ {
   "description": "Recent links, sign-ins and unlinks of those devices, newest first, with the device that did each.",
   "inputSchema": {
    "properties": {},
