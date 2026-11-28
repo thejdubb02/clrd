@@ -262,12 +262,12 @@ fn link_sign_in_unlink() {
     device.list_open().unwrap();
 
     // The window's session is its own token, not the device's.
-    let before = device.session("test desktop", None).unwrap();
+    let before = device.session("test desktop", None, "").unwrap();
     assert!(before.starts_with("clrd_session=") && before.contains("HttpOnly"));
     assert!(!before.contains(&token));
     assert_eq!(window(&before), 200);
     // The app opening its window again: the new session replaces the old.
-    let first = device.session("test desktop", Some(&before)).unwrap();
+    let first = device.session("test desktop", Some(&before), "").unwrap();
     assert_eq!(window(&first), 200);
     assert_eq!(window(&before), 401);
     assert!(device.version().is_some());
@@ -277,12 +277,12 @@ fn link_sign_in_unlink() {
     device.list_open().unwrap();
 
     // Unlinking ends the device's token and the window session under it.
-    let second = device.session("test desktop", None).unwrap();
+    let second = device.session("test desktop", None, "").unwrap();
     assert_eq!(window(&second), 200);
     device.unlink().unwrap();
     assert_eq!(window(&second), 401);
     assert!(device.list_open().is_err());
-    assert!(device.session("test desktop", None).is_err());
+    assert!(device.session("test desktop", None, "").is_err());
 }
 
 /// Linking this computer again replaces its row instead of adding one, and
