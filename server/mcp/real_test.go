@@ -161,7 +161,9 @@ func TestSetupToolsAgainstRealServer(t *testing.T) {
 		t.Fatalf("denied admin made an allowed token: %v %s", isErr, text)
 	}
 	ok("devices", nil, `"approve":"allowed"`, `"clears_everywhere":true`)
-	ok("device_clears", map[string]any{"id": "this", "everywhere": false}, `"clears_everywhere":false`)
+	if d := ok("device_clears", map[string]any{"id": "this", "everywhere": false}, `"clears_everywhere":false`); d["this"] != true || d["name"] != "agent" {
+		t.Fatalf("this changed another device: %v", d)
+	}
 	ok("devices", nil, `"clears_everywhere":false`)
 	if text, isErr := tool(admin, "device_clears", map[string]any{"id": "this"}); !isErr || !strings.Contains(text, "400") {
 		t.Fatalf("device_clears without everywhere: %v %s", isErr, text)
