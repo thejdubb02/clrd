@@ -44,3 +44,19 @@ func TestDeviceAppearance(t *testing.T) {
 		t.Fatalf("appearance after unlink: %d rows, %v", count, err)
 	}
 }
+
+func TestDeviceAppearanceAfterSigningInAgain(t *testing.T) {
+	s, ts, _ := newTest(t)
+	owner := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
+	oldID, old := browserIn(t, s, ts, owner, installA)
+	if code, out := call(t, ts, "PUT", "/api/v1/devices/this", old.Value, map[string]any{"appearance": "dark"}); code != 200 || out["appearance"] != "dark" {
+		t.Fatalf("set appearance: %d %v", code, out)
+	}
+	code, device, current := signIn(t, ts, `{"token":"`+owner+`","install":"`+installA+`"}`, firefoxLinux, old)
+	if code != 200 || current == nil || device["id"] == oldID {
+		t.Fatalf("replace browser session: %d %v", code, device)
+	}
+	if code, out := call(t, ts, "GET", "/api/v1/settings", current.Value, nil); code != 200 || out["appearance"] != "dark" {
+		t.Fatalf("replacement lost the appearance: %d %v", code, out)
+	}
+}
