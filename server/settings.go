@@ -313,6 +313,9 @@ func (s *Server) Settings(ctx context.Context, tok *Token) (Settings, error) {
 	if err == nil {
 		err = settingJSON(ctx, s.db, "theme:d:"+tok.ID, &st.DeviceTheme)
 	}
+	if err == nil {
+		err = settingJSON(ctx, s.db, "appearance:d:"+tok.ID, &st.Appearance)
+	}
 	return st, err
 }
 

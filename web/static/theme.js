@@ -2,6 +2,12 @@
 (() => {
   const sys = matchMedia('(prefers-color-scheme: dark)');
   const root = document.documentElement;
+  const initial = JSON.parse(document.currentScript.dataset.palette || '{}');
+  const localAppearance = () => {
+    try { return localStorage.getItem('clrd.theme') || 'system'; } catch { return 'system'; }
+  };
+  let appearance, pendingAppearance;
+  const mode = () => pendingAppearance || appearance || localAppearance();
   const keys = ['bg', 'card', 'text', 'clear', 'urgent', 'snooze'];
   const colors = (...values) => Object.fromEntries(keys.map((k, i) => [k, values[i]]));
   const contrastThemes = [
@@ -72,9 +78,8 @@
     }
   }
   function apply() {
-    let pick = null;
-    try { pick = localStorage.getItem('clrd.theme'); } catch {}
-    let dark = pick ? pick === 'dark' : sys.matches;
+    const pick = mode();
+    let dark = pick === 'system' ? sys.matches : pick === 'dark';
     const override = shown?.device_theme;
     const choice = override === 'custom' && !shown.theme_colors ? shown.theme : override || shown?.theme;
     let palette;
@@ -91,11 +96,52 @@
     paint(palette, choice === 'high-contrast');
     for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = palette?.bg || (dark ? '#0F1114' : '#F5F3EE');
   }
-  const initial = JSON.parse(document.currentScript.dataset.palette || '{}');
+  function setAppearance(value) {
+    if (!['system', 'light', 'dark'].includes(value)) return;
+    appearance = value;
+    // Keep public pages and the desktop window in sync with the inbox.
+    try {
+      if (value === 'system') localStorage.removeItem('clrd.theme');
+      else localStorage.setItem('clrd.theme', value);
+    } catch {}
+    apply();
+  }
+  function bindAppearance(select, fetch) {
+    let custom = false;
+    const render = () => {
+      if (!select) return;
+      select.value = mode();
+      select.disabled = custom || !!pendingAppearance;
+    };
+    if (select) {
+      const status = document.querySelector('[data-appearance-status]');
+      select.addEventListener('change', async () => {
+        pendingAppearance = select.value;
+        render();
+        apply();
+        status.textContent = '';
+        const r = await fetch('/api/v1/devices/this', { method: 'PUT',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appearance: pendingAppearance }) }).catch(() => null);
+        const saved = r?.ok && await r.json().catch(() => null);
+        pendingAppearance = undefined;
+        if (saved?.appearance) setAppearance(saved.appearance);
+        else apply();
+        status.textContent = saved?.appearance ? 'Appearance saved.' : 'Could not save appearance. Try again.';
+        render();
+      });
+      addEventListener('storage', e => { if (e.key === 'clrd.theme') render(); });
+      render();
+    }
+    return {
+      sync(value) { setAppearance(value); render(); },
+      custom(value) { custom = value; render(); },
+    };
+  }
   shown = initial;
-  apply();
+  if (initial.appearance) setAppearance(initial.appearance);
+  else apply();
   sys.addEventListener('change', apply);
   addEventListener('storage', e => { if (e.key === 'clrd.theme') apply(); });
   window.clrdTheme = apply;
-  window.clrdPalette = { initial, starter, validate, show: st => { shown = st; apply(); } };
+  window.clrdPalette = { initial, starter, validate, bindAppearance, show: st => { shown = st; apply(); } };
 })();
