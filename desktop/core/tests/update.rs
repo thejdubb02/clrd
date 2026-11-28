@@ -286,6 +286,17 @@ fn the_same_or_an_older_version_is_not_downloaded() {
     assert!(!kept(&updater).exists());
 }
 
+/// GitHub answers 404 for the newest release's feed while no release exists:
+/// that is nothing new, not a fault. A server that fails is still one.
+#[test]
+fn no_release_yet_is_up_to_date() {
+    let server = Server::start();
+    let updater = server.updater("no-release");
+    assert!(matches!(updater.check(), Ok(None)), "{:?}", updater.check());
+    server.serve("/feed", 500, "");
+    assert!(updater.check().is_err());
+}
+
 /// Each of these has to be refused with nothing kept to run.
 fn refused(name: &str, version: &str, signature: &str, package: &[u8]) -> Vec<String> {
     let server = Server::start();

@@ -1,0 +1,1 @@
+- Desktop (Windows): while no release has been published, Check for updates says clrd is up to date instead of showing an error (#719).
