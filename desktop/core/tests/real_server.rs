@@ -165,16 +165,18 @@ fn window(base: &str, cookie: &str) -> u16 {
         .as_u16()
 }
 
-/// The window's own device as the server keeps it: GET, or PUT `body` first.
+/// The window's own device: PUT `body` on it, or with none read the
+/// settings, which carry what was set on the calling device.
 fn this_device(base: &str, cookie: &str, body: Option<Value>) -> Value {
     let pair = cookie.split(';').next().unwrap();
-    let url = format!("{base}/api/v1/devices/this");
     let mut res = match body {
-        Some(b) => ureq::put(&url)
+        Some(b) => ureq::put(format!("{base}/api/v1/devices/this"))
             .header("Cookie", pair)
             .header("Origin", base)
             .send_json(b),
-        None => ureq::get(&url).header("Cookie", pair).call(),
+        None => ureq::get(format!("{base}/api/v1/settings"))
+            .header("Cookie", pair)
+            .call(),
     }
     .unwrap();
     res.body_mut().read_json().unwrap()
