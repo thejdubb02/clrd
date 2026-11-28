@@ -335,7 +335,7 @@ fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit =
                 api.post("/api/v1/notifications/clear", body.toString())
                 true
             } catch (e: HttpError) {
-                if (!e.isPermanent) throw e
+                if (!e.dropsAction) throw e
                 false // refused as a batch: sent one by one below
             }
             if (sent) { run.forEach(store::removePending); continue } // the server's events bring the rows themselves
@@ -364,11 +364,12 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
             }
         }
     } catch (e: HttpError) {
-        if (!e.isPermanent) throw e
+        if (!e.dropsAction) throw e
         changed = false
+        val denied = if (e.reason == "approve_denied" || e.reason == "own_request") e.reason else "forbidden" // forbidden: this token may not
         // A refused tap is still the person's own: the row goes back quietly, with a message saying why.
-        if (p.action == "reply" && e.code in setOf(400, 403, 409)) { if (!p.told) store.replyOutcome(p, when (e.code) { 409 -> "conflict"; 400 -> "bad_request"; else -> e.reason }) }
-        else mine = false
+        if (p.action == "reply" && e.code in setOf(400, 403, 409)) { if (!p.told) store.replyOutcome(p, when (e.code) { 409 -> "conflict"; 400 -> "bad_request"; else -> denied }) }
+        else { mine = false; if (e.code == 403 && !p.told) store.replyOutcome(p, denied) }
         // Refused for good (409: it changed since the tap; 404: gone). The row shows our local guess,
         // so take the server's current row instead. A fetch that may work later throws and keeps the
         // action queued: the event that changed the row may already be behind the cursor.

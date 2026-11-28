@@ -19,6 +19,9 @@ class HttpError(val code: Int, msg: String, val retryAfterMs: Long? = null, val 
 
     /** 4xx other than auth and rate limit means the request itself is wrong (gone, already final): retrying will not help. */
     val isPermanent get() = code in 400..499 && !isAuth && code != 408 && code != 429
+
+    /** For a queued action, a 403 means this token may not do it (a 401 is the failed sign-in): drop it, never hold the queue. */
+    val dropsAction get() = isPermanent || code == 403
 }
 
 /** `Retry-After` in seconds, at most an hour. The rare HTTP-date form counts as absent. */
