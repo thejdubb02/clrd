@@ -214,6 +214,9 @@ its signature and `latest.json` as a workflow file for a few days. It
 publishes nothing. None of these are set yet, so a run by hand stops with an
 error.
 
+- Until the first release exists, GitHub answers the feed address with 404.
+  The app reads that as "up to date" and says nothing; any other failure of
+  the update server is still shown when Check for updates is pressed.
 - The app asks at start and every six hours. A newer installer is kept and
   run only when its signature verifies against the key in the build and was
   made for the very version the feed names, so a feed cannot pass an old
