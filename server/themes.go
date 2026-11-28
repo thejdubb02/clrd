@@ -25,6 +25,7 @@ type ThemeSettings struct {
 	Theme       string       `json:"theme,omitempty"`
 	ThemeColors *ThemeColors `json:"theme_colors,omitempty"`
 	DeviceTheme string       `json:"device_theme,omitempty"`
+	Appearance  string       `json:"appearance,omitempty"`
 }
 
 // ownerDisplay contains the settings shared by an owner's devices.
@@ -144,12 +145,15 @@ func saveOwnerDisplay(ctx context.Context, tx *sql.Tx, tok *Token, p SettingsPat
 	return putSettingJSON(ctx, tx, key, st)
 }
 
-func (s *Server) setDeviceTheme(ctx context.Context, tok *Token, id, theme string) (LinkedDevice, error) {
+func (s *Server) setDeviceDisplay(ctx context.Context, tok *Token, id string, theme, appearance *string) (LinkedDevice, error) {
 	if err := tok.need(ScopeRead, ""); err != nil {
 		return LinkedDevice{}, err
 	}
-	if theme != "" && !validTheme(theme) {
+	if theme != nil && *theme != "" && !validTheme(*theme) {
 		return LinkedDevice{}, errf(400, "bad_request", "device theme must be empty, default, high-contrast, midnight or custom")
+	}
+	if appearance != nil && *appearance != "system" && *appearance != "light" && *appearance != "dark" {
+		return LinkedDevice{}, errf(400, "bad_request", "appearance must be system, light or dark")
 	}
 	if id == "this" {
 		id = tok.ID
@@ -158,23 +162,27 @@ func (s *Server) setDeviceTheme(ctx context.Context, tok *Token, id, theme strin
 	if tx != nil {
 		defer tx.Rollback()
 	}
-	if err == nil && theme == "custom" {
+	if err == nil && theme != nil && *theme == "custom" {
 		var st ownerDisplay
 		st, err = readOwnerDisplay(ctx, tx, id)
 		if err == nil && st.ThemeColors == nil {
 			err = errf(400, "bad_request", "custom needs the device owner's theme_colors")
 		}
 	}
-	if err == nil {
-		d.Theme = theme
-		if theme == "" {
+	if err == nil && theme != nil {
+		d.Theme = *theme
+		if d.Theme == "" {
 			_, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", "theme:d:"+id)
 		} else {
-			err = putSettingJSON(ctx, tx, "theme:d:"+id, theme)
+			err = putSettingJSON(ctx, tx, "theme:d:"+id, d.Theme)
 		}
-		if err == nil {
-			err = tx.Commit()
-		}
+	}
+	if err == nil && appearance != nil {
+		d.Appearance = *appearance
+		err = putSettingJSON(ctx, tx, "appearance:d:"+id, d.Appearance)
+	}
+	if err == nil {
+		err = tx.Commit()
 	}
 	s.mu.Unlock()
 	if err == nil {
