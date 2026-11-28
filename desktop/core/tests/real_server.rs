@@ -204,8 +204,10 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     let made = as_browser(&base, &browser, "POST", "/api/v1/link");
     let url = made["url"].as_str().unwrap();
     let code = link::parse(url).unwrap().code;
-    // The server is on this computer, so plain http needs no yes.
-    assert_eq!(device.start(url, false, ""), Ok(true));
+    // The server is on this computer, so plain http needs no yes. The app
+    // links and signs its window in with the same install id, as it does.
+    const INSTALL: &str = "computer-0123456789ab";
+    assert_eq!(device.start(url, false, INSTALL), Ok(true));
     let seen = as_browser(&base, &browser, "GET", &format!("/api/v1/link/{code}"));
     assert_eq!(seen["check"], device.view().check.as_str());
     assert_eq!(device.poll(), None, "not approved yet");
@@ -232,8 +234,8 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     assert_eq!(device.view().check, "");
     Server::new(&base, &linked.token).list_open().unwrap();
 
-    // Dark picked in the window survives a restart of the app (#583).
-    const INSTALL: &str = "computer-0123456789ab";
+    // Dark picked in the window survives a restart of the app (#583), and
+    // the shared install id never drops the linked device itself.
     let first = device.session(INSTALL).unwrap();
     let picked = this_device(
         &base,
@@ -245,6 +247,7 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     assert_eq!(window(&base, &first), 401, "replaced, not piled up");
     assert_eq!(window(&base, &second), 200);
     assert_eq!(this_device(&base, &second, None)["appearance"], "dark");
+    Server::new(&base, &linked.token).list_open().unwrap();
     assert!(!on_disk(&home, linked.token.as_bytes()));
 
     device.unlink();
