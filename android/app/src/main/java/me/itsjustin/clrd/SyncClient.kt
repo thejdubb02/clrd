@@ -280,6 +280,7 @@ class SyncClient(
         ws = null
         try {
             val (open, seq, epoch) = api.listOpen()
+            if (stopped) return // a restart while the list was on its way: the new client may have saved newer rows since
             store.replaceAll(open, seq, epoch)
         } catch (e: IOException) {
             return fail(e)
