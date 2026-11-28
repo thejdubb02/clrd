@@ -215,8 +215,8 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     assert_eq!(device.view().check, "");
     Server::new(&base, &linked.token).list_open().unwrap();
 
-    let first = device.session().unwrap();
-    let second = device.session().unwrap();
+    let first = device.session("").unwrap();
+    let second = device.session("").unwrap();
     assert_eq!(window(&base, &first), 401, "replaced, not piled up");
     assert_eq!(window(&base, &second), 200);
     assert!(!on_disk(&home, linked.token.as_bytes()));
