@@ -73,6 +73,7 @@ class SyncClientTest {
                     request.method == "GET" && path.startsWith("/api/v1/notifications/") -> {
                         gets += path
                         if (gets.size <= getFails) return MockResponse().setResponseCode(503)
+                        if (path.contains("noread")) return MockResponse().setResponseCode(403).setBody("""{"error":"token may not read","code":"forbidden"}""")
                         current(path.substringAfterLast('/'))?.let { MockResponse().setBody(it) }
                             ?: MockResponse().setResponseCode(404).setBody("""{"error":"not found"}""")
                     }
@@ -370,6 +371,15 @@ class SyncClientTest {
         assertEquals(listOf("forbidden"), store.outcomes)
         assertEquals("active", store.rows["noact"]!!.state)
         assertTrue(posts.any { it.contains("next") })
+    }
+
+    /** The card cannot be read back either: the refused Clear is still dropped, so the queue behind it moves on. */
+    @Test fun aRefusedClearWhoseCardCannotBeReadIsStillDropped() {
+        store.rows["noact-noread"] = notif("noact-noread", "dismissed", 4)
+        store.queue += Pending(1, "noact-noread", "dismiss", """{"seq":4}""")
+        flushPending(store, Api(http, server.url("/").toString().trimEnd('/'), "tok"))
+        assertEquals(emptyList<Pending>(), store.queue)
+        assertEquals(listOf("forbidden"), store.outcomes)
     }
 
     @Test fun aRefusedTypedAnswerSaysWhyQuietly() { // #153: a 400 is about the text, so it says so and never rings

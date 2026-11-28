@@ -360,7 +360,7 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
                 store.apply(listOf(Notif.fromJson(JSONObject(body))), 0, quiet = true)
                 if (!p.told) store.replyOutcome(p, "confirm")
                 changed = false // the question waits for the confirm, so the row fetched below is not our change
-                try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.isPermanent) throw g; null }
+                try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
             }
         }
     } catch (e: HttpError) {
@@ -373,7 +373,7 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
         // Refused for good (409: it changed since the tap; 404: gone). The row shows our local guess,
         // so take the server's current row instead. A fetch that may work later throws and keeps the
         // action queued: the event that changed the row may already be behind the cursor.
-        try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.isPermanent) throw g; null }
+        try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
     }
     answer?.let { runCatching { Notif.fromJson(JSONObject(it)) }.getOrNull() }?.let { store.apply(listOf(it), 0, quiet = mine, answer = changed) }
     store.removePending(p)
