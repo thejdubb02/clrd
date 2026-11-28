@@ -165,6 +165,21 @@ fn window(base: &str, cookie: &str) -> u16 {
         .as_u16()
 }
 
+/// The window's own device as the server keeps it: GET, or PUT `body` first.
+fn this_device(base: &str, cookie: &str, body: Option<Value>) -> Value {
+    let pair = cookie.split(';').next().unwrap();
+    let url = format!("{base}/api/v1/devices/this");
+    let mut res = match body {
+        Some(b) => ureq::put(&url)
+            .header("Cookie", pair)
+            .header("Origin", base)
+            .send_json(b),
+        None => ureq::get(&url).header("Cookie", pair).call(),
+    }
+    .unwrap();
+    res.body_mut().read_json().unwrap()
+}
+
 /// The same as the app does it: the link screen's steps, with the token in
 /// a real keyring from the moment it exists.
 #[cfg(target_os = "linux")]
@@ -215,10 +230,19 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     assert_eq!(device.view().check, "");
     Server::new(&base, &linked.token).list_open().unwrap();
 
-    let first = device.session("").unwrap();
-    let second = device.session("").unwrap();
+    // Dark picked in the window survives a restart of the app (#583).
+    const INSTALL: &str = "computer-0123456789ab";
+    let first = device.session(INSTALL).unwrap();
+    let picked = this_device(
+        &base,
+        &first,
+        Some(serde_json::json!({"appearance": "dark"})),
+    );
+    assert_eq!(picked["appearance"], "dark");
+    let second = device.session(INSTALL).unwrap();
     assert_eq!(window(&base, &first), 401, "replaced, not piled up");
     assert_eq!(window(&base, &second), 200);
+    assert_eq!(this_device(&base, &second, None)["appearance"], "dark");
     assert!(!on_disk(&home, linked.token.as_bytes()));
 
     device.unlink();

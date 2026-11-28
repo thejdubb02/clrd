@@ -68,8 +68,8 @@ which has no toasts, only the refusal was seen: showing one fails cleanly.
   the server's host only. It has no expiry, so the web view keeps it in
   memory and does not write it to disk; the app asks for a new one at each
   start. It asks with this computer's install id, so the server keeps the
-  window as the same device: a theme picked for this device in the window
-  stays picked after a restart.
+  window as the same device: a theme or an Appearance (Light, Dark or
+  System) picked for this device in the window stays picked after a restart.
 - The token stays in the OS keychain (Secret Service on Linux, Credential
   Manager on Windows) and in the core's memory. It is sent only as an
   `Authorization` header on API calls.
