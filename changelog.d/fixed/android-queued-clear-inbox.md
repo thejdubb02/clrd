@@ -1,0 +1,1 @@
+- Android: a card cleared or snoozed while the phone is offline stays out of the inbox when another device changes it before the phone reconnects (for example, someone marks it seen). Before, the newer change brought the card back until the queued clear reached the server.
