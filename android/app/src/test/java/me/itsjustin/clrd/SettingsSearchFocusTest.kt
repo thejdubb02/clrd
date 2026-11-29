@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -62,6 +63,14 @@ class SettingsSearchFocusTest {
         rule.setContent { SettingsScreen(app, null, 0) {} }
         search.performTouchInput { click() }
         rule.waitForIdle()
+        assertTrue(keyboard)
+    }
+
+    @Test fun aScreenReaderTapOpensTheKeyboard() {
+        rule.setContent { SettingsScreen(app, null, 0) {} }
+        search.performClick() // the accessibility click action, as TalkBack sends it
+        rule.waitForIdle()
+        search.assertIsFocused()
         assertTrue(keyboard)
     }
 
