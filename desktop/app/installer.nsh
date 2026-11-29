@@ -23,8 +23,22 @@
   WriteRegStr HKCU "Software\Classes\clrd\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 !macroend
 
+; Settings and the web view's files stay after a removal unless asked:
+; "Delete the application data" in the uninstaller, or /DELETEAPPDATA for a
+; silent one. Tauri's own uninstaller only takes that flag from a newer
+; version than ours, so it is read here too (same name, same folders).
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     DeleteRegKey HKCU "Software\Classes\clrd"
+    ${GetOptions} $CMDLINE "/DELETEAPPDATA" $R0
+    ; The flag alone: GetOptions also matches /DELETEAPPDATA=0 and the like.
+    ${IfNot} ${Errors}
+    ${AndIf} $R0 == ""
+      SetShellVarContext current
+      RmDir /r "$APPDATA\${BUNDLEID}"
+      RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+      DeleteRegKey HKCU "Software\${MANUFACTURER}\${PRODUCTNAME}"
+      DeleteRegKey /ifempty HKCU "Software\${MANUFACTURER}"
+    ${EndIf}
   ${EndIf}
 !macroend
