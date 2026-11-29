@@ -169,6 +169,13 @@ skipped with the file there and removed with the app. Windows starting clrd
 from it, and the Startup switch holding after a newer installer, have not
 been seen on a Windows computer.
 
+Removing clrd keeps its settings and the web view's files, in
+`%APPDATA%\org.clrd.desktop` and `%LOCALAPPDATA%\org.clrd.desktop`, so a
+reinstall starts where it left off. Tick "Delete the application data" in
+the uninstaller, or run it silently as `uninstall.exe /S /DELETEAPPDATA`, to
+remove those folders and clrd's registry key too. The token is in Windows
+Credential Manager, and the app removes it when you unlink this computer.
+
 ## Updates on Windows
 
 Official builds will take updates from this repo's GitHub Releases: the feed
