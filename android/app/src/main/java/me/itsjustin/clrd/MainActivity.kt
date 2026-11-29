@@ -413,6 +413,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
     var topic by rememberSaveable { mutableStateOf<String?>(null) }
     var unfolded by rememberSaveable { mutableStateOf(setOf<String>()) } // stacks opened in the list
     var sending by rememberSaveable { mutableStateOf(false) } // the Send box (#150)
+    val configured = app.saved.collectAsState().value.let { app.configured } // a link while the Inbox is open shows Send (#1002)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val dao = app.db.dao()
@@ -480,7 +481,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         containerColor = b.paper,
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == Tab.Inbox && app.configured) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
+            if (tab == Tab.Inbox && configured) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
                 Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_title))
             }
         },
@@ -639,9 +640,11 @@ private fun Header(app: App) {
 @Composable
 private fun SyncState(a: Account) {
     val b = LocalBrand.current
-    val status by a.status.collectAsState()
+    // Both read now, not in the when: "Not set up" never reads the status, and a link or removal is seen by its save (#1002).
+    val status = a.status.collectAsState().value
+    val configured = App.of(LocalContext.current).saved.collectAsState().value.let { a.configured }
     val (dot, label) = when {
-        !a.configured -> b.slate to R.string.status_not_set_up
+        !configured -> b.slate to R.string.status_not_set_up
         status == SyncClient.Status.CONNECTED -> b.clear to R.string.status_in_sync
         status == SyncClient.Status.CONNECTING -> b.snooze to R.string.status_connecting
         status == SyncClient.Status.AUTH_FAILED -> b.signal to R.string.status_token_rejected

@@ -134,7 +134,7 @@ class App : Application() {
         if (d.optBoolean("this") && a.creds() == creds) removeAccount(a.id)
     }
 
-    private fun removing() =prefs.getString("removing", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+    private fun removing() = prefs.getString("removing", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
 
     /** A removed server's file, database and tray entries go, then its marker. Call on [io]. */
     private fun purge(a: Account) {
