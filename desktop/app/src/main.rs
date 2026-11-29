@@ -285,7 +285,10 @@ fn open_main(app: &AppHandle) {
         if raise(&app, "main") {
             return;
         }
-        let made = match (shell.device.linked(), shell.device.session()) {
+        let made = match (
+            shell.device.linked(),
+            shell.device.session(&install_id(&app)),
+        ) {
             (Some(linked), Ok(cookie)) => make_main(&app, &linked.base, cookie),
             (Some(linked), Err(Error::Retry(..))) => Err(format!(
                 "Could not reach {}. Open clrd again in a moment.",
@@ -571,15 +574,19 @@ fn set_close_clears(app: AppHandle, on: bool) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn start(app: AppHandle, link: String, plain_ok: bool) -> Result<bool, String> {
-    // The local folder, not the roaming one: two computers on one roaming
-    // Windows profile are two devices.
-    let install = app
-        .path()
-        .app_local_data_dir()
-        .map(|dir| clrd_core::link::install_id(&dir));
     app.state::<Shell>()
         .device
-        .start(&link, plain_ok, &install.unwrap_or_default())
+        .start(&link, plain_ok, &install_id(&app))
+}
+
+/// This computer's id, so the server knows the device and the window again
+/// after a restart. The local folder, not the roaming one: two computers on
+/// one roaming Windows profile are two devices.
+fn install_id(app: &AppHandle) -> String {
+    app.path()
+        .app_local_data_dir()
+        .map(|dir| clrd_core::link::install_id(&dir))
+        .unwrap_or_default()
 }
 
 #[tauri::command(async)]

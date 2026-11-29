@@ -123,14 +123,20 @@ impl Server {
     /// `old` is the header a previous call returned, if one is kept: the
     /// server ends that session as it makes the new one, so a restart
     /// replaces the window's session instead of piling up another.
-    pub fn session(&self, name: &str, old: Option<&str>) -> Result<String, Error> {
+    ///
+    /// `install` is this computer's id: with it the server treats the new
+    /// session as the same device as the last one and keeps what was set on
+    /// it, such as its theme and appearance (#583). The server ignores an
+    /// empty one.
+    pub fn session(&self, name: &str, old: Option<&str>, install: &str) -> Result<String, Error> {
         let token = self.bearer.strip_prefix("Bearer ").unwrap_or_default();
         let mut req = self.http.post(format!("{}/api/v1/session", self.base));
         if let Some(pair) = old.and_then(|c| c.split(';').next()) {
             req = req.header("Cookie", pair);
         }
-        let res =
-            Self::checked(req.send_json(serde_json::json!({ "token": token, "name": name })))?;
+        let res = Self::checked(
+            req.send_json(serde_json::json!({ "token": token, "name": name, "install": install })),
+        )?;
         res.headers()
             .get_all("set-cookie")
             .iter()

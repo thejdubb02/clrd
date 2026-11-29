@@ -271,22 +271,24 @@ impl Device {
     /// A fresh session for the app's window, as the `Set-Cookie` header the
     /// server sent. It replaces the one from the last time on the server and
     /// in the keychain, so there is one window session per computer however
-    /// often the app restarts.
-    pub fn session(&self) -> Result<String, Error> {
+    /// often the app restarts. `install` is this computer's id from
+    /// [`link::install_id`].
+    pub fn session(&self, install: &str) -> Result<String, Error> {
         let _one = self.one.lock().unwrap();
         let Some(mut linked) = self.linked() else {
             return Err(Error::Auth);
         };
         let old = (!linked.session.is_empty()).then_some(linked.session.as_str());
-        let cookie = match Server::new(&linked.base, &linked.token).session(&self.name, old) {
-            Ok(cookie) => cookie,
-            Err(e) => {
-                if matches!(e, Error::Auth) {
-                    self.set_refused();
+        let cookie =
+            match Server::new(&linked.base, &linked.token).session(&self.name, old, install) {
+                Ok(cookie) => cookie,
+                Err(e) => {
+                    if matches!(e, Error::Auth) {
+                        self.set_refused();
+                    }
+                    return Err(e);
                 }
-                return Err(e);
-            }
-        };
+            };
         linked.session = cookie.clone();
         let mut i = self.inner.lock().unwrap();
         // Unlinked while the server answered: the new session died with the
