@@ -128,9 +128,10 @@ class App : Application() {
      * Unlinks device [d] on server [a]. This phone unlinking itself then signs out here too, as removing the server
      * does: its token, tray entries and connection go (#1004). Throws if the server refused. Call on [io].
      */
-    fun unlink(a: Account, d: org.json.JSONObject) {
-        a.api().delete(unlinkPath(d))
-        if (d.optBoolean("this")) removeAccount(a.id)
+    fun unlink(a: Account, d: org.json.JSONObject, creds: Pair<String, String> = a.creds()) {
+        Api(a.http, creds.first, creds.second).delete(unlinkPath(d))
+        // A sign-in saved while the unlink was queued is another token: it stays (#1004).
+        if (d.optBoolean("this") && a.creds() == creds) removeAccount(a.id)
     }
 
     private fun removing() =prefs.getString("removing", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }

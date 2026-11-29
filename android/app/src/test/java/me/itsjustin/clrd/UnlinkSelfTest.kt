@@ -67,6 +67,16 @@ class UnlinkSelfTest {
         assertTrue(shadowOf(nm).getNotification("a", 0) != null)
     }
 
+    @Test fun aSignInSavedWhileQueuedIsNeitherRevokedNorRemoved() {
+        server.enqueue(MockResponse().setResponseCode(204))
+        val tapped = app.account.creds()
+        app.io.submit { app.saveServer(server.url("/").toString(), "newer") }.get(10, TimeUnit.SECONDS)
+        app.io.submit { app.unlink(app.account, JSONObject().put("this", true), tapped) }.get(10, TimeUnit.SECONDS)
+        drain()
+        assertEquals("Bearer tok", server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Authorization"))
+        assertEquals("newer", app.token)
+    }
+
     @Test fun aFailedUnlinkKeepsThisPhoneSignedIn() {
         server.enqueue(MockResponse().setResponseCode(503))
         val failed = app.io.submit(java.util.concurrent.Callable { runCatching { app.unlink(app.account, JSONObject().put("this", true)) }.exceptionOrNull() }).get(10, TimeUnit.SECONDS)

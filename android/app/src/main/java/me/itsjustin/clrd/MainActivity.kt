@@ -1414,8 +1414,9 @@ private fun DeviceSettings(app: App, resumes: Int) {
                 TextButton(onClick = {
                     unlink = null
                     val a = app.shown.value
+                    val creds = a.creds() // the token this dialog was about, not one saved after the tap
                     app.io.execute {
-                        error = runCatching { app.unlink(a, d) }
+                        error = runCatching { app.unlink(a, d, creds) }
                             .exceptionOrNull()?.let { ctx.getString(R.string.device_unlink_failed, it.message) }
                         reload++
                     }
