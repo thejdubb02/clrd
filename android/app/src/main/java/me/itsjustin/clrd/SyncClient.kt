@@ -91,6 +91,7 @@ class SyncClient(
     private var gen = 0 // bumps on every new socket; callbacks from an old one are ignored
     private var attempt = 0
     @Volatile private var stopped = false
+    private val saveLock = Any() // held from the stopped check to the end of each socket save; see [saved]
     private var retryTask: ScheduledFuture<*>? = null
     private val sender = Executors.newSingleThreadExecutor() // sends queued actions, in order
     private var flushRetry: ScheduledFuture<*>? = null // touched only on [sender]
@@ -115,7 +116,9 @@ class SyncClient(
 
     /** Safe to call more than once, from any thread. */
     fun stop() {
-        stopped = true // set here, not on the thread, so nothing queued after this call can send
+        // Set here, not on the thread, so nothing queued after this call can send. The lock waits
+        // out a save already past its check, so none lands after a new client has started.
+        synchronized(saveLock) { stopped = true }
         runCatching { exec.execute { gen++; ws?.close(1000, null); ws = null } }
         exec.shutdown()
         sender.shutdown()
@@ -193,6 +196,9 @@ class SyncClient(
         post { if (myGen == gen && !stopped) f() }
     }
 
+    /** Runs a save only while this client is not stopped: a restart's new client may already have saved newer rows. */
+    private inline fun saved(f: () -> Unit) = synchronized(saveLock) { if (!stopped) f() }
+
     private fun handle(text: String) {
         val o = JSONObject(text)
         when (o.optString("type")) {
@@ -211,8 +217,10 @@ class SyncClient(
                     if (buffer.size >= 500) applyBuffer(quiet = true) // a later event in the replay may still clear these
                 } else {
                     val type = o.optString("type")
-                    store.live(listOf(n), type == "created" || type == "repeat" || o.optString("via") == "snooze_end")
-                    store.apply(listOf(n), seq, again = type == "repeat") // a missed repeat in a replay does not ring
+                    saved {
+                        store.live(listOf(n), type == "created" || type == "repeat" || o.optString("via") == "snooze_end")
+                        store.apply(listOf(n), seq, again = type == "repeat") // a missed repeat in a replay does not ring
+                    }
                 }
             }
             "mark" -> { // someone saw or actioned it: the card updates quietly and a card hidden on this phone stays hidden
@@ -224,7 +232,7 @@ class SyncClient(
                     buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
                 } else {
-                    store.apply(listOf(n), seq, quiet = true)
+                    saved { store.apply(listOf(n), seq, quiet = true) }
                 }
             }
             "ready" -> {
@@ -256,12 +264,12 @@ class SyncClient(
         onStatus(Status.CONNECTED)
     }
 
-    private fun applyBuffer(quiet: Boolean = false) {
+    private fun applyBuffer(quiet: Boolean = false) = saved {
         if (marks.isNotEmpty()) { // before the buffer, which holds newer copies of the same cards
             store.apply(marks.values.toList(), 0, quiet = true) // 0: the cursor moves with the buffer
             marks.clear()
         }
-        if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return
+        if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
         store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap())
         if (quiet && buffer.isNotEmpty()) replayQuiet = true
         buffer.clear()
@@ -281,7 +289,10 @@ class SyncClient(
         ws = null
         try {
             val (open, seq, epoch) = api.listOpen()
-            store.replaceAll(open, seq, epoch)
+            synchronized(saveLock) {
+                if (stopped) return // a restart while the list was on its way: the new client may have saved newer rows since
+                store.replaceAll(open, seq, epoch)
+            }
         } catch (e: IOException) {
             return fail(e)
         } // a malformed list throws past here to onMessage, which reconnects

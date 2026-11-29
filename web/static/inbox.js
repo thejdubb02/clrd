@@ -184,22 +184,14 @@
     stackSw.checked = stacking;
     stackSw.addEventListener('change', () => { try { localStorage.setItem('clrd.stack', stackSw.checked ? '1' : '0'); } catch {} });
   }
-  // Appearance (#583): theme.js applies it; this browser keeps the choice.
-  const themeSel = $('[data-theme-setting]');
-  if (themeSel) {
-    try { themeSel.value = localStorage.getItem('clrd.theme') || ''; } catch {}
-    themeSel.addEventListener('change', () => {
-      try { themeSel.value ? localStorage.setItem('clrd.theme', themeSel.value) : localStorage.removeItem('clrd.theme'); } catch {}
-      window.clrdTheme?.();
-    });
-    addEventListener('storage', e => { if (e.key === 'clrd.theme') themeSel.value = e.newValue || ''; });
-  }
   const store = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* storage can be disabled */ } };
   const colors = window.clrdPalette;
+  const appearance = colors.bindAppearance($('[data-theme-setting]'), fetch);
   const paletteForm = $('[data-palette-form]');
   let savedPalette = colors.initial, draftPalette = false, savingPalette = false;
   function syncPalette(st) {
     savedPalette = st;
+    appearance.sync(st.appearance);
     if (!draftPalette && !savingPalette) {
       colors.show(st);
       renderPalette();
@@ -217,7 +209,7 @@
     $('[data-palette-colors]').hidden = theme.value !== 'custom';
     $('[data-palette-actions]').hidden = true;
     override.disabled = false;
-    if (themeSel) themeSel.disabled = (savedPalette.device_theme || theme.value) === 'custom' && !!savedPalette.theme_colors;
+    appearance.custom((savedPalette.device_theme || theme.value) === 'custom' && !!savedPalette.theme_colors);
   }
   if (paletteForm) {
     const fields = paletteForm.querySelector('fieldset');
@@ -245,7 +237,7 @@
       save.disabled = !!status.textContent;
       if (!save.disabled) {
         colors.show(st);
-        if (themeSel) themeSel.disabled = !!st.theme_colors;
+        appearance.custom(!!st.theme_colors);
       }
     }
     renderPalette();

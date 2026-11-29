@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { checkAppearance } from './appearance.mjs';
 import { checkCommandPalette, checkShortcutSwitch } from './command-palette.mjs';
 
 const bin = process.env.CLRD_BIN || 'clrd';
@@ -382,30 +383,7 @@ try {
   assert.notEqual(await swipe1.inputValue(), was, 'unsaved swipe edit dropped');
   await putSettings({ keep_cleared_days: keep0 });
   await sp.reload();
-  // Appearance (#583): a saved choice beats the device, at once and on every page, before
-  // first paint; System follows the device again.
-  const dark = () => sp.evaluate(() => document.documentElement.classList.contains('dark'));
-  await sp.emulateMedia({ colorScheme: 'light' });
-  await sp.getByLabel('Light or dark').selectOption('dark');
-  assert.ok(await dark(), 'Dark did not apply at once');
-  assert.equal(await sp.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(15, 17, 20)', 'Dark set the class but not the colors');
-  await sp.addInitScript(() => new MutationObserver((_, o) => {
-    if (document.body) { window.darkAtBody = document.documentElement.classList.contains('dark'); o.disconnect(); }
-  }).observe(document, { childList: true, subtree: true }));
-  for (const path of ['/', '/docs/spec', '/app/settings']) {
-    await sp.goto(base + path);
-    assert.equal(await sp.evaluate(() => window.darkAtBody), true, `${path} painted light before going dark`);
-  }
-  assert.equal(await sp.getByLabel('Light or dark').inputValue(), 'dark', 'the saved choice did not show');
-  await sp.emulateMedia({ colorScheme: 'dark' });
-  await sp.getByLabel('Light or dark').selectOption('light');
-  assert.equal(await dark(), false, 'Light lost to a dark device');
-  await sp.getByLabel('Light or dark').selectOption('');
-  assert.ok(await dark(), 'System did not follow a dark device');
-  await sp.emulateMedia({ colorScheme: 'light' });
-  // The device change arrives as an event, so poll for it (#714).
-  await until(sp, () => !document.documentElement.classList.contains('dark'))
-    .catch(() => assert.fail('System did not follow the device changing'));
+  await checkAppearance(sp, base, laptop);
   // Color themes (#584): preview locally, reject faint text, then follow the
   // saved palette live in an independent browser and before its next paint.
   const theme = sp.getByLabel('Color theme', { exact: true });

@@ -110,9 +110,9 @@ class SyncClientTest {
     private val settings = CopyOnWriteArrayList<String>()
     @Volatile private var devices = 0
 
-    private fun start(replayQuietMs: Long = 5_000) {
+    private fun start(replayQuietMs: Long = 5_000, exec: java.util.concurrent.ScheduledExecutorService = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()) {
         val api = Api(http, server.url("/").toString().trimEnd('/'), "tok")
-        client = SyncClient(http, api, store, onStatus = { statuses += it }, onSettings = { settings += it.toString(); "\"filtered\":true" in it.toString() }, onDevices = { devices++ }, baseDelayMs = 20, flushRetryMs = 50, replayQuietMs = replayQuietMs)
+        client = SyncClient(http, api, store, onStatus = { statuses += it }, onSettings = { settings += it.toString(); "\"filtered\":true" in it.toString() }, onDevices = { devices++ }, baseDelayMs = 20, flushRetryMs = 50, replayQuietMs = replayQuietMs, exec = exec)
             .also { it.start() }
     }
 
@@ -129,6 +129,22 @@ class SyncClientTest {
         await { SyncClient.Status.CONNECTED in statuses }
         store.apply(listOf(notif("a", "acknowledged", 6)), 0, answer = true) // the ack's answer, saved after the replay
         assertEquals(listOf("stew seen"), store.rows["a"]!!.markLines)
+    }
+
+    @Test fun aStoppedClientsResetDoesNotUndoTheNewClient() { // a restart while the open list was on its way
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        open = { asked.countDown(); gate.await(5, java.util.concurrent.TimeUnit.SECONDS); """{"notifications":[${notifJson("a", "active", 3)}],"seq":3}""" }
+        onConnect = { n, ws -> if (n == 1) ws.send("""{"type":"reset"}""") }
+        val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        start(replayQuietMs = 50, exec = exec)
+        assertTrue(asked.await(30, java.util.concurrent.TimeUnit.SECONDS))
+        client!!.stop()
+        store.apply(listOf(notif("a", "dismissed", 9)), 9) // the new client: cleared on another device
+        gate.countDown()
+        assertTrue(exec.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("dismissed", store.rows["a"]!!.state)
+        assertEquals(9L, store.lastSeq())
     }
 
     @Test fun replayIsCoalescedAndSeqSaved() {

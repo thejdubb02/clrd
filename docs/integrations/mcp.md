@@ -30,6 +30,7 @@ Tools:
 | `wait_for_reply` | `id, timeout_s?` | Block until a human acks or dismisses it, or it is resolved. Snooze keeps it waiting. Returns `reply` = the new state, or `timeout`, plus `answer` when a button from `actions` was tapped, and `text` when that button has `"text": true`. Default 60 s, max 600 s. |
 | `devices` | none | Every linked device this token can see: name, kind (token, browser or phone), how it was linked, last seen. Never a secret. |
 | `device_theme` | `id`, `theme` | Set a linked device's color theme by ID, or use `this` for the calling device. An empty `theme` follows the owner. |
+| `device_appearance` | `id`, `appearance` | Set `system`, `light` or `dark` on a linked device by ID, or use `this` for the calling device. Read the calling device's value with `settings`. |
 | `device_log` | none | The last 200 links, sign-ins and unlinks, newest first. |
 | `unlink` | `id` | Sign out a browser or phone from `devices` at once. Unlinking a phone also signs out the browsers it approved. |
 | `sound` | `id?, sound?` | Notification sounds, one choice per device. No arguments lists the valid names and the default (`default`, the device's own sound). With `id` from `devices` and `sound`, sets that device's sound; an unknown name is refused with the list. `devices` shows each device's current sound. |
