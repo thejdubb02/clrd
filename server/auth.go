@@ -774,9 +774,10 @@ func (s *Server) reconnect(ctx context.Context, access, own *Token, parentID str
 			hashToken(raw), strings.Join(own.Scopes, ","), strings.Join(own.Topics, ","), grants, approve, ms(now()), dev.install, dev.detail, d.ID); err != nil {
 			return err
 		}
-		// Only while access keeps the secret it came with, as linkDevice (#119).
+		// Only while the parent exists and access keeps the secret it came
+		// with, as linkDevice (#119).
 		res, err := tx.ExecContext(ctx, `UPDATE sessions SET parent_id = ? WHERE token_id = ?
-		  AND EXISTS (SELECT 1 FROM tokens WHERE id = ? AND hash = ?)`, parentID, d.ID, access.ID, access.hash)
+		  AND EXISTS (SELECT 1 FROM tokens WHERE id = ?) AND EXISTS (SELECT 1 FROM tokens WHERE id = ? AND hash = ?)`, parentID, d.ID, parentID, access.ID, access.hash)
 		if err != nil {
 			return err
 		}

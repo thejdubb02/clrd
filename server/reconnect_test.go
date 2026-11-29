@@ -216,6 +216,12 @@ func TestReconnectSelfAndBusy(t *testing.T) {
 		}
 	}
 	unchanged(t, s, ts, n, bc)
+
+	// A parent deleted by a racing unlink or relink: no move under it.
+	if _, _, err := s.reconnect(ctx, lp, lp, "gone", false, deviceInfo{reconnect: b}); err == nil {
+		t.Fatal("reconnected under a parent that does not exist")
+	}
+	unchanged(t, s, ts, n, bc)
 }
 
 // The list says which rows can be reconnected, and the link and pair
