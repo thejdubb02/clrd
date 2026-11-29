@@ -28,6 +28,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
@@ -125,6 +131,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.isEditable
+import androidx.compose.ui.semantics.insertTextAtCursor
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.setText
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
@@ -2309,9 +2322,36 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     Column(Modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Unlinked from another device, revoked, or mistyped: this is where the phone signs in again (#264).
         if (app.configured && status == SyncClient.Status.AUTH_FAILED) Text(stringResource(R.string.signed_out), color = b.signal, fontSize = 14.sp)
+        // A remote, keyboard or switch passes over the search (#1000). It stays read-only, so focus alone opens no
+        // keyboard, until a tap, OK or Enter picks it; Up or Down moves on from it either way.
+        var typing by remember { mutableStateOf(false) }
+        val focus = LocalFocusManager.current
+        val ime = LocalSoftwareKeyboardController.current
+        val pick = remember { FocusRequester() }
         OutlinedTextField(
-            query, { query = it }, label = { Text(stringResource(R.string.settings_search)) }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("settings-search"),
+            query, { query = it }, label = { Text(stringResource(R.string.settings_search)) }, singleLine = true, readOnly = !typing,
+            modifier = Modifier.fillMaxWidth().testTag("settings-search")
+                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(pass = PointerEventPass.Initial); typing = true } }
+                // Until then a screen reader, voice control or autofill still sees an editable field, and its tap starts typing.
+                .focusRequester(pick)
+                .then(if (typing) Modifier else Modifier.semantics {
+                    isEditable = true
+                    onClick { typing = true; pick.requestFocus(); true }
+                    setText { query = it.text; true }
+                    insertTextAtCursor { query += it.text; true }
+                })
+                .onFocusChanged { if (!it.isFocused) typing = false }
+                .onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) false
+                    else when (it.key) {
+                        Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+                        Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
+                        // Once typing, OK reopens a keyboard Back shut, and Enter goes to the field.
+                        Key.DirectionCenter -> { if (typing) ime?.show() else typing = true; true }
+                        Key.Enter, Key.NumPadEnter -> if (typing) false else { typing = true; true }
+                        else -> false
+                    }
+                },
         )
         if (shown.isEmpty()) {
             Text(stringResource(R.string.settings_none, query.trim()), color = b.slate, fontSize = 14.sp)
