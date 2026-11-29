@@ -1,0 +1,1 @@
+- Android: a "seen by" mark that arrives while the phone is offline stays on the card after it reconnects, even when the phone acted on that card offline. Before, the answer to the phone's own action could wipe the mark.
