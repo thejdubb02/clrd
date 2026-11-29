@@ -161,6 +161,7 @@
     <string name="device_changed">Not run: this notification changed or is gone.</string>
     <string name="reply_changed">Not answered: the question changed or was already answered.</string>
     <string name="reply_text_refused">Not answered: the server refused the text. It is kept in the reply box.</string>
+    <string name="action_not_allowed">Not done: this device is not allowed to do that on this server. The card is back as it was.</string>
     <string name="reply_text_invalid">Not sent: an answer is 1 to 1000 characters.</string>
     <string name="reply_text_count">%1$d of 1000</string>
     <string name="reply_text_send">Send</string>

@@ -73,6 +73,7 @@ class SyncClientTest {
                     request.method == "GET" && path.startsWith("/api/v1/notifications/") -> {
                         gets += path
                         if (gets.size <= getFails) return MockResponse().setResponseCode(503)
+                        if (path.contains("noread")) return MockResponse().setResponseCode(403).setBody("""{"error":"token may not read","code":"forbidden"}""")
                         current(path.substringAfterLast('/'))?.let { MockResponse().setBody(it) }
                             ?: MockResponse().setResponseCode(404).setBody("""{"error":"not found"}""")
                     }
@@ -88,6 +89,7 @@ class SyncClientTest {
                         }
                         else if (path.contains("stale")) MockResponse().setResponseCode(409).setBody("""{"error":"changed"}""")
                         else if (path.contains("gone")) MockResponse().setResponseCode(404).setBody("""{"error":"not found"}""")
+                        else if (path.contains("noact")) MockResponse().setResponseCode(403).setBody("""{"error":"token lacks the act scope","code":"forbidden"}""")
                         else if (path.contains("denied")) MockResponse().setResponseCode(403).setBody("""{"error":"no","code":"approve_denied"}""")
                         else if (path.contains("badtext")) MockResponse().setResponseCode(400).setBody("""{"error":"text over 1000 characters","code":"bad_request"}""")
                         else if (path.contains("asked")) MockResponse().setResponseCode(202).setBody(notifJson("prompt", "active", 7))
@@ -386,6 +388,29 @@ class SyncClientTest {
         assertEquals("active", store.rows["denied"]!!.state)
         assertEquals(listOf(true), store.quiet)
         assertEquals(listOf(false), store.answers) // refused: the row is not this phone's change (#550)
+    }
+
+    /** A 403 on a Clear means this token may not clear, not that sign-in failed: it is dropped, the card comes back and the queue moves on. */
+    @Test fun aClearThisTokenMayNotMakeIsDroppedAndTold() {
+        store.rows["noact"] = notif("noact", "dismissed", 4)
+        store.rows["next"] = notif("next", "active", 4)
+        store.queue += Pending(1, "noact", "dismiss", """{"seq":4}""")
+        store.queue += Pending(2, "next", "ack", """{"seq":4}""")
+        current = { notifJson(it, "active", 4) }
+        flushPending(store, Api(http, server.url("/").toString().trimEnd('/'), "tok"))
+        assertEquals(emptyList<Pending>(), store.queue)
+        assertEquals(listOf("forbidden"), store.outcomes)
+        assertEquals("active", store.rows["noact"]!!.state)
+        assertTrue(posts.any { it.contains("next") })
+    }
+
+    /** The card cannot be read back either: the refused Clear is still dropped, so the queue behind it moves on. */
+    @Test fun aRefusedClearWhoseCardCannotBeReadIsStillDropped() {
+        store.rows["noact-noread"] = notif("noact-noread", "dismissed", 4)
+        store.queue += Pending(1, "noact-noread", "dismiss", """{"seq":4}""")
+        flushPending(store, Api(http, server.url("/").toString().trimEnd('/'), "tok"))
+        assertEquals(emptyList<Pending>(), store.queue)
+        assertEquals(listOf("forbidden"), store.outcomes)
     }
 
     @Test fun aRefusedTypedAnswerSaysWhyQuietly() { // #153: a 400 is about the text, so it says so and never rings
