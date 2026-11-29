@@ -456,11 +456,12 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
             "approve_denied" -> R.string.reply_approve_denied
             "own_request" -> R.string.reply_own_request
             "bad_request" -> R.string.reply_text_refused
+            "forbidden" -> R.string.action_not_allowed
             else -> R.string.reply_changed
         }
         // A refused typed answer (400, 403) is kept for the reply box (#153); a changed question drops it.
         val typed = runCatching { JSONObject(p.body).optString("text") }.getOrDefault("")
-        if (outcome == "bad_request" || outcome == "approve_denied" || outcome == "own_request") { if (typed.isNotEmpty()) acct.drafts[p.notifId] = typed }
+        if (outcome == "bad_request" || outcome == "approve_denied" || outcome == "own_request" || outcome == "forbidden") { if (typed.isNotEmpty()) acct.drafts[p.notifId] = typed }
         else acct.drafts.remove(p.notifId)
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             if (outcome == "conflict") acct.changed[p.notifId] = (acct.changed[p.notifId] ?: 0) + 1 // Compose state, so on the main thread

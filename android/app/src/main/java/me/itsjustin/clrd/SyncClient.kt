@@ -228,7 +228,8 @@ class SyncClient(
                 val seq = o.optLong("seq", n.seq)
                 if (replaying) {
                     // Only the marks change: the earlier event in this replay still decides whether it rings.
-                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks) } ?: run { marks[n.id] = n }
+                    // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
+                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
                 } else {
                     saved { store.apply(listOf(n), seq, quiet = true) }
@@ -346,7 +347,7 @@ fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit =
                 api.post("/api/v1/notifications/clear", body.toString())
                 true
             } catch (e: HttpError) {
-                if (!e.isPermanent) throw e
+                if (!e.dropsAction) throw e
                 false // refused as a batch: sent one by one below
             }
             if (sent) { run.forEach(store::removePending); continue } // the server's events bring the rows themselves
@@ -371,19 +372,20 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
                 store.apply(listOf(Notif.fromJson(JSONObject(body))), 0, quiet = true)
                 if (!p.told) store.replyOutcome(p, "confirm")
                 changed = false // the question waits for the confirm, so the row fetched below is not our change
-                try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.isPermanent) throw g; null }
+                try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
             }
         }
     } catch (e: HttpError) {
-        if (!e.isPermanent) throw e
+        if (!e.dropsAction) throw e
         changed = false
+        val denied = if (e.reason == "approve_denied" || e.reason == "own_request") e.reason else "forbidden" // forbidden: this token may not
         // A refused tap is still the person's own: the row goes back quietly, with a message saying why.
-        if (p.action == "reply" && e.code in setOf(400, 403, 409)) { if (!p.told) store.replyOutcome(p, when (e.code) { 409 -> "conflict"; 400 -> "bad_request"; else -> e.reason }) }
-        else mine = false
+        if (p.action == "reply" && e.code in setOf(400, 403, 409)) { if (!p.told) store.replyOutcome(p, when (e.code) { 409 -> "conflict"; 400 -> "bad_request"; else -> denied }) }
+        else { mine = false; if (e.code == 403 && !p.told) store.replyOutcome(p, denied) }
         // Refused for good (409: it changed since the tap; 404: gone). The row shows our local guess,
         // so take the server's current row instead. A fetch that may work later throws and keeps the
         // action queued: the event that changed the row may already be behind the cursor.
-        try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.isPermanent) throw g; null }
+        try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
     }
     answer?.let { runCatching { Notif.fromJson(JSONObject(it)) }.getOrNull() }?.let { store.apply(listOf(it), 0, quiet = mine, answer = changed) }
     store.removePending(p)
