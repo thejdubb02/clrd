@@ -116,6 +116,21 @@ class SyncClientTest {
             .also { it.start() }
     }
 
+    @Test fun aMarkFoldedIntoTheReplayKeepsItsSeq() { // so the answer to our own ack, sent before the mark, cannot drop it
+        val mark = """"marks":[{"by":"stew","mark":"seen"}],"seq":7}"""
+        onConnect = { n, ws ->
+            if (n == 1) {
+                ws.send(ev(6, "a", "acknowledged"))
+                ws.send(ev(7, "a", "acknowledged").replace("\"state\",", "\"mark\",").replace("\"seq\":7}}", "$mark}"))
+                ws.send("""{"type":"ready","seq":7}""")
+            }
+        }
+        start()
+        await { SyncClient.Status.CONNECTED in statuses }
+        store.apply(listOf(notif("a", "acknowledged", 6)), 0, answer = true) // the ack's answer, saved after the replay
+        assertEquals(listOf("stew seen"), store.rows["a"]!!.markLines)
+    }
+
     @Test fun aStoppedClientsResetDoesNotUndoTheNewClient() { // a restart while the open list was on its way
         val asked = java.util.concurrent.CountDownLatch(1)
         val gate = java.util.concurrent.CountDownLatch(1)
