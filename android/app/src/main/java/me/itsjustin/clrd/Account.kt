@@ -340,6 +340,7 @@ class Account(private val ctx: Context, val id: Int) {
     fun saveSettings(o: JSONObject) {
         settingsRev.value++
         if (o.has("sound")) serverSound(o.optString("sound"))
+        app.serverAppearance(this, if (o.has("appearance")) o.optString("appearance") else null) // an older server, or a device with none yet, sends none
         if (o.has("keep_cleared_days")) { // the server's keep for cleared rows (#261): drop what it deleted
             val keep = JSONObject().put("days", o.optInt("keep_cleared_days", App.KEEP_DAYS))
                 .put("topics", o.optJSONObject("topic_keep_cleared_days") ?: JSONObject())
