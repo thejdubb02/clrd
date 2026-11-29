@@ -1413,9 +1413,9 @@ private fun DeviceSettings(app: App, resumes: Int) {
             confirmButton = {
                 TextButton(onClick = {
                     unlink = null
-                    val api = app.api()
+                    val a = app.shown.value
                     app.io.execute {
-                        error = runCatching { api.delete(unlinkPath(d)) }
+                        error = runCatching { app.unlink(a, d) }
                             .exceptionOrNull()?.let { ctx.getString(R.string.device_unlink_failed, it.message) }
                         reload++
                     }
