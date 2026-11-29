@@ -121,9 +121,13 @@ func msgReady(seq int64, epoch, markID string) []byte {
 }
 
 // visible reports whether tok gets an event on topic. A subscriptions event
-// is refused first, as may would pass it for a token that reads every topic.
+// is refused first, as may would pass it for a token that reads every topic;
+// a device event reaches its owner's streams alone (#1012).
 func visible(tok *Token, topics []string, topic string) bool {
-	return !strings.HasPrefix(topic, subMark) && tok.may(ScopeRead, topic) && !tok.view.hides(topic) &&
+	if strings.HasPrefix(topic, subMark) {
+		return tok.view != nil && topic == subMark+"d:"+tok.view.owner
+	}
+	return tok.may(ScopeRead, topic) && !tok.view.hides(topic) &&
 		(len(topics) == 0 || slices.Contains(topics, topic))
 }
 

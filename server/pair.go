@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -199,7 +200,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) error {
 	if p.denied {
 		return errf(410, "gone", "the sign-in was denied")
 	}
-	if _, err := s.startSession(w, r, p.approver, p.name, in.Install); err != nil {
+	if _, err := s.startSession(w, r, p.approver, p.name, in.Install, p.dev.reconnect); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{Name: pairCookie, Path: s.Path("/api/v1/pair"), MaxAge: -1})
@@ -209,6 +210,13 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) decidePair(w http.ResponseWriter, r *http.Request, tok *Token, approve bool) error {
 	code := r.PathValue("code")
+	rc := ""
+	if approve {
+		var err error
+		if rc, err = s.reconnectOf(r, tok, false); err != nil {
+			return err
+		}
+	}
 	s.pairMu.Lock()
 	p := s.pairingLocked(code, kindPair)
 	ok := p != nil && p.approver == nil && !p.denied
@@ -216,7 +224,7 @@ func (s *Server) decidePair(w http.ResponseWriter, r *http.Request, tok *Token, 
 	if ok {
 		name = p.name
 		if approve {
-			p.approver = tok
+			p.approver, p.dev.reconnect = tok, rc
 		} else {
 			p.denied = true
 		}
@@ -260,6 +268,10 @@ func (s *Server) handlePairPage(w http.ResponseWriter, r *http.Request) error {
 	data := map[string]any{"Code": code, "Name": name}
 	if tok := s.auth(r, true); tok != nil {
 		data["As"] = tok.Name
+		// A browser signed out by cleared cookies can take its old row back (#1012).
+		if ds, err := s.Devices(r.Context(), tok); err == nil {
+			data["Again"] = slices.DeleteFunc(ds, func(d LinkedDevice) bool { return !d.CanReconnect || d.Kind != "browser" })
+		}
 	} else {
 		data["AppLink"] = template.URL("clrd://pair?" + url.Values{"server": {s.baseFor(r)}, "code": {code}}.Encode())
 	}
@@ -295,7 +307,9 @@ button,a.btn{display:inline-block;font:inherit;padding:.6rem 1rem;border:1px sol
 <p><b>{{.Name}}</b> wants to sign in to your clrd inbox.</p>
 <p>Only approve if you just scanned this code on your own screen. Never approve a code someone sent you.</p>
 {{if .As}}<p>It will get the same access as <b>{{.As}}</b>.</p>
-<form method="post" action="{{.Base}}/api/v1/pair/{{.Code}}/approve" style="display:inline"><button class="go">Approve</button></form>
+<form method="post" action="{{.Base}}/api/v1/pair/{{.Code}}/approve" style="display:inline">{{if .Again}}
+<p><label>Sign in as <select name="reconnect"><option value="">A new device</option>{{range .Again}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label></p>{{end}}
+<button class="go">Approve</button></form>
 <form method="post" action="{{.Base}}/api/v1/pair/{{.Code}}/deny" style="display:inline"><button>Deny</button></form>
 {{else}}<p><a class="btn go" href="{{.AppLink}}">Open in the clrd app</a></p>
 <p>The app asks you to approve. Needs the clrd app, signed in to this server.</p>{{end}}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -27,8 +29,8 @@ func countTokens(t *testing.T, s *Server) int {
 	return n
 }
 
-// browserIn signs a browser in with tok under name and returns its id and cookie.
-func browserIn(t *testing.T, ts *httptest.Server, tok, name string) (string, *http.Cookie) {
+// namedIn signs a browser in with tok under name and returns its id and cookie.
+func namedIn(t *testing.T, ts *httptest.Server, tok, name string) (string, *http.Cookie) {
 	t.Helper()
 	code, out, c := signIn(t, ts, fmt.Sprintf(`{"token":%q,"name":%q}`, tok, name), firefoxLinux, nil)
 	if code != 200 || c == nil {
@@ -41,7 +43,7 @@ func TestReconnectKeepsRow(t *testing.T) {
 	s, ts, _ := newTest(t)
 	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
 	other := mkToken(t, s, "other", []string{ScopeRead}, nil)
-	id, old := browserIn(t, ts, laptop, "Kitchen")
+	id, old := namedIn(t, ts, laptop, "Kitchen")
 	s.db.Exec(`INSERT INTO push_subs (endpoint, token_id, p256dh, auth, created_at) VALUES ('https://push.example/1', ?, 'k', 'a', 0)`, id)
 	n, seq := countTokens(t, s), s.CurrentSeq()
 	ws := dialWS(t, ts.URL, laptop, seq)
@@ -92,7 +94,7 @@ func TestReconnectNeverRaisesApprove(t *testing.T) {
 	ctx := context.Background()
 	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
 	lp := s.lookupToken(ctx, laptop)
-	id, _ := browserIn(t, ts, laptop, "Kitchen")
+	id, _ := namedIn(t, ts, laptop, "Kitchen")
 	set := func(id, v string) {
 		t.Helper()
 		if code, out := call(t, ts, "PUT", "/api/v1/devices/"+id+"/approve", admin, map[string]any{"approve": v}); code != 200 {
@@ -124,7 +126,7 @@ func TestReconnectNeverRaisesApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := browserIn(t, ts, script, "Script browser")
+	sb, _ := namedIn(t, ts, script, "Script browser")
 	set(sb, ApproveAllowed)
 	if code, out, _ := reconnectIn(t, ts, script, sb); code != 200 || approve(sb) != ApproveDenied {
 		t.Fatalf("script raised itself by reconnect: %d %v", code, out)
@@ -148,8 +150,8 @@ func TestReconnectRefusals(t *testing.T) {
 	bob := mkToken(t, s, "bob laptop", []string{ScopeRead}, nil)
 	user("ann", laptop, script)
 	user("bob", bob)
-	b, bc := browserIn(t, ts, laptop, "Ann browser")
-	sb, _ := browserIn(t, ts, script, "Script browser")
+	b, bc := namedIn(t, ts, laptop, "Ann browser")
+	sb, _ := namedIn(t, ts, script, "Script browser")
 	phone := s.lookupToken(ctx, linkPhone(t, ts, laptop)).ID
 
 	n := countTokens(t, s)
@@ -173,6 +175,13 @@ func TestReconnectRefusals(t *testing.T) {
 	if code, out := call(t, ts, "POST", "/api/v1/link/"+lc+"/approve", script, map[string]any{"reconnect": phone}); code != 409 {
 		t.Errorf("script link into the user's phone: %d %v, want 409", code, out)
 	}
+	unchanged(t, s, ts, n, bc)
+}
+
+// unchanged fails if a refused reconnect added or dropped a token, or signed
+// the browser with cookie bc out.
+func unchanged(t *testing.T, s *Server, ts *httptest.Server, n int, bc *http.Cookie) {
+	t.Helper()
 	if got := countTokens(t, s); got != n {
 		t.Fatalf("a refused reconnect left %d tokens, want %d", got, n)
 	}
@@ -186,10 +195,10 @@ func TestReconnectSelfAndBusy(t *testing.T) {
 	ctx := context.Background()
 	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
 	lp := s.lookupToken(ctx, laptop)
-	b, bc := browserIn(t, ts, laptop, "Kitchen")
-	busy, busyC := browserIn(t, ts, laptop, "Den")
-	browserIn(t, ts, busyC.Value, "Under the den") // signed in with the den's own secret: hangs under it
-	live, liveC := browserIn(t, ts, laptop, "Hall")
+	b, bc := namedIn(t, ts, laptop, "Kitchen")
+	busy, busyC := namedIn(t, ts, laptop, "Den")
+	namedIn(t, ts, busyC.Value, "Under the den") // signed in with the den's own secret: hangs under it
+	live, liveC := namedIn(t, ts, laptop, "Hall")
 	dialWS(t, ts.URL, liveC.Value, 0).until(func(m msg) bool { return m.Type == "ready" })
 	phone := s.lookupToken(ctx, linkPhone(t, ts, laptop)).ID
 
@@ -206,12 +215,7 @@ func TestReconnectSelfAndBusy(t *testing.T) {
 			t.Errorf("%s: %d %v, want a refusal", c.name, code, out)
 		}
 	}
-	if got := countTokens(t, s); got != n {
-		t.Fatalf("a refused reconnect left %d tokens, want %d", got, n)
-	}
-	if c := withCookie(t, ts, "GET", "/api/v1/devices", bc); c != 200 {
-		t.Fatalf("a refused reconnect signed the browser out: %d", c)
-	}
+	unchanged(t, s, ts, n, bc)
 }
 
 // The list says which rows can be reconnected, and the link and pair
@@ -220,7 +224,7 @@ func TestReconnectByLinkAndPair(t *testing.T) {
 	s, ts, _ := newTest(t)
 	ctx := context.Background()
 	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
-	b, _ := browserIn(t, ts, laptop, "Kitchen")
+	b, _ := namedIn(t, ts, laptop, "Kitchen")
 	phoneRaw := linkPhone(t, ts, laptop)
 	phone := s.lookupToken(ctx, phoneRaw).ID
 
@@ -251,7 +255,7 @@ func TestReconnectByLinkAndPair(t *testing.T) {
 	if code, out, _ := pairSend(t, pc, "POST", ts.URL+"/api/v1/pair/claim", "", map[string]string{"code": pairCode}); code != 200 {
 		t.Fatalf("pair claim: %d %v", code, out)
 	}
-	if _, me, _ := pairSend(t, pc, "GET", ts.URL+"/api/v1/devices", "", nil); !hasThis(me, b) {
+	if _, me, _ := pairSend(t, pc, "GET", ts.URL+"/api/v1/devices?all=1", "", nil); !hasThis(me, b) {
 		t.Fatalf("paired browser is not the old row: %v", me)
 	}
 	if got := countTokens(t, s); got != n {
@@ -268,4 +272,28 @@ func hasThis(list map[string]any, id string) bool {
 		}
 	}
 	return false
+}
+
+// The /pair page, opened by a signed-in phone camera, offers the signed-out
+// browsers and its form takes the pick.
+func TestReconnectPairPage(t *testing.T) {
+	s, ts, _ := newTest(t)
+	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
+	b, _ := namedIn(t, ts, laptop, "Kitchen")
+	pc := browser(t)
+	_, p, _ := pairSend(t, pc, "POST", ts.URL+"/api/v1/pair", "", nil)
+	c := p["code"].(string)
+	if _, _, page := pairSend(t, browser(t), "GET", ts.URL+"/pair?c="+c, laptop, nil); !strings.Contains(page, `<option value="`+b+`">Kitchen</option>`) {
+		t.Fatalf("no Kitchen on the page: %s", page)
+	}
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/pair/"+c+"/approve", strings.NewReader(url.Values{"reconnect": {b}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "Bearer "+laptop)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 200 {
+		t.Fatalf("form approve: %v %v", res, err)
+	}
+	pairSend(t, pc, "POST", ts.URL+"/api/v1/pair/claim", "", map[string]string{"code": c})
+	if _, me, _ := pairSend(t, pc, "GET", ts.URL+"/api/v1/devices?all=1", "", nil); !hasThis(me, b) {
+		t.Fatalf("paired browser is not the old row: %v", me)
+	}
 }
