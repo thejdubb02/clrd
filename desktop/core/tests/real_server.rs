@@ -167,6 +167,7 @@ fn window(base: &str, cookie: &str) -> u16 {
 
 /// The window's own device: PUT `body` on it, or with none read the
 /// settings, which carry what was set on the calling device.
+#[cfg(target_os = "linux")]
 fn this_device(base: &str, cookie: &str, body: Option<Value>) -> Value {
     let pair = cookie.split(';').next().unwrap();
     let mut res = match body {
