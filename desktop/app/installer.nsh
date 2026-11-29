@@ -31,7 +31,9 @@
   ${If} $UpdateMode <> 1
     DeleteRegKey HKCU "Software\Classes\clrd"
     ${GetOptions} $CMDLINE "/DELETEAPPDATA" $R0
+    ; The flag alone: GetOptions also matches /DELETEAPPDATA=0 and the like.
     ${IfNot} ${Errors}
+    ${AndIf} $R0 == ""
       SetShellVarContext current
       RmDir /r "$APPDATA\${BUNDLEID}"
       RmDir /r "$LOCALAPPDATA\${BUNDLEID}"

@@ -1,1 +1,1 @@
-- Desktop (Windows): removing clrd with "Delete the application data" ticked, or with `/DELETEAPPDATA` on a silent uninstall, now removes its settings, web view files and registry key; before, they stayed behind.
+- Desktop (Windows): a silent uninstall with `/DELETEAPPDATA` now removes clrd's settings, web view files and registry key, as ticking "Delete the application data" already did; before, the flag was ignored and they stayed behind.
