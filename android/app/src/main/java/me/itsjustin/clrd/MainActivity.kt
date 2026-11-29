@@ -104,6 +104,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -808,7 +816,7 @@ internal fun Card(
     Surface(
         onClick = { open = !open },
         color = b.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, b.line),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().stepsIn(),
     ) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
@@ -1006,7 +1014,7 @@ private fun StackCard(
     Surface(
         onClick = onToggle,
         color = b.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, b.line),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().stepsIn(),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(when { top >= 4 -> b.signal; top == 3 -> b.slate; else -> b.line }))
@@ -1021,6 +1029,21 @@ private fun StackCard(
             if (onClear != null) TextButton(onClick = onClear) { Text(stringResource(R.string.clear), color = b.ink) }
             TextButton(onClick = onToggle) { Text(stringResource(if (open) R.string.stack_hide else R.string.stack_show), color = b.ink) }
         }
+    }
+}
+
+/**
+ * A card is one focus stop with its buttons inside it, where Right and Down never look (#1001). On the card itself
+ * those keys step into its buttons, for a remote, a keyboard or a switch; from a button, Down goes on to the next card.
+ */
+@Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // FocusDirection.Enter
+private fun Modifier.stepsIn(): Modifier {
+    val focus = LocalFocusManager.current
+    val on = remember { booleanArrayOf(false) } // read only by the key handler, so no state
+    return onFocusChanged { on[0] = it.isFocused }.onKeyEvent {
+        on[0] && it.type == KeyEventType.KeyDown && (it.key == Key.DirectionRight || it.key == Key.DirectionDown) &&
+            focus.moveFocus(FocusDirection.Enter)
     }
 }
 
