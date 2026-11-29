@@ -80,6 +80,23 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -2096,7 +2113,8 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     var drop by remember { mutableStateOf(app.dropCleared) }
     var fast by remember { mutableStateOf(app.fastSwipe) }
     var shade by remember { mutableStateOf(app.shadeClears) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val search = rememberTextFieldState()
+    val query = search.text.toString()
     val topics by app.db.dao().topics().collectAsState(emptyList())
     val status by app.status.collectAsState()
     // Only a full admin may list senders; for any other token this stays null and the setting is left out.
@@ -2282,13 +2300,10 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     Column(Modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Unlinked from another device, revoked, or mistyped: this is where the phone signs in again (#264).
         if (app.configured && status == SyncClient.Status.AUTH_FAILED) Text(stringResource(R.string.signed_out), color = b.signal, fontSize = 14.sp)
-        OutlinedTextField(
-            query, { query = it }, label = { Text(stringResource(R.string.settings_search)) }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("settings-search"),
-        )
+        SearchField(search, stringResource(R.string.settings_search), Modifier.fillMaxWidth().testTag("settings-search"))
         if (shown.isEmpty()) {
             Text(stringResource(R.string.settings_none, query.trim()), color = b.slate, fontSize = 14.sp)
-            TextButton(onClick = { query = "" }) { Text(stringResource(R.string.settings_clear), color = b.ink) }
+            TextButton(onClick = { search.clearText() }) { Text(stringResource(R.string.settings_clear), color = b.ink) }
         }
         shown.groupBy { it.section }.forEach { (section, items) ->
             Spacer(Modifier.height(8.dp))
@@ -2316,4 +2331,41 @@ internal fun openedAccount(i: Intent): Int? {
     if (i.action != null || (i.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) == 0) return null
     val d = i.data ?: return 0
     return if (d.toString().startsWith(Tray.OPEN)) d.getQueryParameter(Tray.QUERY_ACCOUNT)?.toIntOrNull() ?: 0 else null
+}
+
+/**
+ * An outlined search a remote, keyboard or switch can pass over (#1000). Focus alone leaves the keyboard shut (only
+ * this state-based field honours that); a tap, OK or Enter opens it, and Up or Down moves on whatever sent the key.
+ * OK turns keyboard-on-focus on while focused, which is what makes the field start typing.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchField(state: TextFieldState, label: String, modifier: Modifier) {
+    val focus = LocalFocusManager.current
+    val source = remember { MutableInteractionSource() }
+    val colors = OutlinedTextFieldDefaults.colors()
+    var typing by remember { mutableStateOf(false) }
+    BasicTextField(
+        state,
+        modifier.onFocusChanged { if (!it.isFocused) typing = false }.onPreviewKeyEvent {
+            if (it.type != KeyEventType.KeyDown) false
+            else when (it.key) {
+                Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+                Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { typing = true; true }
+                else -> false
+            }
+        },
+        textStyle = androidx.compose.material3.LocalTextStyle.current.copy(color = colors.focusedTextColor),
+        keyboardOptions = KeyboardOptions(showKeyboardOnFocus = typing),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        interactionSource = source,
+        cursorBrush = SolidColor(colors.cursorColor),
+        decorator = { inner ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                state.text.toString(), inner, enabled = true, singleLine = true, visualTransformation = VisualTransformation.None,
+                interactionSource = source, label = { Text(label) },
+            )
+        },
+    )
 }
