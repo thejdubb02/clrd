@@ -1,1 +1,1 @@
-Android: Light, Dark or System is now saved on the server for this phone, so a change made in the web inbox for this device shows on the phone, and a pick made on the phone offline is sent once it reconnects (#583).
+- Android: Light, Dark or System is now saved on the server for this phone, so a change made in the web inbox for this device shows on the phone, and a pick made on the phone offline is sent once it reconnects (#583).
