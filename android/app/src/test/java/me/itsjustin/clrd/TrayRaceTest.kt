@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -338,6 +339,19 @@ class TrayRaceTest {
         assertEquals(listOf("Ack", "Snooze", "Clear"), buttons(tray("a")!!))
         bg { store.replaceAll(listOf(row("a", Notif.ACKNOWLEDGED, 5)), 5) } // the ack event itself was lost
         assertEquals(listOf("Snooze", "Clear"), buttons(tray("a")!!))
+    }
+
+    @Test fun aNewerEventKeepsAQueuedClearOutOfTheInbox() { // the Clear has not reached the server yet
+        val store = RoomStore(app)
+        val inbox = { bg { kotlinx.coroutines.runBlocking { dao.inbox().first() } }.map { it.id } }
+        bg { store.apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }
+        app.act("a", "dismiss")
+        drainIo()
+        bg { store.apply(listOf(row("a", Notif.ACTIVE, 2)), 2) } // marked seen on another device, replayed before our Clear goes out
+        assertEquals(emptyList<String>(), inbox())
+        app.undoClear(listOf(row("a", Notif.ACTIVE, 2))) // an Undo queued after it brings it back at once
+        drainIo()
+        assertEquals(listOf("a"), inbox())
     }
 
     @Test fun aSentActionRevealsARowReopenedMeanwhile() {

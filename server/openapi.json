@@ -1842,8 +1842,8 @@
   },
   "/api/v1/devices/{id}": {
    "put": {
-    "summary": "Rename a device or set its notification sound or theme",
-    "description": "Scope read. Body {\"sound\":\"chime\"}, {\"name\":\"Work laptop\"} or both. sound needs a token not limited to some topics and is a name from GET /api/v1/sounds; an unknown name gives 400 listing the valid ones. name renames a browser or phone (403 for a typed-in token or agent; an empty name gives 400). The caller must see the device in GET /api/v1/devices?all=1 (else 404). Returns the device. The settings stream carries the new sound or theme. Use a separate request with {\"theme\":\"midnight\"} for an override (id this is the caller), or an empty theme to follow the owner's choice.",
+    "summary": "Rename a device or set its notification sound, theme or appearance",
+    "description": "Scope read. Body {\"sound\":\"chime\"}, {\"name\":\"Work laptop\"} or both. sound needs a token not limited to some topics and is a name from GET /api/v1/sounds; an unknown name gives 400 listing the valid ones. name renames a browser or phone (403 for a typed-in token or agent; an empty name gives 400). The caller must see the device in GET /api/v1/devices?all=1 (else 404). Returns the device. Set theme or appearance separately from sound and name. An empty theme follows the owner's choice. appearance is system, light or dark. Use id this to set the calling device's theme or appearance. The settings stream carries the calling device's values.",
     "tags": [
      "sync"
     ],
@@ -1858,6 +1858,7 @@
           "type": "string"
          },
          "theme": {"type": "string", "enum": ["", "default", "high-contrast", "midnight", "custom"]},
+         "appearance": {"type": "string", "enum": ["system", "light", "dark"]},
          "name": {
           "type": "string"
          }
@@ -7035,6 +7036,7 @@
      "theme": {"type": "string", "enum": ["default", "high-contrast", "midnight", "custom"]},
      "theme_colors": {"$ref": "#/components/schemas/ThemeColors"},
      "device_theme": {"type": "string", "description": "The asking device's override, omitted when following the owner's theme."},
+     "appearance": {"type": "string", "enum": ["system", "light", "dark"], "description": "The asking device's light or dark preference. When omitted, use an existing local preference or System."},
      "single_key_shortcuts": {"type": "boolean", "default": true, "description": "The asking owner's web inbox shortcut preference."},
      "subscriptions": {
       "type": "object",

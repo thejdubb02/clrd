@@ -556,6 +556,18 @@
   "name": "devices"
  },
  {
+  "name": "device_appearance",
+  "description": "Set a linked device's light or dark appearance. System follows the device's own setting.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {"type": "string", "description": "Device id from devices, or this for the calling device"},
+    "appearance": {"type": "string", "enum": ["system", "light", "dark"]}
+   },
+   "required": ["id", "appearance"]
+  }
+ },
+ {
   "name": "device_theme",
   "description": "Set a color theme for a linked device. An empty theme follows its owner's saved choice. Custom uses the owner's saved colors.",
   "inputSchema": {

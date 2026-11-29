@@ -771,9 +771,11 @@ func (s *Server) replaceInstall(ctx context.Context, st *Token, parentID string,
 				return nil, err
 			}
 			// Prefer the newest old override and keep a choice already made on the new row.
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO settings (key, value)
-				SELECT ?, value FROM settings WHERE key = ?`, "theme:d:"+st.ID, "theme:d:"+o.id); err != nil {
-				return nil, err
+			for _, prefix := range []string{"theme:d:", "appearance:d:"} {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO settings (key, value)
+					SELECT ?, value FROM settings WHERE key = ?`, prefix+st.ID, prefix+o.id); err != nil {
+					return nil, err
+				}
 			}
 			// What hung under the old row now hangs under the new one, so
 			// dropping it signs nothing else out; so does its web push.
