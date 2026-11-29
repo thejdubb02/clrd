@@ -631,7 +631,8 @@ private fun Header(app: App) {
 @Composable
 private fun SyncState(a: Account) {
     val b = LocalBrand.current
-    val status by a.status.collectAsState()
+    // Read now, not in the when: "Not set up" never reads it, so a link's first status change would not redraw (#1002).
+    val status = a.status.collectAsState().value
     val (dot, label) = when {
         !a.configured -> b.slate to R.string.status_not_set_up
         status == SyncClient.Status.CONNECTED -> b.clear to R.string.status_in_sync
