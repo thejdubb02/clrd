@@ -164,6 +164,14 @@ jobs:
           path: ${{ runner.temp }}/update/
           retention-days: 7
           if-no-files-found: error
+      # The installer this run built, with no update address or key, kept for
+      # trying on a real Windows computer (#719). It is not signed.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clrd-windows-setup
+          path: ${{ env.CARGO_TARGET_DIR }}/x86_64-pc-windows-msvc/release/bundle/nsis/clrd_*_x64-setup.exe
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: clrd-desktop-deb
