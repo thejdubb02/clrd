@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -2344,15 +2345,21 @@ private fun SearchField(state: TextFieldState, label: String, modifier: Modifier
     val focus = LocalFocusManager.current
     val source = remember { MutableInteractionSource() }
     val colors = OutlinedTextFieldDefaults.colors()
+    val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var typing by remember { mutableStateOf(false) }
     BasicTextField(
         state,
-        modifier.onFocusChanged { if (!it.isFocused) typing = false }.onPreviewKeyEvent {
+        // The outer size and label room OutlinedTextField gives itself.
+        modifier.padding(top = 8.dp)
+            .defaultMinSize(OutlinedTextFieldDefaults.MinWidth, OutlinedTextFieldDefaults.MinHeight)
+            .onFocusChanged { if (!it.isFocused) typing = false }.onPreviewKeyEvent {
             if (it.type != KeyEventType.KeyDown) false
             else when (it.key) {
                 Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
                 Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
-                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { typing = true; true }
+                // Once typing, the session is open: OK reopens a keyboard Back shut, Enter goes to the field.
+                Key.DirectionCenter -> { if (typing) ime?.show() else typing = true; true }
+                Key.Enter, Key.NumPadEnter -> if (typing) false else { typing = true; true }
                 else -> false
             }
         },

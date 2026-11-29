@@ -7,7 +7,8 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
@@ -59,7 +60,18 @@ class SettingsSearchFocusTest {
 
     @Test fun aTapOnTheSearchOpensTheKeyboard() {
         rule.setContent { SettingsScreen(app, null, 0) {} }
-        search.performClick()
+        search.performTouchInput { click() }
+        rule.waitForIdle()
+        assertTrue(keyboard)
+    }
+
+    @Test fun okAgainReopensAKeyboardBackShut() {
+        focused()
+        search.performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.waitForIdle()
+        app.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(null, 0) // Back
+        assertFalse(keyboard)
+        search.performKeyInput { pressKey(Key.DirectionCenter) }
         rule.waitForIdle()
         assertTrue(keyboard)
     }
