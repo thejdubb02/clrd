@@ -1,2 +1,2 @@
-- Android: the header shows "In sync" as soon as a phone is linked, instead of "Not set up"
-  until the app is restarted.
+- Android: after linking a phone, the header no longer says "Not set up" until the app is
+  restarted, and the Send button shows on the Inbox at once.
