@@ -47,6 +47,7 @@ class App : Application() {
         val a = account(id) ?: return
         prefs.edit().putInt("shown_server", id).apply()
         shown.value = a
+        synchronized(lookLock) { if (!a.prefs.getBoolean(UNSENT, false)) a.prefs.getString("appearance_server", null)?.let(::look) } // #583
     }
 
     /** The server at [url]'s address, if this phone has it, other than server [except]. */
@@ -258,9 +259,40 @@ class App : Application() {
 
     fun pickClientCert(alias: String?) = cur.pickClientCert(alias)
 
-    /** Display, Appearance (#583): "system", "light" or "dark", this phone only. Applies at once through [ClrdTheme]. */
+    /**
+     * Display, Appearance (#583): "system", "light" or "dark". Applies at once through [ClrdTheme]. A pick goes to every
+     * server on this phone as this device's choice; the shown server's choice (from the web inbox, say) shows here.
+     * A pick a server has not taken yet wins over what that server sends, until it does.
+     */
     val appearance by lazy { kotlinx.coroutines.flow.MutableStateFlow(prefs.getString("appearance", null) ?: "system") }
-    fun pickAppearance(v: String) { appearance.value = v; prefs.edit().putString("appearance", v).apply() }
+    private val lookLock = Any() // a server's choice landing never undoes a pick made at the same moment
+
+    private fun look(v: String) { if (v != appearance.value) { appearance.value = v; prefs.edit().putString("appearance", v).apply() } }
+
+    fun pickAppearance(v: String) {
+        val to = synchronized(lookLock) {
+            look(v)
+            accounts.filter { it.configured }.onEach { it.prefs.edit().putBoolean(UNSENT, true).commit() }
+        }
+        io.execute { to.forEach(::pushAppearance) }
+    }
+
+    /** Sends the pick [a] has not taken yet. Call on [io]; a failure keeps it waiting for [a]'s next connect. */
+    internal fun pushAppearance(a: Account) {
+        if (!a.prefs.getBoolean(UNSENT, false) || !a.configured) return
+        val v = appearance.value
+        runCatching { a.api().put("/api/v1/devices/this", JSONObject().put("appearance", v).toString()) }.onSuccess {
+            synchronized(lookLock) { if (appearance.value == v) a.prefs.edit().remove(UNSENT).putString("appearance_server", v).commit() }
+        }
+    }
+
+    /** A settings message from [a] (every connect sends one): resend a waiting pick, else keep [v] and show it if [a] is shown. */
+    internal fun serverAppearance(a: Account, v: String?) {
+        val waiting = synchronized(lookLock) {
+            a.prefs.getBoolean(UNSENT, false).also { if (!it && v in APPEARANCES) { a.prefs.edit().putString("appearance_server", v).apply(); if (a === cur) look(v!!) } }
+        }
+        if (waiting) io.execute { pushAppearance(a) }
+    }
 
     /** Bumped on every [saveServer], so Settings shows a server and token saved from elsewhere (a scanned link). */
     val saved = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -329,6 +361,8 @@ class App : Application() {
         const val KEEP_DAYS = 7
 
         /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "dnd_lost" is account 0's since #860, kept as before; "config_gen" is kept so a sign-in number never comes back. */
+        val APPEARANCES = setOf("system", "light", "dark")
+        const val UNSENT = "appearance_unsent" // per server, in its own file
         val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "dnd_lost", "install_seed", "servers", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
