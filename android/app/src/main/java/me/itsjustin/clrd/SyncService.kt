@@ -42,7 +42,8 @@ class SyncService : Service() {
             if (a.sync != null || a.removed) return@synchronized
             app.io.execute { store.reconcile() } // the tray is empty after a reboot; refill it quietly
             // The API's own client: a certificate pick between two reads must not split them (#887).
-            a.sync = SyncClient(api.http, api, store, onStatus = { status(a, it) }, onSettings = store::settings, onDevices = { app.devicesChanged.value++ }).also { it.start() }
+            val gen = a.configGen // a client stopped by a sign-out or new sign-in has no say after it (#1007)
+            a.sync = SyncClient(api.http, api, store, onStatus = { status(a, it, gen) }, onSettings = store::settings, onDevices = { app.devicesChanged.value++ }).also { it.start() }
         }
         if (netCallback == null) {
             netCallback = object : ConnectivityManager.NetworkCallback() {
@@ -66,8 +67,8 @@ class SyncService : Service() {
         super.onDestroy()
     }
 
-    private fun status(a: Account, s: SyncClient.Status) {
-        a.status.value = s
+    private fun status(a: Account, s: SyncClient.Status, gen: Int) {
+        a.report(s, gen)
         foreground()
     }
 
