@@ -33,10 +33,14 @@ type LinkedDevice struct {
 	LastSeenAt *time.Time `json:"last_seen_at"`
 	This       bool       `json:"this"` // the token asking
 	CanUnlink  bool       `json:"can_unlink"`
-	Theme      string     `json:"theme,omitempty"` // empty follows the owner
-	Appearance string     `json:"appearance,omitempty"`
-	Sound      string     `json:"sound"`   // one of GET /api/v1/sounds
-	Approve    string     `json:"approve"` // allowed, ask or denied: may it answer approval requests (#187)
+	// CanReconnect (#1012): a sign-in by the asker may take this row over. A
+	// browser or phone under the asker's own typed-in token, not the asker,
+	// not connected, with nothing signed in under it.
+	CanReconnect bool   `json:"can_reconnect"`
+	Theme        string `json:"theme,omitempty"` // empty follows the owner
+	Appearance   string `json:"appearance,omitempty"`
+	Sound        string `json:"sound"`   // one of GET /api/v1/sounds
+	Approve      string `json:"approve"` // allowed, ask or denied: may it answer approval requests (#187)
 	// CanApprove is true on the asker's own row when it may change who
 	// approves (#329, #433): allowed, and on every topic, as SetApprove checks.
 	CanApprove bool `json:"can_approve"`
@@ -332,7 +336,31 @@ func (s *Server) devices(ctx context.Context, q querier, tok *Token) ([]LinkedDe
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	parent, kids := map[string]string{}, map[string]bool{}
+	for _, d := range out {
+		if d.ViaID != "" {
+			parent[d.ID], kids[d.ViaID] = d.ViaID, true
+		}
+	}
+	top := func(id string) string {
+		for range len(out) { // the list holds every parent up to the top
+			p, ok := parent[id]
+			if !ok {
+				break
+			}
+			id = p
+		}
+		return id
+	}
+	mine := top(tok.ID)
+	for i := range out {
+		d := &out[i]
+		d.CanReconnect = (d.Kind == "browser" || d.Kind == "phone") && !d.This && !d.Connected && !kids[d.ID] && top(d.ID) == mine
+	}
+	return out, nil
 }
 
 // Unlink signs a browser or phone out at once, with every browser it

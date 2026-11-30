@@ -578,9 +578,12 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) error {
 		Next    string `json:"next"`
 		Name    string `json:"name"`
 		Install string `json:"install"`
+		// Reconnect is a signed-out device's id: sign in as that row, not a new one (#1012).
+		Reconnect string `json:"reconnect"`
 	}
 	if isForm {
 		in.Token, in.Next, in.Name, in.Install = r.PostFormValue("token"), r.PostFormValue("next"), r.PostFormValue("name"), r.PostFormValue("install")
+		in.Reconnect = r.PostFormValue("reconnect")
 	} else if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
@@ -610,7 +613,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) error {
 	if t == nil {
 		return errf(401, "unauthorized", "invalid token")
 	}
-	st, err := s.startSession(w, r, t, in.Name, in.Install)
+	st, err := s.startSession(w, r, t, in.Name, in.Install, in.Reconnect)
 	if err != nil {
 		return err
 	}
@@ -624,13 +627,14 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) error {
 
 // startSession signs this browser in with its own token (issue #30): same
 // scopes, topics and grants as parent, its own name in the device list and in
-// state_by, revocable alone, and revoked with its parent.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, parent *Token, name, install string) (*Token, error) {
+// state_by, revocable alone, and revoked with its parent. reconnect, when
+// set, is the id of a signed-out browser this one signs in as (#1012).
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, parent *Token, name, install, reconnect string) (*Token, error) {
 	// Link first, so a sign-in again from this browser finds its old row by
 	// install and keeps a lowered approve (#765); then end what is left of
 	// the old cookie's row, never the token this sign-in hangs under.
 	st, raw, err := s.linkDevice(context.WithoutCancel(r.Context()), parent, parent.ID, deviceName(name, r.UserAgent()), false,
-		deviceInfo{installID(install), deviceDetail(r.UserAgent())})
+		deviceInfo{installID(install), deviceDetail(r.UserAgent()), reconnect})
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +655,8 @@ func (s *Server) childToken(ctx context.Context, access *Token, parentID, name s
 
 // deviceInfo is what a browser or app says about itself when it links (#765):
 // install is the id it keeps for itself, detail a short "Chrome 131, Windows".
-type deviceInfo struct{ install, detail string }
+// reconnect is the id of its old row, picked by its signed-in owner (#1012).
+type deviceInfo struct{ install, detail, reconnect string }
 
 // installID keeps a sent install id only when it looks like one: 16 to 64
 // letters, digits, - or _. Anything else is dropped, never an error, so an
@@ -678,6 +683,9 @@ func (s *Server) linkDevice(ctx context.Context, access *Token, parentID, name s
 	}
 	if err != nil {
 		return nil, "", err
+	}
+	if dev.reconnect != "" {
+		return s.reconnect(ctx, access, own, parentID, phone, dev)
 	}
 	st, raw, err := s.createToken(ctx, &Token{Name: name, Scopes: own.Scopes, Topics: own.Topics, Grants: own.Grants})
 	if err != nil {
@@ -721,6 +729,96 @@ func (s *Server) linkDevice(ctx context.Context, access *Token, parentID, name s
 		s.logDevice(ctx, top, action, name, st.ID, access.Name)
 	}
 	return st, raw, nil
+}
+
+// reconnect signs a device back in as its own old row, dev.reconnect (#1012):
+// same id, name and settings, a fresh secret that ends the old one in the same
+// transaction. Only a row canReconnect passes in access's list, and never
+// above its own approve setting nor access's (#187). It moves under parentID
+// as a new row would, and its Web Push subscriptions go with the old browser.
+func (s *Server) reconnect(ctx context.Context, access, own *Token, parentID string, phone bool, dev deviceInfo) (*Token, string, error) {
+	owner, _, err := s.ownerOf(ctx, access)
+	if err != nil {
+		return nil, "", err
+	}
+	raw := tokenPrefix + randomString(32)
+	e := Event{Type: EventDevice, Notification: &Notification{Topic: subMark + "d:" + owner}}
+	var d LinkedDevice
+	var approve string
+	err = func() error {
+		tx, dd, err := s.deviceTx(ctx, access, dev.reconnect)
+		defer s.mu.Unlock()
+		if tx != nil {
+			defer tx.Rollback()
+		}
+		if err == nil {
+			err = canReconnect(dd, phone)
+		}
+		if err == nil {
+			d = dd
+			approve, err = approveOf(ctx, tx, access.ID)
+		}
+		if err != nil {
+			return err
+		}
+		if approveRank[d.Approve] < approveRank[approve] {
+			approve = d.Approve
+		}
+		grants := ""
+		if len(own.Grants) > 0 {
+			b, _ := json.Marshal(own.Grants)
+			grants = string(b)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tokens SET hash = ?, scopes = ?, topics = ?, grants = ?, approve = ?, last_seen_at = ?,
+		  install = COALESCE(NULLIF(?, ''), install), detail = COALESCE(NULLIF(?, ''), detail) WHERE id = ?`,
+			hashToken(raw), strings.Join(own.Scopes, ","), strings.Join(own.Topics, ","), grants, approve, ms(now()), dev.install, dev.detail, d.ID); err != nil {
+			return err
+		}
+		// Only while the parent exists and access keeps the secret it came
+		// with, as linkDevice (#119).
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET parent_id = ? WHERE token_id = ?
+		  AND EXISTS (SELECT 1 FROM tokens WHERE id = ?) AND EXISTS (SELECT 1 FROM tokens WHERE id = ? AND hash = ?)`, parentID, d.ID, parentID, access.ID, access.hash)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errf(401, "unauthorized", "token revoked")
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM push_subs WHERE token_id = ?`, d.ID); err != nil {
+			return err
+		}
+		err = addEvent(ctx, tx, &e, func(seq int64) []byte {
+			return fmt.Appendf(nil, `{"seq":%d,"type":%q,"action":"reconnected","id":%q}`, seq, e.Type, d.ID)
+		})
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			return err
+		}
+		s.seq.Store(e.Seq)
+		s.hub.publish(e)
+		s.hub.drop(d.ID) // a stream still open on the old secret ends now
+		return nil
+	}()
+	if err != nil {
+		return nil, "", err
+	}
+	s.capSessions(ctx, parentID, phone)
+	s.devicesChanged.fire()
+	if top, err := s.topOf(ctx, d.ID); err == nil {
+		s.logDevice(ctx, top, "reconnected", d.Name, d.ID, access.Name)
+	}
+	return &Token{ID: d.ID, Name: d.Name, Scopes: own.Scopes, Topics: own.Topics, Grants: own.Grants, Approve: approve, CreatedAt: d.LinkedAt}, raw, nil
+}
+
+// canReconnect refuses a row a sign-in may not take over (#1012): see
+// LinkedDevice.CanReconnect, and a phone only by a phone link.
+func canReconnect(d LinkedDevice, phone bool) error {
+	if !d.CanReconnect || (d.Kind == "phone") != phone {
+		return errf(409, "conflict", "that device can not be reconnected here: pick a signed-out browser or phone of yours, of the kind signing in, with nothing signed in under it")
+	}
+	return nil
 }
 
 // replaceInstall stores dev on st and drops the rows the same install left
@@ -992,7 +1090,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) error {
 	s.setupCode = ""
 	// The browser gets its own token too, so signing out never revokes the
 	// admin token shown below. If that fails, still show the admin token.
-	if _, err := s.startSession(w, r, t, "", r.PostFormValue("install")); err != nil {
+	if _, err := s.startSession(w, r, t, "", r.PostFormValue("install"), ""); err != nil {
 		s.log.Warn("setup sign-in", "err", err)
 	}
 	return setupPage.Execute(w, map[string]string{"Token": raw, "Name": t.Name, "Base": s.prefix})
