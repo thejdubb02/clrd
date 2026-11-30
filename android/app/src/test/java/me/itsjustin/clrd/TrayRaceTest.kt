@@ -354,6 +354,90 @@ class TrayRaceTest {
         assertEquals(listOf("a"), inbox())
     }
 
+    // #993: while actions wait offline, the inbox and the tray show what they will show once the queue is sent.
+    private fun inboxIds() = bg { kotlinx.coroutines.runBlocking { dao.inbox().first() } }.map { it.id }
+
+    @Test fun aReplyAfterAQueuedClearKeepsTheCardHidden() { // the server refuses it: the card is cleared (409)
+        bg { RoomStore(app).apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }
+        app.act("a", "dismiss")
+        app.act("a", "reply", """{"reply":"yes"}""")
+        drainIo()
+        assertEquals(emptyList<String>(), inboxIds())
+        assertNull(tray("a"))
+    }
+
+    @Test fun aReplyAfterAQueuedSnoozeBringsTheCardBack() { // a snoozed card takes the answer
+        bg { RoomStore(app).apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }
+        app.act("a", "snooze", """{"for":"1h"}""")
+        app.act("a", "reply", """{"reply":"yes"}""")
+        drainIo()
+        assertEquals(listOf("a"), inboxIds())
+    }
+
+    @Test fun anUndoWhileAClearIsQueuedShowsInTheTrayToo() {
+        bg { RoomStore(app).apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }
+        app.act("a", "dismiss")
+        drainIo()
+        app.undoClear(listOf(row("a", Notif.ACTIVE, 1)))
+        drainIo()
+        assertEquals(listOf("a"), inboxIds())
+        assertNotNull(tray("a"))
+    }
+
+    /** The Clear goes out, then an Undo is queued, then the Clear's own change comes back by [door]. */
+    private fun clearLandsAfterUndo(door: (RoomStore) -> Unit) {
+        val store = RoomStore(app)
+        bg { store.apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }
+        app.act("a", "dismiss")
+        drainIo()
+        app.undoClear(listOf(row("a", Notif.ACTIVE, 1)))
+        drainIo()
+        bg { door(store) }
+        drainIo()
+        assertEquals(listOf("a"), inboxIds())
+        assertNotNull(tray("a"))
+    }
+
+    @Test fun aLateClearAnswerDoesNotHideAnUndoneCard() = clearLandsAfterUndo { store ->
+        store.apply(listOf(row("a", Notif.DISMISSED, 5)), 0, quiet = true, answer = true)
+        store.removePending(dao.pending().first { it.action == "dismiss" })
+    }
+
+    @Test fun aLateClearEventDoesNotHideAnUndoneCard() = clearLandsAfterUndo { store ->
+        store.apply(listOf(row("a", Notif.DISMISSED, 5)), 5)
+    }
+
+    @Test fun aReplyAfterTheUndoDoesNotHideTheCard() = clearLandsAfterUndo { store ->
+        dao.addPending(Pending(notifId = "a", action = "reply", body = "{}"))
+        store.apply(listOf(row("a", Notif.DISMISSED, 5)), 5)
+    }
+
+    /** A refused Undo shows what the server has: the card stays cleared. */
+    @Test fun aRefusedUndoLeavesTheCardCleared() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(403))
+        val now = java.time.Instant.now() // recent, or prune drops the cleared row
+        server.enqueue(MockResponse().setBody("""{"id":"a","topic":"t","title":"T","message":"m","priority":3,"tags":[],"actions":[],"state":"dismissed",
+            "created_at":"$now","updated_at":"$now","seq":5}"""))
+        server.start()
+        try {
+            app.serverUrl = server.url("/").toString().trimEnd('/')
+            app.token = "t"
+            val store = RoomStore(app)
+            bg {
+                store.apply(listOf(row("a", Notif.DISMISSED, 5)), 5)
+                dao.addPending(Pending(notifId = "a", action = "reopen", body = "{}"))
+                dao.setState("a", Notif.ACTIVE) // the Undo's local guess
+            }
+            bg { flushPending(store, app.account.api()) }
+            assertEquals(Notif.DISMISSED, bg { dao.get("a") }!!.state)
+            assertNull(tray("a"))
+        } finally {
+            app.token = ""
+            server.shutdown()
+        }
+    }
+
     @Test fun aSentActionRevealsARowReopenedMeanwhile() {
         val store = RoomStore(app)
         bg {

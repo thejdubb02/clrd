@@ -477,6 +477,8 @@ class Account(private val ctx: Context, val id: Int) {
                         }
                     }
                     if (local == Notif.DISMISSED || local == Notif.SNOOZED) saved.forEach { tray.apply(TrayStep.Cancel(it)) }
+                    // An Undo is back in the tray at once, quietly, even while offline (#993).
+                    else if (action == "reopen") saved.mapNotNull(dao::get).forEach { tray.apply(TrayStep.plan(it, muted).let { s -> if (s is TrayStep.Show) s.copy(silent = true) else s }) }
                 }
                 val s = sync
                 if (s != null) s.flushSoon() else sendAlone()
