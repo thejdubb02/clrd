@@ -10,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.concurrent.thread
 
 /** More than one server (#78): account 0 is the install as it was, and each account keeps its own settings and rows. */
 @RunWith(RobolectricTestRunner::class)
@@ -44,5 +45,17 @@ class AccountTest {
         assertTrue(ctx.prefs.getBoolean("stack", false)) // phone choices stay in the "clrd" file, not a second server's
         assertTrue(!work.prefs.contains("stack"))
         home.db.close(); work.db.close()
+    }
+
+    /** #994: a sync dropping closed rows never writes over a swipe's hide that lands at the same time. */
+    @Test fun aSwipeHideIsSavedAndNeverLostToASync() {
+        val acct = ctx.account
+        val gen = acct.configGen
+        assertTrue(acct.hide(listOf("swiped"), gen))
+
+        val sync = thread { repeat(300) { acct.hide(listOf("gone"), gen); acct.keepHidden { it != "gone" } } }
+        repeat(300) { acct.hide(listOf("h$it"), gen) }
+        sync.join()
+        assertEquals((0 until 300).map { "h$it" }.toSet() + "swiped", acct.trayHidden)
     }
 }

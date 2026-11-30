@@ -255,11 +255,12 @@ class Tray(private val ctx: Context, private val acct: Account) {
      */
     fun reconcile(rows: List<Notif>, muted: Set<String>) {
         val open = rows.map { it.id }.toSet()
-        acct.run { trayHidden = trayHidden.filterTo(HashSet()) { it in open } } // closed rows need no hiding
+        acct.keepHidden { it in open } // closed rows need no hiding
         dndLost() // a pass turned back on in Android's settings takes the #380 notice with it on the next sync or launch
         val want = rows.map { TrayStep.plan(it, muted) }.filterIsInstance<TrayStep.Show>()
             .sortedByDescending { it.n.createdAt }.take(if (App.of(ctx).stack) 32 else 40)
-        val wantIds = want.map { tag(it.n.id) }.toSet()
+        val hidden = acct.trayHidden // a sync can repost a row just before its swipe is saved: the next pass takes it out (#994)
+        val wantIds = want.filter { it.n.id !in hidden }.map { tag(it.n.id) }.toSet()
         val showing = nm.activeNotifications.filter { it.id == 0 && owns(it.tag, tagPrefix) }.map { it.tag }.toSet()
         showing.filter { it !in wantIds }.forEach { nm.cancel(it, 0) }
         want.forEach { post(it.n, silent = true) } // reposting a showing one updates it (state, buttons) without a sound
@@ -320,7 +321,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
         val app = App.of(ctx)
         if (n.id in acct.trayHidden) { // hidden by a bulk clear on this phone (#265): only a new alert brings it back
             if (silent) return
-            acct.trayHidden -= n.id
+            acct.keepHidden { it != n.id }
         }
         val text = Md.tray(n.message, n.isMarkdown && acct.formatting.value)
         val b = NotificationCompat.Builder(ctx, Sounds.channel(n.priority, acct.sound))

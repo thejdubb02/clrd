@@ -1,0 +1,1 @@
+- Android: a notification swiped out of the shade no longer comes back on the next sync. The hide is saved to disk at once, and a sync running at the same moment can no longer write over it.
