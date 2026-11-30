@@ -399,7 +399,7 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
         val subs = acct.subs.value
         val (keep, out) = if (seq == 0L && subs?.filtered == true) notifs.partition { subs.subscribed(it.topic) } else notifs.toList() to emptyList<Notif>()
         if (out.isNotEmpty()) app.outside.value++
-        val saved = dao.applyAll(keep, seq, answer)
+        val saved = acct.db.runInTransaction<List<Notif>> { undone(dao.applyAll(keep, seq, answer)) }
         // #500: a live repeat Room dropped (our own mark's answer got in first) still rings the newer row, if that one shows unacked.
         // Only when the newer row differs by marks alone (#504): after a Clear and Undo it is a new state, and an Undo stays quiet.
         // And never when the repeat is older than this phone's own state change: when it made every change the rows can match (#550).
@@ -421,6 +421,18 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
             )
         }
         acct.pruneCleared()
+    }
+
+    /** A cleared row whose last queued action is an Undo stays back until that Undo is sent, as the phone showed it (#993). */
+    private fun undone(rows: List<Notif>): List<Notif> {
+        // A reply or ack queued after the Undo does not change what the card shows, so it does not hide the Undo.
+        val reopen = dao.pending().filter { it.action != "reply" && it.action != "ack" }.associateBy { it.notifId }.filterValues { it.action == "reopen" }
+        return rows.map { n ->
+            val p = reopen[n.id]?.takeIf { n.isFinal } ?: return@map n
+            val until = snoozeEnd(org.json.JSONObject(p.body))
+            if (until != null) dao.snooze(n.id, until, true) else dao.setState(n.id, Notif.ACTIVE)
+            n.copy(state = if (until != null) Notif.SNOOZED else Notif.ACTIVE, snoozeUntil = until ?: n.snoozeUntil)
+        }
     }
 
     override fun live(notifs: Collection<Notif>, arrive: Boolean) = ifMine { app.moving(notifs.map { it.id to Moved(0, arrive, it.state, it.stateBy) }) }
@@ -492,8 +504,8 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
         acct.tray.reconcile(dao.openNow().filter { it.id !in waiting }, acct.muted)
     }
 
-    /** A queued dismiss or snooze that has not reached the server yet wins over what the server last said. */
-    private fun waiting() = dao.pending().filter { it.action == "dismiss" || it.action == "snooze" }.map { it.notifId }.toSet()
+    /** A row's last queued action that has not reached the server yet wins over what the server last said; same rule as [Dao.inbox] (#993). */
+    private fun waiting() = dao.pending().associateBy { it.notifId }.filterValues { it.action == "dismiss" || it.action == "snooze" }.keys
 }
 
 /** A topic_previews object as topic to on or off; a topic without a boolean has no choice of its own. */

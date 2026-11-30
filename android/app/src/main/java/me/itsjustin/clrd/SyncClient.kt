@@ -387,6 +387,9 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
         // action queued: the event that changed the row may already be behind the cursor.
         try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
     }
+    // A refused Undo leaves the queue before the server's row is saved, so it does not keep that row back (#993).
+    val refusedUndo = !changed && p.action == "reopen"
+    if (refusedUndo) store.removePending(p)
     answer?.let { runCatching { Notif.fromJson(JSONObject(it)) }.getOrNull() }?.let { store.apply(listOf(it), 0, quiet = mine, answer = changed) }
-    store.removePending(p)
+    if (!refusedUndo) store.removePending(p)
 }
