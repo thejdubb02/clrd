@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { checkAppearance } from './appearance.mjs';
+import { checkCommandPalette, checkShortcutSwitch } from './command-palette.mjs';
 
 const bin = process.env.CLRD_BIN || 'clrd';
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -20,6 +22,7 @@ const env = { ...process.env, CLRD_DB: join(mkdtempSync(join(tmpdir(), 'clrd-e2e
 const token = name => execFileSync(bin, ['token', 'create', '--name', name, '--scope', 'admin', '--approve', 'allowed'], { env, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
 const laptop = token('laptop');
 const phone = token('pixel-9');
+const kiosk = token('kiosk'); // its own browsers only, for the sign-in pick list (#1016)
 
 const server = spawn(bin, [], { env, stdio: 'inherit' });
 const api = async (tok, path, body) => {
@@ -76,6 +79,8 @@ try {
   // A fresh install has nothing for the format check to show (#320).
   const fresh = await (await page.request.get(base + '/app/settings')).text();
   assert.ok(fresh.includes('id="snz-h"') && !fresh.includes('data-format-check'), 'a fresh install shows the format check');
+
+  await checkCommandPalette(page);
 
   // Empty first run: one tip card, send-a-test first; Next moves on, and Copy
   // holds this instance's own address.
@@ -341,34 +346,7 @@ try {
   assert.ok(Math.abs(new Date(tapped.snooze_until) - before - 2 * 3600e3) < 60e3, `tap snoozed until ${tapped.snooze_until}, not the 2 hour default`);
   // The Settings form saves the list; a default left out of it falls back to its first entry.
   await sp.goto(`${base}/app/settings`);
-  // #963: the saved switch controls page-wide keystrokes in other open
-  // inboxes, while modified shortcuts and regular controls still work.
-  const shortcutSwitch = sp.getByRole('switch', { name: 'Single-character shortcuts' });
-  assert.ok(await shortcutSwitch.isChecked(), 'single-character shortcuts must default to on');
-  const keyPage = await sp.context().newPage();
-  await keyPage.goto(base + '/app');
-  await keyPage.keyboard.press('/');
-  await keyPage.locator('#q:focus').waitFor();
-  await keyPage.locator('#q').blur();
-  await shortcutSwitch.uncheck();
-  await keyPage.locator('[data-no-single-key]').waitFor({ state: 'attached' });
-  await keyPage.reload();
-  await keyPage.locator('[data-no-single-key]').waitFor({ state: 'attached' });
-  await keyPage.keyboard.press('/');
-  assert.equal(await keyPage.locator('#q:focus').count(), 0);
-  await keyPage.keyboard.press('g');
-  await keyPage.keyboard.press(',');
-  assert.equal(new URL(keyPage.url()).pathname, '/app');
-  await keyPage.keyboard.press('Control+k');
-  await keyPage.locator('#palette[open] #palette-input:focus').waitFor();
-  await keyPage.keyboard.press('Escape');
-  await keyPage.getByRole('button', { name: 'Commands' }).press('Enter');
-  await keyPage.locator('#palette[open] #palette-input:focus').waitFor();
-  await keyPage.keyboard.press('Escape');
-  assert.equal((await sp.request.put(base + '/api/v1/settings', { data: { single_key_shortcuts: true } })).status(), 200);
-  await keyPage.locator('[data-no-single-key]').waitFor({ state: 'detached' });
-  await until(sp, () => document.querySelector('[data-single-key-shortcuts]').checked);
-  await keyPage.close();
+  await checkShortcutSwitch(sp, base);
   await sp.getByLabel('Times').fill('30m, 1d');
   await sp.getByLabel('Default').selectOption('24h'); // a time just typed can be the default before saving
   // While the save is on its way, the forms are locked: the reload after it would drop an edit (#214).
@@ -406,30 +384,7 @@ try {
   assert.notEqual(await swipe1.inputValue(), was, 'unsaved swipe edit dropped');
   await putSettings({ keep_cleared_days: keep0 });
   await sp.reload();
-  // Appearance (#583): a saved choice beats the device, at once and on every page, before
-  // first paint; System follows the device again.
-  const dark = () => sp.evaluate(() => document.documentElement.classList.contains('dark'));
-  await sp.emulateMedia({ colorScheme: 'light' });
-  await sp.getByLabel('Light or dark').selectOption('dark');
-  assert.ok(await dark(), 'Dark did not apply at once');
-  assert.equal(await sp.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(15, 17, 20)', 'Dark set the class but not the colors');
-  await sp.addInitScript(() => new MutationObserver((_, o) => {
-    if (document.body) { window.darkAtBody = document.documentElement.classList.contains('dark'); o.disconnect(); }
-  }).observe(document, { childList: true, subtree: true }));
-  for (const path of ['/', '/docs/spec', '/app/settings']) {
-    await sp.goto(base + path);
-    assert.equal(await sp.evaluate(() => window.darkAtBody), true, `${path} painted light before going dark`);
-  }
-  assert.equal(await sp.getByLabel('Light or dark').inputValue(), 'dark', 'the saved choice did not show');
-  await sp.emulateMedia({ colorScheme: 'dark' });
-  await sp.getByLabel('Light or dark').selectOption('light');
-  assert.equal(await dark(), false, 'Light lost to a dark device');
-  await sp.getByLabel('Light or dark').selectOption('');
-  assert.ok(await dark(), 'System did not follow a dark device');
-  await sp.emulateMedia({ colorScheme: 'light' });
-  // The device change arrives as an event, so poll for it (#714).
-  await until(sp, () => !document.documentElement.classList.contains('dark'))
-    .catch(() => assert.fail('System did not follow the device changing'));
+  await checkAppearance(sp, base, laptop);
   // Color themes (#584): preview locally, reject faint text, then follow the
   // saved palette live in an independent browser and before its next paint.
   const theme = sp.getByLabel('Color theme', { exact: true });
@@ -1197,6 +1152,70 @@ try {
     await a.getByText('browser b unlinked by browser a').waitFor();
     await a.context().close(); await b.context().close();
     console.log('ok: unlink a browser from another; it goes to sign-in at once');
+  }
+
+  // Typed-in token sign-in (#1016): with no old browser to take back it signs
+  // straight in; a wrong token shows no list; otherwise "Sign in as" lists the
+  // token's signed-out browsers, "A new device" first, and picking one keeps
+  // its row while the old cookie stops working.
+  {
+    const kioskDevices = async () => (await (await fetch(base + '/api/v1/devices?all=1', { headers: { Authorization: `Bearer ${kiosk}` } })).json()).devices.filter(d => d.kind === 'browser' && d.via === 'kiosk'); // kiosk is admin: it sees every token's rows
+    const typeIn = async (page, tok, name) => {
+      await page.getByLabel('Token', { exact: true }).fill(tok);
+      if (name) await page.getByLabel(/Name this browser/).fill(name);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    };
+    const pickList = p => p.getByLabel('Sign in as');
+
+    const first = await browser.newPage();
+    await first.goto(base + '/app');
+    await typeIn(first, kiosk, 'Kiosk');
+    await first.locator('.is-live').waitFor({ timeout: 5000 });
+    assert.equal((await kioskDevices()).length, 1, 'nothing to take back: one click, one new row');
+    await first.context().close();
+
+    // An old browser that lost its cookie: signed in once, never opened a stream.
+    const lost = await browser.newContext();
+    assert.ok((await lost.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Old kiosk' } })).ok(), 'old kiosk sign-in');
+    const oldId = (await kioskDevices()).find(d => d.name === 'Old kiosk').id;
+
+    const p = await browser.newPage();
+    await p.goto(base + '/app');
+    await typeIn(p, 'clrd_wrong', '');
+    await p.getByText('That token did not work').waitFor();
+    assert.equal(await pickList(p).isVisible(), false, 'no list before the token is proven');
+    await typeIn(p, kiosk, '');
+    await pickList(p).waitFor();
+    assert.equal(await pickList(p).inputValue(), '', 'never preselected');
+    assert.ok((await pickList(p).locator('option').allTextContents()).includes('Old kiosk'), 'the signed-out browser is offered');
+    const mine = (await kioskDevices()).map(d => d.id), offered = (await pickList(p).locator('option').evaluateAll(os => os.map(o => o.value))).slice(1);
+    assert.ok(offered.every(id => mine.includes(id)), 'only browsers under this token, never another token\'s');
+    const before = (await kioskDevices()).length;
+    await pickList(p).selectOption({ label: 'Old kiosk' });
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await p.locator('.is-live').waitFor({ timeout: 5000 });
+    const after = await kioskDevices();
+    assert.equal(after.length, before, 'a reconnect adds no row');
+    assert.equal(after.find(d => d.name === 'Old kiosk')?.id, oldId, 'same row id and name');
+    assert.equal((await lost.request.get(base + '/api/v1/devices')).status(), 401, 'the old cookie stops working');
+    await lost.close(); await p.context().close();
+
+    // "A new device" stays the plain sign-in: a new row, the old one kept.
+    const spare = await browser.newContext();
+    assert.ok((await spare.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Spare' } })).ok(), 'spare sign-in');
+    const q = await browser.newPage();
+    await q.goto(base + '/app');
+    await typeIn(q, kiosk, 'Kiosk two');
+    await pickList(q).waitFor();
+    const n = (await kioskDevices()).length;
+    await q.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await q.locator('.is-live').waitFor({ timeout: 5000 });
+    const names = (await kioskDevices()).map(d => d.name);
+    assert.equal(names.length, n + 1, 'A new device adds a row');
+    assert.ok(names.includes('Spare') && names.includes('Kiosk two'), 'the old row is left alone');
+    assert.equal((await spare.request.get(base + '/api/v1/devices')).status(), 200, 'the spare stays signed in');
+    await spare.close(); await q.context().close();
+    console.log('ok: a typed-in token sign-in offers the signed-out browsers, and picking one keeps its row');
   }
 
   // Sound (#282): a live new notification plays the chosen sound, chime with no

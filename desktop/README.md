@@ -67,7 +67,9 @@ which has no toasts, only the refusal was seen: showing one fails cleanly.
   The app puts it into the web view's cookie store itself, HttpOnly and for
   the server's host only. It has no expiry, so the web view keeps it in
   memory and does not write it to disk; the app asks for a new one at each
-  start.
+  start. It asks with this computer's install id, so the server keeps the
+  window as the same device: a theme or an Appearance (Light, Dark or
+  System) picked for this device in the window stays picked after a restart.
 - The token stays in the OS keychain (Secret Service on Linux, Credential
   Manager on Windows) and in the core's memory. It is sent only as an
   `Authorization` header on API calls.
@@ -167,6 +169,13 @@ skipped with the file there and removed with the app. Windows starting clrd
 from it, and the Startup switch holding after a newer installer, have not
 been seen on a Windows computer.
 
+Removing clrd keeps its settings and the web view's files, in
+`%APPDATA%\org.clrd.desktop` and `%LOCALAPPDATA%\org.clrd.desktop`, so a
+reinstall starts where it left off. Tick "Delete the application data" in
+the uninstaller, or run it silently as `uninstall.exe /S /DELETEAPPDATA`, to
+remove those folders and clrd's registry key too. The token is in Windows
+Credential Manager, and the app removes it when you unlink this computer.
+
 ## Updates on Windows
 
 Official builds will take updates from this repo's GitHub Releases: the feed
@@ -214,6 +223,9 @@ its signature and `latest.json` as a workflow file for a few days. It
 publishes nothing. None of these are set yet, so a run by hand stops with an
 error.
 
+- Until the first release exists, GitHub answers the feed address with 404.
+  The app reads that as "up to date" and says nothing; any other failure of
+  the update server is still shown when Check for updates is pressed.
 - The app asks at start and every six hours. A newer installer is kept and
   run only when its signature verifies against the key in the build and was
   made for the very version the feed names, so a feed cannot pass an old

@@ -212,6 +212,10 @@
          "install": {
           "type": "string",
           "description": "Optional id this browser keeps for itself, 16 to 64 of A-Z a-z 0-9 _ -. A row of the same install under the same token is this browser signed in before: it is replaced, and the new row keeps the lower of the two approve settings."
+         },
+         "reconnect": {
+          "type": "string",
+          "description": "Optional id of a signed-out browser row with can_reconnect in this token's device list: sign in as that row (same id, name and settings, a fresh token, the old one revoked) instead of a new one. Its approve never rises. 409 when that row can not be reconnected, 404 when it is not in the list."
          }
         },
         "required": [
@@ -236,6 +240,10 @@
          "install": {
           "type": "string",
           "description": "Optional id this browser keeps for itself, 16 to 64 of A-Z a-z 0-9 _ -. A row of the same install under the same token is this browser signed in before: it is replaced, and the new row keeps the lower of the two approve settings."
+         },
+         "reconnect": {
+          "type": "string",
+          "description": "Optional id of a signed-out browser row with can_reconnect in this token's device list: sign in as that row (same id, name and settings, a fresh token, the old one revoked) instead of a new one. Its approve never rises. 409 when that row can not be reconnected, 404 when it is not in the list."
          }
         },
         "required": [
@@ -1746,7 +1754,7 @@
       "schema": {
        "type": "string"
       },
-      "description": "Any value: list every device, not only recent ones, with kind (token, browser or phone), via, linked_at, last_seen_at, this, can_unlink, sound, approve (allowed, ask or denied: may it answer approval requests), clears_everywhere (true by default: its clears reach every device; false: they hide the notification on that device only), and the live sync state: connected (has a stream open now), caught_up (one of its streams has finished replay) and synced_seq (the last event seq the server sent it). A full admin sees every token; anyone else sees the devices under the token they signed in with, phones linked from them and browsers those phones approved."
+      "description": "Any value: list every device, not only recent ones, with kind (token, browser or phone), via, linked_at, last_seen_at, this, can_unlink, can_reconnect (a sign-in by the caller may take this row back), sound, approve (allowed, ask or denied: may it answer approval requests), clears_everywhere (true by default: its clears reach every device; false: they hide the notification on that device only), and the live sync state: connected (has a stream open now), caught_up (one of its streams has finished replay) and synced_seq (the last event seq the server sent it). A full admin sees every token; anyone else sees the devices under the token they signed in with, phones linked from them and browsers those phones approved."
      }
     ]
    }
@@ -1842,8 +1850,8 @@
   },
   "/api/v1/devices/{id}": {
    "put": {
-    "summary": "Rename a device or set its notification sound or theme",
-    "description": "Scope read. Body {\"sound\":\"chime\"}, {\"name\":\"Work laptop\"} or both. sound needs a token not limited to some topics and is a name from GET /api/v1/sounds; an unknown name gives 400 listing the valid ones. name renames a browser or phone (403 for a typed-in token or agent; an empty name gives 400). The caller must see the device in GET /api/v1/devices?all=1 (else 404). Returns the device. The settings stream carries the new sound or theme. Use a separate request with {\"theme\":\"midnight\"} for an override (id this is the caller), or an empty theme to follow the owner's choice.",
+    "summary": "Rename a device or set its notification sound, theme or appearance",
+    "description": "Scope read. Body {\"sound\":\"chime\"}, {\"name\":\"Work laptop\"} or both. sound needs a token not limited to some topics and is a name from GET /api/v1/sounds; an unknown name gives 400 listing the valid ones. name renames a browser or phone (403 for a typed-in token or agent; an empty name gives 400). The caller must see the device in GET /api/v1/devices?all=1 (else 404). Returns the device. Set theme or appearance separately from sound and name. An empty theme follows the owner's choice. appearance is system, light or dark. Use id this to set the calling device's theme or appearance. The settings stream carries the calling device's values.",
     "tags": [
      "sync"
     ],
@@ -1858,6 +1866,7 @@
           "type": "string"
          },
          "theme": {"type": "string", "enum": ["", "default", "high-contrast", "midnight", "custom"]},
+         "appearance": {"type": "string", "enum": ["system", "light", "dark"]},
          "name": {
           "type": "string"
          }
@@ -5730,12 +5739,31 @@
      "auth"
     ],
     "description": "The waiting browser is signed in with this token's access. A form post (from /pair) gets an HTML page back.",
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "reconnect": {
+          "type": "string",
+          "description": "Optional id of a signed-out browser row with can_reconnect in this token's device list: the browser signs in as that row instead of a new one."
+         }
+        }
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "name"
      },
      "404": {
-      "description": "Expired, used or unknown"
+      "description": "Expired, used or unknown, or reconnect is not in the device list"
+     },
+     "409": {
+      "description": "That reconnect row can not be reconnected"
      }
     },
     "parameters": [
@@ -5854,15 +5882,31 @@
      "auth"
     ],
     "description": "Only the token that made the code. The phone's next claim gets its token.",
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "reconnect": {
+          "type": "string",
+          "description": "Optional id of a signed-out phone row with can_reconnect in this token's device list: the phone's claim gets a fresh token for that row instead of a new one."
+         }
+        }
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "name"
      },
      "404": {
-      "description": "Expired, used, unknown or not made by this token"
+      "description": "Expired, used, unknown or not made by this token, or reconnect is not in the device list"
      },
      "409": {
-      "description": "No phone has scanned the code yet"
+      "description": "No phone has scanned the code yet, or that reconnect row can not be reconnected"
      }
     },
     "parameters": [
@@ -7035,6 +7079,7 @@
      "theme": {"type": "string", "enum": ["default", "high-contrast", "midnight", "custom"]},
      "theme_colors": {"$ref": "#/components/schemas/ThemeColors"},
      "device_theme": {"type": "string", "description": "The asking device's override, omitted when following the owner's theme."},
+     "appearance": {"type": "string", "enum": ["system", "light", "dark"], "description": "The asking device's light or dark preference. When omitted, use an existing local preference or System."},
      "single_key_shortcuts": {"type": "boolean", "default": true, "description": "The asking owner's web inbox shortcut preference."},
      "subscriptions": {
       "type": "object",

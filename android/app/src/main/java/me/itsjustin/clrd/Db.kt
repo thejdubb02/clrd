@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface NotifDao {
-    @Query("SELECT * FROM notif WHERE state IN ('active','acknowledged') ORDER BY createdAt DESC")
+    /** A row whose latest queued action is a Clear or Snooze stays out, even when a newer event from the server came in first. */
+    @Query("SELECT * FROM notif WHERE state IN ('active','acknowledged') AND id NOT IN (SELECT p.notifId FROM pending p WHERE p.action IN ('dismiss','snooze') AND p.`key` = (SELECT MAX(q.`key`) FROM pending q WHERE q.notifId = p.notifId)) ORDER BY createdAt DESC")
     fun inbox(): Flow<List<Notif>>
 
     @Query("SELECT * FROM notif WHERE state = 'snoozed' ORDER BY snoozeUntil")

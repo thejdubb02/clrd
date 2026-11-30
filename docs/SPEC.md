@@ -800,6 +800,33 @@ scheme.
   system from the User-Agent ("Firefox 120 on Linux") or the link claim's
   optional `detail` ("Pixel 8, Android 15"), so rows of one name can be told
   apart.
+- **Reconnect a signed-out device (#1012).** A browser that lost its cookie
+  or a reinstalled phone still has its row. Its owner, signing it in again,
+  can name that row: `reconnect` (a device id) on `POST /api/v1/session`
+  (JSON or form), on `POST /api/v1/pair/{code}/approve` (JSON
+  `{"reconnect":id}` or the `/pair` page's form) for a browser, and on
+  `POST /api/v1/link/{code}/approve` (JSON `{"reconnect":id}`) for a phone.
+  The device then signs in as that row: same id, name and per-device
+  settings, no new row. It gets a fresh token and the old one is revoked in
+  the same transaction; a stream still open on it ends, and its web push
+  subscriptions are dropped. Only a row the device list marks
+  `can_reconnect` for the token signing in can be named: a browser or phone
+  under the same typed-in token, not the caller, with no stream open and
+  nothing signed in under it. A browser row only by a browser sign-in, a
+  phone row only by a phone link; anything else is 409 `conflict`, and an id
+  outside the caller's device list is 404. The row's `approve` becomes the
+  lower of its own and the signing-in token's, so a reconnect never raises it
+  (#187), and it keeps the token's scopes, topics and grants as a new row
+  would. The device's own word is never enough: the owner signs in every
+  time, and nothing reconnects from a saved browser id. The change appends an
+  event of type `device`, `{"seq","type":"device","action":"reconnected","id"}`,
+  that only the owner's streams receive (clients ignore unknown types,
+  section 3), and a `reconnected` line in the device log. The web sign-in
+  form offers the same choice (#1016): after a typed-in token, it reads
+  `GET /api/v1/devices` with that token, and when the list has browsers
+  marked `can_reconnect` it shows a "Sign in as" list, never preselected,
+  before it signs in. With none, or when the token fails, it signs in as a
+  new device as before.
 - `DELETE /api/v1/session` revokes
   the browser's token and clears the cookie. The cookie works on `/api/v1/*`
   only, never on the ntfy-style GET publish webhooks.
@@ -1008,8 +1035,8 @@ resolved`), `ntfy_import` and `cache-expiry` (the cache retention prune).
 | GET/PUT/DELETE | `/api/v1/push` | Get the browser's subscription status and public VAPID key, save a subscription, or remove it (section 9). PUT and DELETE return 204. |
 | GET | `/api/v1/favicon?host=` | A site's icon, or a fallback (section 2.1). |
 | GET | `/api/v1/preview?url=&topic=` | A link's preview card; 403 while previews are off (section 2.1). |
-| GET | `/api/v1/devices` | Devices (tokens) seen in the last 10 min, from the same set `?all=1` shows: `{devices:[{id,name,last_seen_at}]}`. With `?all=1`: every linked device, `{devices:[{id,name,detail,kind,via,via_id,linked_at,last_seen_at,this,can_unlink,sound,approve,clears_everywhere,can_approve,connected,caught_up,synced_seq}]}`; `detail` is the browser and system or what the app sent (section 4, absent when unknown); `kind` is `token`, `browser` or `phone`. `via` and `via_id` are the name and id of the token or device it hangs under (absent for a token), `approve` is its setting from "Who may approve" in section 4, `clears_everywhere` its "Clears everywhere" option (section 2, true by default). `can_approve` is true only on the caller's own row (`this`), when the caller may change who approves: `approve` is `allowed` and the token is on every topic. `connected` is true while the device has a stream open, `caught_up` once one of them has sent `ready`, and `synced_seq` is the last event seq that device's stream has passed, sent to it or not visible to it, leaving out another device's own clears (0 when not connected); compare it with the current seq from your own stream. The inbox draws one dot per device from this list, green when `connected` and `caught_up`, and counts the green ones as "In sync on N devices". The server cannot see whether the device applied it, only that it was sent. A full admin sees every token; anyone else sees the token they signed in with, the browsers signed in with it, the phones linked from those and the browsers those phones approved. Never a secret or hash. |
-| GET | `/api/v1/devices/log` | The last 200 links, sign-ins and unlinks for the same devices, newest first: `{events:[{at,action,device,device_id,by}]}`. |
+| GET | `/api/v1/devices` | Devices (tokens) seen in the last 10 min, from the same set `?all=1` shows: `{devices:[{id,name,last_seen_at}]}`. With `?all=1`: every linked device, `{devices:[{id,name,detail,kind,via,via_id,linked_at,last_seen_at,this,can_unlink,can_reconnect,sound,approve,clears_everywhere,can_approve,connected,caught_up,synced_seq}]}`; `detail` is the browser and system or what the app sent (section 4, absent when unknown); `kind` is `token`, `browser` or `phone`. `via` and `via_id` are the name and id of the token or device it hangs under (absent for a token), `approve` is its setting from "Who may approve" in section 4, `can_reconnect` whether a sign-in by the caller may take that row back (section 4, #1012), `clears_everywhere` its "Clears everywhere" option (section 2, true by default). `can_approve` is true only on the caller's own row (`this`), when the caller may change who approves: `approve` is `allowed` and the token is on every topic. `connected` is true while the device has a stream open, `caught_up` once one of them has sent `ready`, and `synced_seq` is the last event seq that device's stream has passed, sent to it or not visible to it, leaving out another device's own clears (0 when not connected); compare it with the current seq from your own stream. The inbox draws one dot per device from this list, green when `connected` and `caught_up`, and counts the green ones as "In sync on N devices". The server cannot see whether the device applied it, only that it was sent. A full admin sees every token; anyone else sees the token they signed in with, the browsers signed in with it, the phones linked from those and the browsers those phones approved. Never a secret or hash. |
+| GET | `/api/v1/devices/log` | The last 200 links, sign-ins, reconnects and unlinks for the same devices, newest first: `{events:[{at,action,device,device_id,by}]}`. |
 | GET | `/api/v1/sounds` | Valid notification sound names: `{sounds:[...],default:"default"}`. |
 | PUT | `/api/v1/devices/{id}` | Rename a browser or phone, `{name:"Work laptop"}` (403 for a typed-in token or agent, 400 when empty), set its sound, `{sound:"chime"}`, a name from `/api/v1/sounds`, or both. Same device list and 404 as DELETE; a token limited to some topics gets 403; an unknown name gets 400 listing the valid ones. Returns the device. The device list (`?all=1`) shows each device's `sound`, and `GET /api/v1/settings` and the settings stream message show the asking device's own `sound` (`PUT /api/v1/settings {sound}` sets it). |
 | DELETE | `/api/v1/devices/{id}` | Unlink a browser or phone from that list: it is signed out at once and its WebSocket closes. Unlinking a phone also signs out the browsers it approved. A typed-in token gives 403 (revoke it with `/api/v1/tokens`); a device outside the list gives 404. Needs `read`, except that a device may always unlink itself, whatever its scopes (#609); `{id}` = `this` means the asking device, so it need not look up its own id. |
@@ -1716,7 +1743,7 @@ JavaScript off the web page shows every section and no search box.
 | Display | `formatting` | Message text | markdown, formatting, links, preview, site icons | web |
 | Display | `topic-icons` | Topic icons | icon, image, avatar, picture | web |
 | Display | `format` | Message format check | format, markdown check, broken, warning | web, only with findings |
-| Display | `appearance` | Appearance | theme, dark mode, light mode, colors, system | both: System, Light or Dark, kept per browser or phone |
+| Display | `appearance` | Appearance | theme, dark mode, light mode, colors, system | both: System, Light or Dark, kept per device |
 | Display | `color-rules` | Color rules | color, colour, highlight, severity, priority, tint, bar, gradient | web, only where the token may change them |
 | Devices | `server` | Server | server, address, url, token, sign in, log in | Android |
 | Devices | `servers` | Servers | server, add server, another server, switch, remove | Android |
@@ -1756,6 +1783,17 @@ Rules: no gradients, flat fills, 1px hairlines, radius 6 (chips, inputs), 8
 (buttons, menus) and 12 (cards, dialogs), square-cornered chips for state, orange only when something needs you, green means it went away. A user's color rules (section 2.1) color their own cards, gradient included; clrd's own chrome keeps these rules. Dark
 mode swaps paper and ink, and accents use the lighter dark mode values above where given. Each app offers System (the default, follows the device), Light and Dark in Display, Appearance. Wordmark `clrd`, Geist 600, letter-spacing -0.05em.
 
+### Appearance (#583)
+
+`GET /api/v1/settings` and the `settings` stream expose `appearance` for the
+calling device, with value `system`, `light` or `dark`. When absent, use the
+device's existing local preference, if any, or System. An explicit
+`system` follows the operating system and supersedes any old local choice.
+`PUT /api/v1/devices/{id}` with `{"appearance":"dark"}` and MCP
+`device_appearance(id, appearance)` set it for a device the caller can see,
+with read scope. Use `this` for the calling device. The web inbox applies the
+calling device's saved preference before first paint and follows live changes.
+
 ### Single-character shortcuts (#963)
 
 The web inbox's Keyboard shortcuts switch controls letter and punctuation
@@ -1771,7 +1809,7 @@ Tab, Enter, and Ctrl or Cmd+K remain available with the switch off.
 Web inbox Settings, Appearance offers Default, High contrast, Midnight and
 Custom. Default retains the brand tokens above. High contrast has light and
 dark palettes with stronger outlines. Midnight has a cool light palette and
-a true black dark background. The browser's System, Light or Dark selection
+a true black dark background. The device's System, Light or Dark selection
 chooses the built-in variant. Custom uses its own background luminance
 (below 0.179 is dark).
 

@@ -1,0 +1,1 @@
+- Desktop: the app's window signs in as the same device at every start, so a theme or Appearance (Light, Dark or System) picked in it is kept after a restart (#583).

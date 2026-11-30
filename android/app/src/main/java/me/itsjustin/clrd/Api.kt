@@ -19,6 +19,9 @@ class HttpError(val code: Int, msg: String, val retryAfterMs: Long? = null, val 
 
     /** 4xx other than auth and rate limit means the request itself is wrong (gone, already final): retrying will not help. */
     val isPermanent get() = code in 400..499 && !isAuth && code != 408 && code != 429
+
+    /** For a queued action, a 403 means this token may not do it (a 401 is the failed sign-in): drop it, never hold the queue. */
+    val dropsAction get() = isPermanent || code == 403
 }
 
 /** `Retry-After` in seconds, at most an hour. The rare HTTP-date form counts as absent. */
@@ -65,7 +68,16 @@ class Api(internal val http: OkHttpClient, baseUrl: String, private val token: S
     /** Name of the browser waiting on pairing [code] (issue #74). 404 when unknown, expired or used. */
     fun pairInfo(code: String): String = JSONObject(get("/api/v1/pair/$code")).getString("name")
 
-    fun pairApprove(code: String) { post("/api/v1/pair/$code/approve") }
+    /** [reconnect]: a signed-out browser row to sign in as instead of a new device (#1012). */
+    fun pairApprove(code: String, reconnect: String? = null) {
+        post("/api/v1/pair/$code/approve", reconnect?.let { JSONObject().put("reconnect", it).toString() } ?: "{}")
+    }
+
+    /** Browser rows a pair approve may name as `reconnect` (#1012); none when the list cannot be read. */
+    fun reconnectable(): List<JSONObject> = runCatching {
+        val a = JSONObject(get("/api/v1/devices?all=1")).optJSONArray("devices") ?: return emptyList()
+        (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optBoolean("can_reconnect") && it.optString("kind") == "browser" }
+    }.getOrDefault(emptyList())
 
     fun pairDeny(code: String) { post("/api/v1/pair/$code/deny") }
 

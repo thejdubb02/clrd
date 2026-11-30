@@ -21,6 +21,11 @@ import (
 // owner's filtered streams pick it up, by that name (view.changedBy).
 const EventSubscriptions = "subscriptions"
 
+// EventDevice tells an owner's devices that one of theirs changed (#1012):
+// {"seq","type":"device","action":"reconnected","id"}. Its topic is
+// subMark+"d:"+owner, which only that owner's streams get (visible).
+const EventDevice = "device"
+
 const subMark = "!"
 
 // view is one reader's subscriptions filter.
@@ -315,16 +320,13 @@ func (s *Server) changeSubs(ctx context.Context, owner string, newTopics *bool, 
 		cur = *newTopics
 	}
 	e := Event{Type: EventSubscriptions, Notification: &Notification{Topic: subMark + owner}}
-	res, err := tx.ExecContext(ctx, `INSERT INTO events (type, topic, data, created_at) VALUES (?, ?, '', ?)`, e.Type, e.Notification.Topic, ms(now()))
+	err = addEvent(ctx, tx, &e, func(seq int64) []byte {
+		if rid != "" { // checked to need no escaping; lets the client that sent it find its own change (#702)
+			return fmt.Appendf(nil, `{"seq":%d,"type":%q,"request_id":%q}`, seq, e.Type, rid)
+		}
+		return fmt.Appendf(nil, `{"seq":%d,"type":%q}`, seq, e.Type)
+	})
 	if err != nil {
-		return err
-	}
-	e.Seq, _ = res.LastInsertId()
-	e.Raw = fmt.Appendf(nil, `{"seq":%d,"type":%q}`, e.Seq, e.Type)
-	if rid != "" { // checked to need no escaping; lets the client that sent it find its own change (#702)
-		e.Raw = fmt.Appendf(nil, `{"seq":%d,"type":%q,"request_id":%q}`, e.Seq, e.Type, rid)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE events SET data = ? WHERE seq = ?`, string(e.Raw), e.Seq); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sub_owners (owner, new_topics, seq, moved) VALUES (?, ?, ?, CASE WHEN ? THEN ?3 ELSE 0 END)
@@ -338,6 +340,19 @@ func (s *Server) changeSubs(ctx context.Context, owner string, newTopics *bool, 
 	s.seq.Store(e.Seq)
 	s.hub.publish(e)
 	return nil
+}
+
+// addEvent appends e to the log in tx, with raw(seq) as its data, and sets
+// e.Seq and e.Raw. The caller holds s.mu, so seq order stays delivery order.
+func addEvent(ctx context.Context, tx *sql.Tx, e *Event, raw func(seq int64) []byte) error {
+	res, err := tx.ExecContext(ctx, `INSERT INTO events (type, topic, data, created_at) VALUES (?, ?, '', ?)`, e.Type, e.Notification.Topic, ms(now()))
+	if err != nil {
+		return err
+	}
+	e.Seq, _ = res.LastInsertId()
+	e.Raw = raw(e.Seq)
+	_, err = tx.ExecContext(ctx, `UPDATE events SET data = ? WHERE seq = ?`, string(e.Raw), e.Seq)
+	return err
 }
 
 // ownerReaders is the typed-in tokens of owner, with their user's access.

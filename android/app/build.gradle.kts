@@ -65,7 +65,11 @@ android {
         buildConfig = true
     }
 
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // Compressed native libraries: no 16 KB page padding in the APK, so a few bytes of code never cost a whole page.
+        jniLibs { useLegacyPackaging = true }
+    }
 
     // Robolectric runs Room and the NotificationManager on the JVM.
     testOptions { unitTests.isIncludeAndroidResources = true }

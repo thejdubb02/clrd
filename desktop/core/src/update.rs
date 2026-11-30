@@ -151,7 +151,11 @@ impl Updater {
             return Ok(None);
         }
         let key = PublicKey::decode(&text(&self.pubkey)?).map_err(|e| e.to_string())?;
-        let feed: Feed = serde_json::from_slice(&get(&self.url, FEED_MAX)?)
+        // No release yet: GitHub has no newest release to point at.
+        let Some(feed) = get(&self.url, FEED_MAX)? else {
+            return Ok(None);
+        };
+        let feed: Feed = serde_json::from_slice(&feed)
             .map_err(|e| format!("the update feed could not be read: {e}"))?;
         if feed.version == skip || !newer(&feed.version, &self.running) {
             return Ok(None);
@@ -172,7 +176,7 @@ impl Updater {
         if signed != Some(feed.version.as_str()) {
             return Err("the update is signed as another version".into());
         }
-        let bytes = get(&package.url, PACKAGE_MAX)?;
+        let bytes = get(&package.url, PACKAGE_MAX)?.ok_or("the update server answered 404")?;
         // Checks the file and the comment read above, both against the key.
         key.verify(&bytes, &signature, false)
             .map_err(|_| "the update's signature does not match")?;
@@ -214,7 +218,8 @@ fn text(base64: &str) -> Result<String, String> {
         .ok_or_else(|| "the update's key or signature is not readable".into())
 }
 
-fn get(url: &str, max: u64) -> Result<Vec<u8>, String> {
+/// Nothing for a 404.
+fn get(url: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
     let mut answer = crate::client::agent(Duration::from_secs(120))
         .get(url)
         .config()
@@ -226,6 +231,9 @@ fn get(url: &str, max: u64) -> Result<Vec<u8>, String> {
         .build()
         .call()
         .map_err(|e| format!("the update server could not be reached: {e}"))?;
+    if answer.status() == 404 {
+        return Ok(None);
+    }
     if answer.status() != 200 {
         return Err(format!("the update server answered {}", answer.status()));
     }
@@ -234,6 +242,7 @@ fn get(url: &str, max: u64) -> Result<Vec<u8>, String> {
         .with_config()
         .limit(max)
         .read_to_vec()
+        .map(Some)
         .map_err(|e| format!("the update could not be read: {e}"))
 }
 

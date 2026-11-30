@@ -165,6 +165,24 @@ fn window(base: &str, cookie: &str) -> u16 {
         .as_u16()
 }
 
+/// The window's own device: PUT `body` on it, or with none read the
+/// settings, which carry what was set on the calling device.
+#[cfg(target_os = "linux")]
+fn this_device(base: &str, cookie: &str, body: Option<Value>) -> Value {
+    let pair = cookie.split(';').next().unwrap();
+    let mut res = match body {
+        Some(b) => ureq::put(format!("{base}/api/v1/devices/this"))
+            .header("Cookie", pair)
+            .header("Origin", base)
+            .send_json(b),
+        None => ureq::get(format!("{base}/api/v1/settings"))
+            .header("Cookie", pair)
+            .call(),
+    }
+    .unwrap();
+    res.body_mut().read_json().unwrap()
+}
+
 /// The same as the app does it: the link screen's steps, with the token in
 /// a real keyring from the moment it exists.
 #[cfg(target_os = "linux")]
@@ -187,8 +205,10 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     let made = as_browser(&base, &browser, "POST", "/api/v1/link");
     let url = made["url"].as_str().unwrap();
     let code = link::parse(url).unwrap().code;
-    // The server is on this computer, so plain http needs no yes.
-    assert_eq!(device.start(url, false, ""), Ok(true));
+    // The server is on this computer, so plain http needs no yes. The app
+    // links and signs its window in with the same install id, as it does.
+    const INSTALL: &str = "computer-0123456789ab";
+    assert_eq!(device.start(url, false, INSTALL), Ok(true));
     let seen = as_browser(&base, &browser, "GET", &format!("/api/v1/link/{code}"));
     assert_eq!(seen["check"], device.view().check.as_str());
     assert_eq!(device.poll(), None, "not approved yet");
@@ -215,10 +235,20 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     assert_eq!(device.view().check, "");
     Server::new(&base, &linked.token).list_open().unwrap();
 
-    let first = device.session().unwrap();
-    let second = device.session().unwrap();
+    // Dark picked in the window survives a restart of the app (#583), and
+    // the shared install id never drops the linked device itself.
+    let first = device.session(INSTALL).unwrap();
+    let picked = this_device(
+        &base,
+        &first,
+        Some(serde_json::json!({"appearance": "dark"})),
+    );
+    assert_eq!(picked["appearance"], "dark");
+    let second = device.session(INSTALL).unwrap();
     assert_eq!(window(&base, &first), 401, "replaced, not piled up");
     assert_eq!(window(&base, &second), 200);
+    assert_eq!(this_device(&base, &second, None)["appearance"], "dark");
+    Server::new(&base, &linked.token).list_open().unwrap();
     assert!(!on_disk(&home, linked.token.as_bytes()));
 
     device.unlink();
@@ -262,12 +292,12 @@ fn link_sign_in_unlink() {
     device.list_open().unwrap();
 
     // The window's session is its own token, not the device's.
-    let before = device.session("test desktop", None).unwrap();
+    let before = device.session("test desktop", None, "").unwrap();
     assert!(before.starts_with("clrd_session=") && before.contains("HttpOnly"));
     assert!(!before.contains(&token));
     assert_eq!(window(&before), 200);
     // The app opening its window again: the new session replaces the old.
-    let first = device.session("test desktop", Some(&before)).unwrap();
+    let first = device.session("test desktop", Some(&before), "").unwrap();
     assert_eq!(window(&first), 200);
     assert_eq!(window(&before), 401);
     assert!(device.version().is_some());
@@ -277,12 +307,12 @@ fn link_sign_in_unlink() {
     device.list_open().unwrap();
 
     // Unlinking ends the device's token and the window session under it.
-    let second = device.session("test desktop", None).unwrap();
+    let second = device.session("test desktop", None, "").unwrap();
     assert_eq!(window(&second), 200);
     device.unlink().unwrap();
     assert_eq!(window(&second), 401);
     assert!(device.list_open().is_err());
-    assert!(device.session("test desktop", None).is_err());
+    assert!(device.session("test desktop", None, "").is_err());
 }
 
 /// Linking this computer again replaces its row instead of adding one, and

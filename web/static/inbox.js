@@ -184,22 +184,14 @@
     stackSw.checked = stacking;
     stackSw.addEventListener('change', () => { try { localStorage.setItem('clrd.stack', stackSw.checked ? '1' : '0'); } catch {} });
   }
-  // Appearance (#583): theme.js applies it; this browser keeps the choice.
-  const themeSel = $('[data-theme-setting]');
-  if (themeSel) {
-    try { themeSel.value = localStorage.getItem('clrd.theme') || ''; } catch {}
-    themeSel.addEventListener('change', () => {
-      try { themeSel.value ? localStorage.setItem('clrd.theme', themeSel.value) : localStorage.removeItem('clrd.theme'); } catch {}
-      window.clrdTheme?.();
-    });
-    addEventListener('storage', e => { if (e.key === 'clrd.theme') themeSel.value = e.newValue || ''; });
-  }
   const store = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* storage can be disabled */ } };
   const colors = window.clrdPalette;
+  const appearance = colors.bindAppearance($('[data-theme-setting]'), fetch);
   const paletteForm = $('[data-palette-form]');
   let savedPalette = colors.initial, draftPalette = false, savingPalette = false;
   function syncPalette(st) {
     savedPalette = st;
+    appearance.sync(st.appearance);
     if (!draftPalette && !savingPalette) {
       colors.show(st);
       renderPalette();
@@ -217,7 +209,7 @@
     $('[data-palette-colors]').hidden = theme.value !== 'custom';
     $('[data-palette-actions]').hidden = true;
     override.disabled = false;
-    if (themeSel) themeSel.disabled = (savedPalette.device_theme || theme.value) === 'custom' && !!savedPalette.theme_colors;
+    appearance.custom((savedPalette.device_theme || theme.value) === 'custom' && !!savedPalette.theme_colors);
   }
   if (paletteForm) {
     const fields = paletteForm.querySelector('fieldset');
@@ -245,7 +237,7 @@
       save.disabled = !!status.textContent;
       if (!save.disabled) {
         colors.show(st);
-        if (themeSel) themeSel.disabled = !!st.theme_colors;
+        appearance.custom(!!st.theme_colors);
       }
     }
     renderPalette();
@@ -1496,19 +1488,6 @@
     });
   }
 
-  // Command palette (Ctrl or Cmd+K) and single-key shortcuts. The palette
-  // lists every shortcut; Basecoat's command.js filters it and runs Enter.
-  const palette = $('#palette');
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  if (mac) document.querySelectorAll('[data-mod]').forEach(k => { k.textContent = '\u2318 K'; });
-  const openPalette = () => {
-    if (!palette || palette.open) return;
-    const input = palette.querySelector('input');
-    input.value = '';
-    input.dispatchEvent(new Event('input'));
-    palette.showModal();
-  };
-  palette && palette.addEventListener('click', e => { if (e.target === palette) palette.close(); }); // click on the dim
   const search = $('[data-search]');
   // Each command presses the selected card's own button, so Undo and errors work the same.
   const press = (sel, c = selected() || shown()[0]) => {
@@ -1529,7 +1508,7 @@
     'clear-all': () => clearAll && !clearAll.hidden && clearAll.click(),
   };
   document.addEventListener('click', e => {
-    if (e.target.closest('[data-palette]')) return openPalette();
+    if (e.target.closest('[data-palette]')) return commandPalette();
     const cmd = e.target.closest('[data-cmd]');
     if (cmd && run[cmd.dataset.cmd]) setTimeout(run[cmd.dataset.cmd]); // after the dialog closes and gives focus back
     const c = e.target.closest('.card[data-id], [data-stack]');
@@ -1562,7 +1541,7 @@
     }
   });
   document.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return palette && (palette.open ? palette.close() : openPalette()); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return commandPalette(true); }
     const t = e.target;
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || $('dialog[open]')) return; // the palette or Send is open
     if (t.closest && t.closest('input, textarea, select, [contenteditable], details[open]')) {
@@ -1575,7 +1554,7 @@
     if (g && Date.now() - g < 1200 && go[k]) { e.preventDefault(); g = 0; location.href = go[k]; return; }
     g = k === 'g' ? Date.now() : 0;
     if (k === 'g' || e.shiftKey && k !== '?') return;
-    if (k === '?') { e.preventDefault(); return openPalette(); }
+    if (k === '?') { e.preventDefault(); return commandPalette(); }
     if (keys[k] && list) { e.preventDefault(); run[keys[k]](); }
   });
 

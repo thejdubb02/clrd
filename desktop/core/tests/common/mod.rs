@@ -34,6 +34,7 @@ struct Inner {
     version: Option<String>, // None: a server from before /api/v1/version
     minted: u32,
     sessions: Vec<String>, // window sessions that still work, as `name=value`
+    installs: Vec<String>, // the install id each new session was asked with
     refuse_unlink: bool,   // unlinking this device answers 403 (#609)
     slow_session: bool,    // a new session waits for an unlink to start
     hold_dismiss: bool,    // a dismiss waits until this is off again
@@ -165,6 +166,11 @@ impl Fake {
         self.inner.lock().unwrap().sessions.clone()
     }
 
+    /// The install id each new window session was asked with, in order.
+    pub fn installs(&self) -> Vec<String> {
+        self.inner.lock().unwrap().installs.clone()
+    }
+
     /// Whether unlinking this device answers 403 from now on, as an older
     /// server does for a token without the read scope.
     pub fn refuse_unlink(&self, on: bool) {
@@ -236,13 +242,13 @@ fn open_routes(
             None => respond(conn, "404 Not Found", r#"{"error":"not_found"}"#),
         },
         ("POST", "/api/v1/session") => {
-            let token = serde_json::from_slice::<Value>(body)
-                .ok()
-                .and_then(|v| v["token"].as_str().map(String::from));
-            if i.unlinked || token.as_deref() != Some(TOKEN) {
+            let sent = serde_json::from_slice::<Value>(body).unwrap_or_default();
+            if i.unlinked || sent["token"].as_str() != Some(TOKEN) {
                 respond(conn, "401 Unauthorized", r#"{"error":"unauthorized"}"#);
                 return true;
             }
+            let install = sent["install"].as_str().unwrap_or_default();
+            i.installs.push(install.to_string());
             i.sessions.retain(|s| Some(s.as_str()) != cookie);
             i.minted += 1;
             let pair = format!("clrd_session=clrd_fakesession{:020}", i.minted);

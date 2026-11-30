@@ -47,6 +47,7 @@ class App : Application() {
         val a = account(id) ?: return
         prefs.edit().putInt("shown_server", id).apply()
         shown.value = a
+        synchronized(lookLock) { if (!a.prefs.getBoolean(UNSENT, false)) a.prefs.getString("appearance_server", null)?.let(::look) } // #583
     }
 
     /** The server at [url]'s address, if this phone has it, other than server [except]. */
@@ -118,10 +119,39 @@ class App : Application() {
                 a.tray.createChannels() // back on the default sound, whose channels an earlier change may have deleted
                 a.tray.clear()
             } else purge(a)
+            a.status.value = SyncClient.Status.OFFLINE // a "Token rejected" its last connect saw is not this phone's state any more (#1004)
+            a.unlinking = false
+            a.heldAuth = false
             redraw() // already on io, so a drain after the removal covers it; one server left drops the host
             if (!anyConfigured) stopService(android.content.Intent(this, SyncService::class.java)) else SyncService.start(this)
         }
     }
+    /**
+     * Unlinks device [d] on server [a]. This phone unlinking itself then signs out here too, as removing the server
+     * does: its token, tray entries and connection go (#1004). Throws if the server refused. Call on [io].
+     */
+    fun unlink(a: Account, d: org.json.JSONObject, creds: Pair<String, String> = a.creds()) {
+        val self = d.optBoolean("this")
+        if (self) a.unlinking = true // the stream's close before the answer shows no "Token rejected" (#1007)
+        var removing = false
+        try {
+            Api(a.http, creds.first, creds.second).delete(unlinkPath(d))
+            // A sign-in saved while the unlink was queued is another token: it stays (#1004).
+            removing = self && a.creds() == creds
+            if (removing) removeAccount(a.id) // clears the flag once the status is reset
+        } finally {
+            if (self && !removing) synchronized(a.configLock) {
+                a.unlinking = false
+                // Still linked with the same token, so what its stream saw stands; the notice shows it too.
+                if (a.heldAuth && a.creds() == creds) {
+                    a.status.value = SyncClient.Status.AUTH_FAILED
+                    SyncService.start(this)
+                }
+                a.heldAuth = false
+            }
+        }
+    }
+
     private fun removing() = prefs.getString("removing", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
 
     /** A removed server's file, database and tray entries go, then its marker. Call on [io]. */
@@ -258,9 +288,40 @@ class App : Application() {
 
     fun pickClientCert(alias: String?) = cur.pickClientCert(alias)
 
-    /** Display, Appearance (#583): "system", "light" or "dark", this phone only. Applies at once through [ClrdTheme]. */
+    /**
+     * Display, Appearance (#583): "system", "light" or "dark". Applies at once through [ClrdTheme]. A pick goes to every
+     * server on this phone as this device's choice; the shown server's choice (from the web inbox, say) shows here.
+     * A pick a server has not taken yet wins over what that server sends, until it does.
+     */
     val appearance by lazy { kotlinx.coroutines.flow.MutableStateFlow(prefs.getString("appearance", null) ?: "system") }
-    fun pickAppearance(v: String) { appearance.value = v; prefs.edit().putString("appearance", v).apply() }
+    private val lookLock = Any() // a server's choice landing never undoes a pick made at the same moment
+
+    private fun look(v: String) { if (v != appearance.value) { appearance.value = v; prefs.edit().putString("appearance", v).apply() } }
+
+    fun pickAppearance(v: String) {
+        val to = synchronized(lookLock) {
+            look(v)
+            accounts.filter { it.configured }.onEach { it.prefs.edit().putBoolean(UNSENT, true).commit() }
+        }
+        io.execute { to.forEach(::pushAppearance) }
+    }
+
+    /** Sends the pick [a] has not taken yet. Call on [io]; a failure keeps it waiting for [a]'s next connect. */
+    internal fun pushAppearance(a: Account) {
+        if (!a.prefs.getBoolean(UNSENT, false) || !a.configured) return
+        val v = appearance.value
+        runCatching { a.api().put("/api/v1/devices/this", JSONObject().put("appearance", v).toString()) }.onSuccess {
+            synchronized(lookLock) { if (appearance.value == v) a.prefs.edit().remove(UNSENT).putString("appearance_server", v).commit() }
+        }
+    }
+
+    /** A settings message from [a] (every connect sends one): resend a waiting pick, else keep [v] and show it if [a] is shown. */
+    internal fun serverAppearance(a: Account, v: String?) {
+        val waiting = synchronized(lookLock) {
+            a.prefs.getBoolean(UNSENT, false).also { if (!it && v in APPEARANCES) { a.prefs.edit().putString("appearance_server", v).apply(); if (a === cur) look(v!!) } }
+        }
+        if (waiting) io.execute { pushAppearance(a) }
+    }
 
     /** Bumped on every [saveServer], so Settings shows a server and token saved from elsewhere (a scanned link). */
     val saved = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -329,6 +390,8 @@ class App : Application() {
         const val KEEP_DAYS = 7
 
         /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "dnd_lost" is account 0's since #860, kept as before; "config_gen" is kept so a sign-in number never comes back. */
+        val APPEARANCES = setOf("system", "light", "dark")
+        const val UNSENT = "appearance_unsent" // per server, in its own file
         val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "dnd_lost", "install_seed", "servers", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
@@ -354,7 +417,7 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
         val subs = acct.subs.value
         val (keep, out) = if (seq == 0L && subs?.filtered == true) notifs.partition { subs.subscribed(it.topic) } else notifs.toList() to emptyList<Notif>()
         if (out.isNotEmpty()) app.outside.value++
-        val saved = dao.applyAll(keep, seq, answer)
+        val saved = acct.db.runInTransaction<List<Notif>> { undone(dao.applyAll(keep, seq, answer)) }
         // #500: a live repeat Room dropped (our own mark's answer got in first) still rings the newer row, if that one shows unacked.
         // Only when the newer row differs by marks alone (#504): after a Clear and Undo it is a new state, and an Undo stays quiet.
         // And never when the repeat is older than this phone's own state change: when it made every change the rows can match (#550).
@@ -376,6 +439,18 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
             )
         }
         acct.pruneCleared()
+    }
+
+    /** A cleared row whose last queued action is an Undo stays back until that Undo is sent, as the phone showed it (#993). */
+    private fun undone(rows: List<Notif>): List<Notif> {
+        // A reply or ack queued after the Undo does not change what the card shows, so it does not hide the Undo.
+        val reopen = dao.pending().filter { it.action != "reply" && it.action != "ack" }.associateBy { it.notifId }.filterValues { it.action == "reopen" }
+        return rows.map { n ->
+            val p = reopen[n.id]?.takeIf { n.isFinal } ?: return@map n
+            val until = snoozeEnd(org.json.JSONObject(p.body))
+            if (until != null) dao.snooze(n.id, until, true) else dao.setState(n.id, Notif.ACTIVE)
+            n.copy(state = if (until != null) Notif.SNOOZED else Notif.ACTIVE, snoozeUntil = until ?: n.snoozeUntil)
+        }
     }
 
     override fun live(notifs: Collection<Notif>, arrive: Boolean) = ifMine { app.moving(notifs.map { it.id to Moved(0, arrive, it.state, it.stateBy) }) }
@@ -422,11 +497,12 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
             "approve_denied" -> R.string.reply_approve_denied
             "own_request" -> R.string.reply_own_request
             "bad_request" -> R.string.reply_text_refused
+            "forbidden" -> R.string.action_not_allowed
             else -> R.string.reply_changed
         }
         // A refused typed answer (400, 403) is kept for the reply box (#153); a changed question drops it.
         val typed = runCatching { JSONObject(p.body).optString("text") }.getOrDefault("")
-        if (outcome == "bad_request" || outcome == "approve_denied" || outcome == "own_request") { if (typed.isNotEmpty()) acct.drafts[p.notifId] = typed }
+        if (outcome == "bad_request" || outcome == "approve_denied" || outcome == "own_request" || outcome == "forbidden") { if (typed.isNotEmpty()) acct.drafts[p.notifId] = typed }
         else acct.drafts.remove(p.notifId)
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             if (outcome == "conflict") acct.changed[p.notifId] = (acct.changed[p.notifId] ?: 0) + 1 // Compose state, so on the main thread
@@ -446,8 +522,8 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
         acct.tray.reconcile(dao.openNow().filter { it.id !in waiting }, acct.muted)
     }
 
-    /** A queued dismiss or snooze that has not reached the server yet wins over what the server last said. */
-    private fun waiting() = dao.pending().filter { it.action == "dismiss" || it.action == "snooze" }.map { it.notifId }.toSet()
+    /** A row's last queued action that has not reached the server yet wins over what the server last said; same rule as [Dao.inbox] (#993). */
+    private fun waiting() = dao.pending().associateBy { it.notifId }.filterValues { it.action == "dismiss" || it.action == "snooze" }.keys
 }
 
 /** A topic_previews object as topic to on or off; a topic without a boolean has no choice of its own. */

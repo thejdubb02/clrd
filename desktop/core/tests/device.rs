@@ -18,9 +18,9 @@ fn one_window_session_that_ends_with_the_link() {
 
     // Each start of the app replaces the window's session: the keychain
     // keeps the last one so the server can be told to end it.
-    let first = device.session().unwrap();
+    let first = device.session("").unwrap();
     assert_eq!(keys.load().unwrap().unwrap().session, first);
-    let second = device.session().unwrap();
+    let second = device.session("").unwrap();
     assert_ne!(first, second);
     assert_eq!(
         fake.sessions(),
@@ -28,7 +28,7 @@ fn one_window_session_that_ends_with_the_link() {
     );
     // As after a restart: a new app reads the session back and replaces it.
     let again = Device::new(Ok(Keychain::new(bus.connect())), "test desktop");
-    let third = again.session().unwrap();
+    let third = again.session("").unwrap();
     assert_eq!(fake.sessions().len(), 1);
     assert_eq!(keys.load().unwrap().unwrap().session, third);
 
@@ -42,6 +42,22 @@ fn one_window_session_that_ends_with_the_link() {
     assert!(fake.requests().iter().all(|r| !r.contains(TOKEN)));
 }
 
+/// Every start signs the window in as the same device (#583): the server
+/// knows it by this computer's id and keeps its appearance and theme.
+#[test]
+fn the_window_session_names_this_computer() {
+    let fake = Fake::start();
+    let (bus, _daemon, _keys, _home) = linked(&fake);
+    let device = Device::new(Ok(Keychain::new(bus.connect())), "test desktop");
+    device.session("computer-0123456789ab").unwrap();
+    let again = Device::new(Ok(Keychain::new(bus.connect())), "test desktop");
+    again.session("computer-0123456789ab").unwrap();
+    assert_eq!(
+        fake.installs(),
+        ["computer-0123456789ab", "computer-0123456789ab"]
+    );
+}
+
 /// A server that will not let this device remove itself (#609) still loses
 /// the window session, and this computer still forgets the token.
 #[test]
@@ -49,7 +65,7 @@ fn a_refused_unlink_still_ends_the_session_and_forgets_the_token() {
     let fake = Fake::start();
     let (bus, _daemon, keys, _home) = linked(&fake);
     let device = Device::new(Ok(Keychain::new(bus.connect())), "test desktop");
-    device.session().unwrap();
+    device.session("").unwrap();
     assert_eq!(fake.sessions().len(), 1);
 
     fake.refuse_unlink(true);
@@ -59,7 +75,7 @@ fn a_refused_unlink_still_ends_the_session_and_forgets_the_token() {
     assert_eq!(device.linked(), None);
     assert!(!fake.unlinked());
     assert!(device.view().error.contains("may still list this device"));
-    assert!(device.session().is_err());
+    assert!(device.session("").is_err());
 }
 
 /// A session asked for just before an unlink does not outlive it (#636),
@@ -73,7 +89,7 @@ fn a_session_made_while_unlinking_does_not_outlive_the_unlink() {
     fake.slow_session();
 
     std::thread::scope(|s| {
-        s.spawn(|| device.session());
+        s.spawn(|| device.session(""));
         wait("the session is asked for", || {
             fake.requests()
                 .iter()
@@ -103,7 +119,7 @@ fn a_refused_token_is_said_and_kept() {
     keys.save(&stale).unwrap();
 
     let device = Device::new(Ok(Keychain::new(bus.connect())), "test desktop");
-    assert!(device.session().is_err());
+    assert!(device.session("").is_err());
     assert!(device.view().refused);
     // Only the user unlinks: a server being set up again answers the same.
     assert_eq!(keys.load(), Ok(Some(stale)));

@@ -28,6 +28,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
@@ -104,6 +110,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -117,6 +131,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.isEditable
+import androidx.compose.ui.semantics.insertTextAtCursor
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.setText
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
@@ -291,7 +312,7 @@ class MainActivity : ComponentActivity() {
                 pair.value = null
                 app.io.execute {
                     pair.value = try {
-                        PairUi.Ask(api, link.code, api.pairInfo(link.code), url)
+                        PairUi.Ask(api, link.code, api.pairInfo(link.code), url, api.reconnectable())
                     } catch (e: Exception) {
                         PairUi.Note(pairError(e))
                     }
@@ -300,17 +321,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun approvePair(ask: PairUi.Ask) {
+    private fun approvePair(ask: PairUi.Ask, reconnect: String?) {
         pair.value = null // closed first, so a second tap cannot send it again
         App.of(this).io.execute {
-            pair.value = PairUi.Note(
-                try {
-                    ask.api.pairApprove(ask.code)
-                    getString(R.string.pair_done)
-                } catch (e: Exception) {
-                    pairError(e)
-                },
-            )
+            pair.value = approved(ask, reconnect, getString(R.string.pair_pick_gone)) { PairUi.Note(it?.let(::pairError) ?: getString(R.string.pair_done)) }
         }
     }
 
@@ -327,9 +341,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Sends the approve; a picked row gone meanwhile asks again with the list read afresh, as the code still works (#1012). */
+internal fun approved(ask: PairUi.Ask, reconnect: String?, gone: String, note: (Exception?) -> PairUi): PairUi = try {
+    ask.api.pairApprove(ask.code, reconnect)
+    note(null)
+} catch (e: Exception) {
+    if (reconnect != null && e is HttpError && (e.code == 404 || e.code == 409)) {
+        PairUi.Ask(ask.api, ask.code, ask.name, ask.server, ask.api.reconnectable(), gone)
+    } else note(e)
+}
+
 /** What the sign-in dialog shows: a question to approve, or a one-line result. */
 sealed interface PairUi {
-    class Ask(val api: Api, val code: String, val name: String, val server: String) : PairUi
+    /** [again]: signed-out browser rows it may sign in as instead (#1012). */
+    class Ask(val api: Api, val code: String, val name: String, val server: String, val again: List<org.json.JSONObject> = emptyList(), val note: String? = null) : PairUi
     class Note(val text: String) : PairUi
     /** Link this phone to [link]'s server? [replaces] is the server it is set up with now, if any. */
     class Confirm(val link: LinkCode, val replaces: String?, val adds: Boolean = false) : PairUi
@@ -337,7 +362,7 @@ sealed interface PairUi {
 }
 
 @Composable
-private fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.Ask) -> Unit, claim: (LinkCode) -> Unit) {
+internal fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.Ask, String?) -> Unit, claim: (LinkCode) -> Unit) {
     val app = App.of(LocalContext.current)
     when (ui) {
         null -> Unit
@@ -347,18 +372,37 @@ private fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.Ask
             confirmButton = { TextButton(onClick = { set(null) }) { Text(stringResource(R.string.ok)) } },
         )
         // Back or a tap outside closes it without approving; the code then just expires.
-        is PairUi.Ask -> AlertDialog(
-            onDismissRequest = { set(null) },
-            title = { Text(stringResource(R.string.pair_title)) },
-            text = { Text(stringResource(R.string.pair_text, ui.name, ui.server)) },
-            confirmButton = { TextButton(onClick = { approve(ui) }) { Text(stringResource(R.string.pair_approve)) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    set(null)
-                    app.io.execute { runCatching { ui.api.pairDeny(ui.code) } }
-                }) { Text(stringResource(R.string.pair_deny)) }
-            },
-        )
+        is PairUi.Ask -> {
+            // A new device unless a row is picked: a plain Approve never signs another browser out (#1012).
+            var pick by remember(ui) { mutableStateOf<String?>(null) }
+            val ctx = LocalContext.current
+            @Composable fun choice(id: String?, name: String, line: String?) = RadioRow(pick == id, { pick = id }) {
+                Text(name)
+                line?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            AlertDialog(
+                onDismissRequest = { set(null) },
+                title = { Text(stringResource(R.string.pair_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(stringResource(R.string.pair_text, ui.name, ui.server))
+                        ui.note?.let { Text(it, color = LocalBrand.current.signal) }
+                        if (ui.again.isNotEmpty()) {
+                            Text(stringResource(R.string.pair_sign_in_as), fontWeight = FontWeight.Bold)
+                            choice(null, stringResource(R.string.pair_new_device), null)
+                            ui.again.forEach { choice(it.optString("id"), it.optString("name"), againLine(ctx, it)) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { approve(ui, pick) }) { Text(stringResource(R.string.pair_approve)) } },
+                dismissButton = {
+                    TextButton(onClick = {
+                        set(null)
+                        app.io.execute { runCatching { ui.api.pairDeny(ui.code) } }
+                    }) { Text(stringResource(R.string.pair_deny)) }
+                },
+            )
+        }
         is PairUi.Confirm -> AlertDialog(
             onDismissRequest = { set(null) },
             title = { Text(stringResource(R.string.link_title, ui.link.server)) },
@@ -405,6 +449,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
     var topic by rememberSaveable { mutableStateOf<String?>(null) }
     var unfolded by rememberSaveable { mutableStateOf(setOf<String>()) } // stacks opened in the list
     var sending by rememberSaveable { mutableStateOf(false) } // the Send box (#150)
+    val configured = app.saved.collectAsState().value.let { app.configured } // a link while the Inbox is open shows Send (#1002)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val dao = app.db.dao()
@@ -472,7 +517,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         containerColor = b.paper,
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == Tab.Inbox && app.configured) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
+            if (tab == Tab.Inbox && configured) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
                 Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_title))
             }
         },
@@ -631,9 +676,11 @@ private fun Header(app: App) {
 @Composable
 private fun SyncState(a: Account) {
     val b = LocalBrand.current
-    val status by a.status.collectAsState()
+    // Both read now, not in the when: "Not set up" never reads the status, and a link or removal is seen by its save (#1002).
+    val status = a.status.collectAsState().value
+    val configured = App.of(LocalContext.current).saved.collectAsState().value.let { a.configured }
     val (dot, label) = when {
-        !a.configured -> b.slate to R.string.status_not_set_up
+        !configured -> b.slate to R.string.status_not_set_up
         status == SyncClient.Status.CONNECTED -> b.clear to R.string.status_in_sync
         status == SyncClient.Status.CONNECTING -> b.snooze to R.string.status_connecting
         status == SyncClient.Status.AUTH_FAILED -> b.signal to R.string.status_token_rejected
@@ -805,7 +852,7 @@ internal fun Card(
     Surface(
         onClick = { open = !open },
         color = b.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, b.line),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().stepsIn(),
     ) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
@@ -1003,7 +1050,7 @@ private fun StackCard(
     Surface(
         onClick = onToggle,
         color = b.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, b.line),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().stepsIn(),
     ) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(when { top >= 4 -> b.signal; top == 3 -> b.slate; else -> b.line }))
@@ -1018,6 +1065,21 @@ private fun StackCard(
             if (onClear != null) TextButton(onClick = onClear) { Text(stringResource(R.string.clear), color = b.ink) }
             TextButton(onClick = onToggle) { Text(stringResource(if (open) R.string.stack_hide else R.string.stack_show), color = b.ink) }
         }
+    }
+}
+
+/**
+ * A card is one focus stop with its buttons inside it, where Right and Down never look (#1001). On the card itself
+ * those keys step into its buttons, for a remote, a keyboard or a switch; from a button, Down goes on to the next card.
+ */
+@Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // FocusDirection.Enter
+private fun Modifier.stepsIn(): Modifier {
+    val focus = LocalFocusManager.current
+    val on = remember { booleanArrayOf(false) } // read only by the key handler, so no state
+    return onFocusChanged { on[0] = it.isFocused }.onKeyEvent {
+        on[0] && it.type == KeyEventType.KeyDown && (it.key == Key.DirectionRight || it.key == Key.DirectionDown) &&
+            focus.moveFocus(FocusDirection.Enter)
     }
 }
 
@@ -1340,6 +1402,12 @@ internal fun refusal(ctx: Context, e: Throwable): String =
     if ((e as? HttpError)?.let { it.code == 403 && it.reason == "approve_denied" } == true) ctx.getString(R.string.device_not_allowed)
     else ctx.getString(R.string.device_approve_failed, e.message)
 
+/** A reconnect row's second line: browser and system, last seen, so rows of one name differ (#1018). */
+private fun againLine(ctx: Context, d: org.json.JSONObject): String = listOfNotNull(
+    d.optString("detail").takeIf { it.isNotEmpty() },
+    millisOf(d.optString("last_seen_at"))?.let { ctx.getString(R.string.device_seen, ago(ctx, it)) } ?: ctx.getString(R.string.device_never_seen),
+).joinToString(", ")
+
 /** One device's second line: what it is, what it hangs under, when it was last seen. */
 private fun deviceLine(ctx: Context, d: org.json.JSONObject): String = listOfNotNull(
     when (d.optString("kind")) {
@@ -1413,9 +1481,10 @@ private fun DeviceSettings(app: App, resumes: Int) {
             confirmButton = {
                 TextButton(onClick = {
                     unlink = null
-                    val api = app.api()
+                    val a = app.shown.value
+                    val creds = a.creds() // the token this dialog was about, not one saved after the tap
                     app.io.execute {
-                        error = runCatching { api.delete(unlinkPath(d)) }
+                        error = runCatching { app.unlink(a, d, creds) }
                             .exceptionOrNull()?.let { ctx.getString(R.string.device_unlink_failed, it.message) }
                         reload++
                     }
@@ -2071,16 +2140,21 @@ private fun soundLabel(name: String) = when (name) {
     else -> R.string.sound_soft
 }
 
+/** One radio choice: the appearance picker and the reconnect pick list share it, so the APK carries one copy. */
+@Composable
+internal fun RadioRow(selected: Boolean, onPick: () -> Unit, label: @Composable () -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onPick)) {
+        RadioButton(selected = selected, onClick = null)
+        Column(Modifier.padding(start = 12.dp)) { label() }
+    }
+
 /** Display, Appearance (#583): System, Light or Dark, applied at once. */
 @Composable
 internal fun AppearancePicker(app: App) {
     val b = LocalBrand.current
     val look by app.appearance.collectAsState()
     listOf("system" to R.string.appearance_system, "light" to R.string.appearance_light, "dark" to R.string.appearance_dark).forEach { (v, label) ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().selectable(look == v, role = Role.RadioButton) { app.pickAppearance(v) }) {
-            RadioButton(selected = look == v, onClick = null)
-            Text(stringResource(label), color = b.ink, modifier = Modifier.padding(start = 12.dp))
-        }
+        RadioRow(look == v, { app.pickAppearance(v) }) { Text(stringResource(label), color = b.ink) }
     }
 }
 
@@ -2282,9 +2356,36 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     Column(Modifier.verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Unlinked from another device, revoked, or mistyped: this is where the phone signs in again (#264).
         if (app.configured && status == SyncClient.Status.AUTH_FAILED) Text(stringResource(R.string.signed_out), color = b.signal, fontSize = 14.sp)
+        // A remote, keyboard or switch passes over the search (#1000). It stays read-only, so focus alone opens no
+        // keyboard, until a tap, OK or Enter picks it; Up or Down moves on from it either way.
+        var typing by remember { mutableStateOf(false) }
+        val focus = LocalFocusManager.current
+        val ime = LocalSoftwareKeyboardController.current
+        val pick = remember { FocusRequester() }
         OutlinedTextField(
-            query, { query = it }, label = { Text(stringResource(R.string.settings_search)) }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("settings-search"),
+            query, { query = it }, label = { Text(stringResource(R.string.settings_search)) }, singleLine = true, readOnly = !typing,
+            modifier = Modifier.fillMaxWidth().testTag("settings-search")
+                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(pass = PointerEventPass.Initial); typing = true } }
+                // Until then a screen reader, voice control or autofill still sees an editable field, and its tap starts typing.
+                .focusRequester(pick)
+                .then(if (typing) Modifier else Modifier.semantics {
+                    isEditable = true
+                    onClick { typing = true; pick.requestFocus(); true }
+                    setText { query = it.text; true }
+                    insertTextAtCursor { query += it.text; true }
+                })
+                .onFocusChanged { if (!it.isFocused) typing = false }
+                .onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) false
+                    else when (it.key) {
+                        Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+                        Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
+                        // Once typing, OK reopens a keyboard Back shut, and Enter goes to the field.
+                        Key.DirectionCenter -> { if (typing) ime?.show() else typing = true; true }
+                        Key.Enter, Key.NumPadEnter -> if (typing) false else { typing = true; true }
+                        else -> false
+                    }
+                },
         )
         if (shown.isEmpty()) {
             Text(stringResource(R.string.settings_none, query.trim()), color = b.slate, fontSize = 14.sp)

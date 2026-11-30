@@ -73,6 +73,7 @@ class SyncClientTest {
                     request.method == "GET" && path.startsWith("/api/v1/notifications/") -> {
                         gets += path
                         if (gets.size <= getFails) return MockResponse().setResponseCode(503)
+                        if (path.contains("noread")) return MockResponse().setResponseCode(403).setBody("""{"error":"token may not read","code":"forbidden"}""")
                         current(path.substringAfterLast('/'))?.let { MockResponse().setBody(it) }
                             ?: MockResponse().setResponseCode(404).setBody("""{"error":"not found"}""")
                     }
@@ -88,6 +89,7 @@ class SyncClientTest {
                         }
                         else if (path.contains("stale")) MockResponse().setResponseCode(409).setBody("""{"error":"changed"}""")
                         else if (path.contains("gone")) MockResponse().setResponseCode(404).setBody("""{"error":"not found"}""")
+                        else if (path.contains("noact")) MockResponse().setResponseCode(403).setBody("""{"error":"token lacks the act scope","code":"forbidden"}""")
                         else if (path.contains("denied")) MockResponse().setResponseCode(403).setBody("""{"error":"no","code":"approve_denied"}""")
                         else if (path.contains("badtext")) MockResponse().setResponseCode(400).setBody("""{"error":"text over 1000 characters","code":"bad_request"}""")
                         else if (path.contains("asked")) MockResponse().setResponseCode(202).setBody(notifJson("prompt", "active", 7))
@@ -110,10 +112,41 @@ class SyncClientTest {
     private val settings = CopyOnWriteArrayList<String>()
     @Volatile private var devices = 0
 
-    private fun start(replayQuietMs: Long = 5_000) {
+    private fun start(replayQuietMs: Long = 5_000, exec: java.util.concurrent.ScheduledExecutorService = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()) {
         val api = Api(http, server.url("/").toString().trimEnd('/'), "tok")
-        client = SyncClient(http, api, store, onStatus = { statuses += it }, onSettings = { settings += it.toString(); "\"filtered\":true" in it.toString() }, onDevices = { devices++ }, baseDelayMs = 20, flushRetryMs = 50, replayQuietMs = replayQuietMs)
+        client = SyncClient(http, api, store, onStatus = { statuses += it }, onSettings = { settings += it.toString(); "\"filtered\":true" in it.toString() }, onDevices = { devices++ }, baseDelayMs = 20, flushRetryMs = 50, replayQuietMs = replayQuietMs, exec = exec)
             .also { it.start() }
+    }
+
+    @Test fun aMarkFoldedIntoTheReplayKeepsItsSeq() { // so the answer to our own ack, sent before the mark, cannot drop it
+        val mark = """"marks":[{"by":"stew","mark":"seen"}],"seq":7}"""
+        onConnect = { n, ws ->
+            if (n == 1) {
+                ws.send(ev(6, "a", "acknowledged"))
+                ws.send(ev(7, "a", "acknowledged").replace("\"state\",", "\"mark\",").replace("\"seq\":7}}", "$mark}"))
+                ws.send("""{"type":"ready","seq":7}""")
+            }
+        }
+        start()
+        await { SyncClient.Status.CONNECTED in statuses }
+        store.apply(listOf(notif("a", "acknowledged", 6)), 0, answer = true) // the ack's answer, saved after the replay
+        assertEquals(listOf("stew seen"), store.rows["a"]!!.markLines)
+    }
+
+    @Test fun aStoppedClientsResetDoesNotUndoTheNewClient() { // a restart while the open list was on its way
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        open = { asked.countDown(); gate.await(5, java.util.concurrent.TimeUnit.SECONDS); """{"notifications":[${notifJson("a", "active", 3)}],"seq":3}""" }
+        onConnect = { n, ws -> if (n == 1) ws.send("""{"type":"reset"}""") }
+        val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        start(replayQuietMs = 50, exec = exec)
+        assertTrue(asked.await(30, java.util.concurrent.TimeUnit.SECONDS))
+        client!!.stop()
+        store.apply(listOf(notif("a", "dismissed", 9)), 9) // the new client: cleared on another device
+        gate.countDown()
+        assertTrue(exec.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("dismissed", store.rows["a"]!!.state)
+        assertEquals(9L, store.lastSeq())
     }
 
     @Test fun replayIsCoalescedAndSeqSaved() {
@@ -357,6 +390,29 @@ class SyncClientTest {
         assertEquals(listOf(false), store.answers) // refused: the row is not this phone's change (#550)
     }
 
+    /** A 403 on a Clear means this token may not clear, not that sign-in failed: it is dropped, the card comes back and the queue moves on. */
+    @Test fun aClearThisTokenMayNotMakeIsDroppedAndTold() {
+        store.rows["noact"] = notif("noact", "dismissed", 4)
+        store.rows["next"] = notif("next", "active", 4)
+        store.queue += Pending(1, "noact", "dismiss", """{"seq":4}""")
+        store.queue += Pending(2, "next", "ack", """{"seq":4}""")
+        current = { notifJson(it, "active", 4) }
+        flushPending(store, Api(http, server.url("/").toString().trimEnd('/'), "tok"))
+        assertEquals(emptyList<Pending>(), store.queue)
+        assertEquals(listOf("forbidden"), store.outcomes)
+        assertEquals("active", store.rows["noact"]!!.state)
+        assertTrue(posts.any { it.contains("next") })
+    }
+
+    /** The card cannot be read back either: the refused Clear is still dropped, so the queue behind it moves on. */
+    @Test fun aRefusedClearWhoseCardCannotBeReadIsStillDropped() {
+        store.rows["noact-noread"] = notif("noact-noread", "dismissed", 4)
+        store.queue += Pending(1, "noact-noread", "dismiss", """{"seq":4}""")
+        flushPending(store, Api(http, server.url("/").toString().trimEnd('/'), "tok"))
+        assertEquals(emptyList<Pending>(), store.queue)
+        assertEquals(listOf("forbidden"), store.outcomes)
+    }
+
     @Test fun aRefusedTypedAnswerSaysWhyQuietly() { // #153: a 400 is about the text, so it says so and never rings
         store.rows["badtext"] = notif("badtext", "acknowledged", 4)
         store.queue += Pending(1, "badtext", "reply", """{"reply":"other","text":"x","seq":4}""")
@@ -397,6 +453,16 @@ class SyncClientTest {
         }
         start()
         await { devices == 2 } // once for the message, once on ready (changes made while offline)
+    }
+
+    @Test fun aReconnectedDeviceEventReloadsTheListAndKeepsTheStream() { // #1012: a signed-out row taken back
+        onConnect = { _, ws ->
+            ws.send("""{"type":"ready","seq":0}""")
+            ws.send("""{"seq":1,"type":"device","action":"reconnected","id":"dev_1"}""")
+        }
+        start()
+        await { devices == 2 } // once on ready, once for the event
+        assertEquals(SyncClient.Status.CONNECTED, statuses.last())
     }
 
     @Test fun anAskAnswerShowsThePromptAndKeepsTheQuestionOpen() { // #330: 202 with the confirm prompt

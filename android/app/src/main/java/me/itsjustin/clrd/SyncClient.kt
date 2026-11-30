@@ -91,6 +91,7 @@ class SyncClient(
     private var gen = 0 // bumps on every new socket; callbacks from an old one are ignored
     private var attempt = 0
     @Volatile private var stopped = false
+    private val saveLock = Any() // held from the stopped check to the end of each socket save; see [saved]
     private var retryTask: ScheduledFuture<*>? = null
     private val sender = Executors.newSingleThreadExecutor() // sends queued actions, in order
     private var flushRetry: ScheduledFuture<*>? = null // touched only on [sender]
@@ -115,7 +116,9 @@ class SyncClient(
 
     /** Safe to call more than once, from any thread. */
     fun stop() {
-        stopped = true // set here, not on the thread, so nothing queued after this call can send
+        // Set here, not on the thread, so nothing queued after this call can send. The lock waits
+        // out a save already past its check, so none lands after a new client has started.
+        synchronized(saveLock) { stopped = true }
         runCatching { exec.execute { gen++; ws?.close(1000, null); ws = null } }
         exec.shutdown()
         sender.shutdown()
@@ -193,6 +196,9 @@ class SyncClient(
         post { if (myGen == gen && !stopped) f() }
     }
 
+    /** Runs a save only while this client is not stopped: a restart's new client may already have saved newer rows. */
+    private inline fun saved(f: () -> Unit) = synchronized(saveLock) { if (!stopped) f() }
+
     private fun handle(text: String) {
         val o = JSONObject(text)
         when (o.optString("type")) {
@@ -211,8 +217,10 @@ class SyncClient(
                     if (buffer.size >= 500) applyBuffer(quiet = true) // a later event in the replay may still clear these
                 } else {
                     val type = o.optString("type")
-                    store.live(listOf(n), type == "created" || type == "repeat" || o.optString("via") == "snooze_end")
-                    store.apply(listOf(n), seq, again = type == "repeat") // a missed repeat in a replay does not ring
+                    saved {
+                        store.live(listOf(n), type == "created" || type == "repeat" || o.optString("via") == "snooze_end")
+                        store.apply(listOf(n), seq, again = type == "repeat") // a missed repeat in a replay does not ring
+                    }
                 }
             }
             "mark" -> { // someone saw or actioned it: the card updates quietly and a card hidden on this phone stays hidden
@@ -220,10 +228,11 @@ class SyncClient(
                 val seq = o.optLong("seq", n.seq)
                 if (replaying) {
                     // Only the marks change: the earlier event in this replay still decides whether it rings.
-                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks) } ?: run { marks[n.id] = n }
+                    // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
+                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
                 } else {
-                    store.apply(listOf(n), seq, quiet = true)
+                    saved { store.apply(listOf(n), seq, quiet = true) }
                 }
             }
             "ready" -> {
@@ -243,7 +252,7 @@ class SyncClient(
             "reset" -> reset()
             // Sent on every connect and on every change. True means the phone began following a set, so reload what it shows (#764).
             "settings" -> o.optJSONObject("settings")?.let { if (onSettings(it)) reset() }
-            "devices" -> onDevices() // a linked device connected, dropped or had its approve setting changed (#345)
+            "devices", "device" -> onDevices() // "device": a signed-out row reconnected (#1012). "devices": a linked device connected, dropped or had its approve setting changed (#345)
             // Unknown types (pings, future additions) are ignored on purpose.
         }
     }
@@ -255,12 +264,12 @@ class SyncClient(
         onStatus(Status.CONNECTED)
     }
 
-    private fun applyBuffer(quiet: Boolean = false) {
+    private fun applyBuffer(quiet: Boolean = false) = saved {
         if (marks.isNotEmpty()) { // before the buffer, which holds newer copies of the same cards
             store.apply(marks.values.toList(), 0, quiet = true) // 0: the cursor moves with the buffer
             marks.clear()
         }
-        if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return
+        if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
         store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap())
         if (quiet && buffer.isNotEmpty()) replayQuiet = true
         buffer.clear()
@@ -280,7 +289,10 @@ class SyncClient(
         ws = null
         try {
             val (open, seq, epoch) = api.listOpen()
-            store.replaceAll(open, seq, epoch)
+            synchronized(saveLock) {
+                if (stopped) return // a restart while the list was on its way: the new client may have saved newer rows since
+                store.replaceAll(open, seq, epoch)
+            }
         } catch (e: IOException) {
             return fail(e)
         } // a malformed list throws past here to onMessage, which reconnects
@@ -335,7 +347,7 @@ fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit =
                 api.post("/api/v1/notifications/clear", body.toString())
                 true
             } catch (e: HttpError) {
-                if (!e.isPermanent) throw e
+                if (!e.dropsAction) throw e
                 false // refused as a batch: sent one by one below
             }
             if (sent) { run.forEach(store::removePending); continue } // the server's events bring the rows themselves
@@ -360,20 +372,24 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
                 store.apply(listOf(Notif.fromJson(JSONObject(body))), 0, quiet = true)
                 if (!p.told) store.replyOutcome(p, "confirm")
                 changed = false // the question waits for the confirm, so the row fetched below is not our change
-                try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.isPermanent) throw g; null }
+                try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
             }
         }
     } catch (e: HttpError) {
-        if (!e.isPermanent) throw e
+        if (!e.dropsAction) throw e
         changed = false
+        val denied = if (e.reason == "approve_denied" || e.reason == "own_request") e.reason else "forbidden" // forbidden: this token may not
         // A refused tap is still the person's own: the row goes back quietly, with a message saying why.
-        if (p.action == "reply" && e.code in setOf(400, 403, 409)) { if (!p.told) store.replyOutcome(p, when (e.code) { 409 -> "conflict"; 400 -> "bad_request"; else -> e.reason }) }
-        else mine = false
+        if (p.action == "reply" && e.code in setOf(400, 403, 409)) { if (!p.told) store.replyOutcome(p, when (e.code) { 409 -> "conflict"; 400 -> "bad_request"; else -> denied }) }
+        else { mine = false; if (e.code == 403 && !p.told) store.replyOutcome(p, denied) }
         // Refused for good (409: it changed since the tap; 404: gone). The row shows our local guess,
         // so take the server's current row instead. A fetch that may work later throws and keeps the
         // action queued: the event that changed the row may already be behind the cursor.
-        try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.isPermanent) throw g; null }
+        try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
     }
+    // A refused Undo leaves the queue before the server's row is saved, so it does not keep that row back (#993).
+    val refusedUndo = !changed && p.action == "reopen"
+    if (refusedUndo) store.removePending(p)
     answer?.let { runCatching { Notif.fromJson(JSONObject(it)) }.getOrNull() }?.let { store.apply(listOf(it), 0, quiet = mine, answer = changed) }
-    store.removePending(p)
+    if (!refusedUndo) store.removePending(p)
 }
