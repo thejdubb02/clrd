@@ -1,0 +1,39 @@
+name: android-smoke
+
+# Manual only: installs the release APK on an API 30 emulator, opens the app and
+# checks it is still running with no native library or crash errors in logcat.
+# Costs nothing unless someone runs it from the Actions tab.
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubicloud-standard-2
+    steps:
+      - name: check KVM
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is missing on this runner, so the emulator cannot run."
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+      - uses: actions/checkout@v4
+      - run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      # The release build type (R8, same packaging), signed with a throwaway debug key made here.
+      - name: build and sign release APK
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.jks" -storepass android -keypass android \
+            -alias debug -keyalg RSA -validity 1 -dname CN=debug
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/debug.jks" --ks-pass pass:android \
+            --out "$RUNNER_TEMP/clrd.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: reactivecircus/android-emulator-runner@v2.33.0
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          disable-animations: true
+          script: bash .github/android-smoke.sh "$RUNNER_TEMP/clrd.apk"
