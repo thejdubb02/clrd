@@ -19,6 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubicloud-standard-2
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: android

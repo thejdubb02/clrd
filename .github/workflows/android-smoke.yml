@@ -10,6 +10,7 @@ on:
 jobs:
   smoke:
     runs-on: ubicloud-standard-2
+    timeout-minutes: 20
     steps:
       - name: check KVM
         run: |

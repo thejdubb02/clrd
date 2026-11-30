@@ -27,6 +27,7 @@ concurrency:
 jobs:
   core:
     runs-on: ubicloud-standard-4
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: desktop
