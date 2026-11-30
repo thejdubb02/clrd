@@ -101,6 +101,12 @@ Sitemap: {{.}}/sitemap.xml
       <input id="device" name="name" type="text" autocomplete="off" aria-describedby="device-hint" placeholder="work laptop"{{with .Name}} value="{{.}}"{{end}}>
       <p id="device-hint">Shown in your device list and when this browser clears something.</p>
     </div>
+    <div class="field" data-signin-again hidden>
+      <label for="signin-reconnect">Sign in as</label>
+      <select id="signin-reconnect" class="input" name="reconnect" aria-describedby="signin-again-hint"><option value="">A new device</option></select>
+      <p id="signin-again-hint">Was this browser signed in before? Pick its old row to keep its name and settings. The old sign-in stops working.</p>
+      <p class="text-destructive text-sm" data-signin-msg role="status"></p>
+    </div>
     <input type="hidden" name="next" value="{{.Path}}">
     <input type="hidden" name="install">
     <button class="btn w-full" data-variant="primary" data-size="lg" type="submit">Sign in</button>

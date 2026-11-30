@@ -22,6 +22,7 @@ const env = { ...process.env, CLRD_DB: join(mkdtempSync(join(tmpdir(), 'clrd-e2e
 const token = name => execFileSync(bin, ['token', 'create', '--name', name, '--scope', 'admin', '--approve', 'allowed'], { env, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
 const laptop = token('laptop');
 const phone = token('pixel-9');
+const kiosk = token('kiosk'); // its own browsers only, for the sign-in pick list (#1016)
 
 const server = spawn(bin, [], { env, stdio: 'inherit' });
 const api = async (tok, path, body) => {
@@ -1151,6 +1152,70 @@ try {
     await a.getByText('browser b unlinked by browser a').waitFor();
     await a.context().close(); await b.context().close();
     console.log('ok: unlink a browser from another; it goes to sign-in at once');
+  }
+
+  // Typed-in token sign-in (#1016): with no old browser to take back it signs
+  // straight in; a wrong token shows no list; otherwise "Sign in as" lists the
+  // token's signed-out browsers, "A new device" first, and picking one keeps
+  // its row while the old cookie stops working.
+  {
+    const kioskDevices = async () => (await (await fetch(base + '/api/v1/devices?all=1', { headers: { Authorization: `Bearer ${kiosk}` } })).json()).devices.filter(d => d.kind === 'browser' && d.via === 'kiosk'); // kiosk is admin: it sees every token's rows
+    const typeIn = async (page, tok, name) => {
+      await page.getByLabel('Token', { exact: true }).fill(tok);
+      if (name) await page.getByLabel(/Name this browser/).fill(name);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    };
+    const pickList = p => p.getByLabel('Sign in as');
+
+    const first = await browser.newPage();
+    await first.goto(base + '/app');
+    await typeIn(first, kiosk, 'Kiosk');
+    await first.locator('.is-live').waitFor({ timeout: 5000 });
+    assert.equal((await kioskDevices()).length, 1, 'nothing to take back: one click, one new row');
+    await first.context().close();
+
+    // An old browser that lost its cookie: signed in once, never opened a stream.
+    const lost = await browser.newContext();
+    assert.ok((await lost.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Old kiosk' } })).ok(), 'old kiosk sign-in');
+    const oldId = (await kioskDevices()).find(d => d.name === 'Old kiosk').id;
+
+    const p = await browser.newPage();
+    await p.goto(base + '/app');
+    await typeIn(p, 'clrd_wrong', '');
+    await p.getByText('That token did not work').waitFor();
+    assert.equal(await pickList(p).isVisible(), false, 'no list before the token is proven');
+    await typeIn(p, kiosk, '');
+    await pickList(p).waitFor();
+    assert.equal(await pickList(p).inputValue(), '', 'never preselected');
+    assert.ok((await pickList(p).locator('option').allTextContents()).includes('Old kiosk'), 'the signed-out browser is offered');
+    const mine = (await kioskDevices()).map(d => d.id), offered = (await pickList(p).locator('option').evaluateAll(os => os.map(o => o.value))).slice(1);
+    assert.ok(offered.every(id => mine.includes(id)), 'only browsers under this token, never another token\'s');
+    const before = (await kioskDevices()).length;
+    await pickList(p).selectOption({ label: 'Old kiosk' });
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await p.locator('.is-live').waitFor({ timeout: 5000 });
+    const after = await kioskDevices();
+    assert.equal(after.length, before, 'a reconnect adds no row');
+    assert.equal(after.find(d => d.name === 'Old kiosk')?.id, oldId, 'same row id and name');
+    assert.equal((await lost.request.get(base + '/api/v1/devices')).status(), 401, 'the old cookie stops working');
+    await lost.close(); await p.context().close();
+
+    // "A new device" stays the plain sign-in: a new row, the old one kept.
+    const spare = await browser.newContext();
+    assert.ok((await spare.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Spare' } })).ok(), 'spare sign-in');
+    const q = await browser.newPage();
+    await q.goto(base + '/app');
+    await typeIn(q, kiosk, 'Kiosk two');
+    await pickList(q).waitFor();
+    const n = (await kioskDevices()).length;
+    await q.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await q.locator('.is-live').waitFor({ timeout: 5000 });
+    const names = (await kioskDevices()).map(d => d.name);
+    assert.equal(names.length, n + 1, 'A new device adds a row');
+    assert.ok(names.includes('Spare') && names.includes('Kiosk two'), 'the old row is left alone');
+    assert.equal((await spare.request.get(base + '/api/v1/devices')).status(), 200, 'the spare stays signed in');
+    await spare.close(); await q.context().close();
+    console.log('ok: a typed-in token sign-in offers the signed-out browsers, and picking one keeps its row');
   }
 
   // Sound (#282): a live new notification plays the chosen sound, chime with no

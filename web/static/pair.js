@@ -16,6 +16,39 @@
   } catch { /* no storage: each sign-in is a new row, as before */ }
   for (const i of document.querySelectorAll('input[name="install"]')) i.value = install;
 
+  // A browser signing in again with a typed-in token can take its old row
+  // back (#1016). The list is read with that token, so only once it is proven,
+  // and holds only the browsers this token may reconnect (#1012). Never
+  // preselected; with none to offer, or any error, the form posts as before.
+  const again = document.querySelector('[data-signin-again]');
+  if (again) {
+    const form = again.closest('form'), pick = again.querySelector('select'), say = again.querySelector('[data-signin-msg]');
+    form.elements.token.addEventListener('input', () => { again.hidden = true; pick.length = 1; });
+    form.addEventListener('submit', async e => {
+      if (!again.hidden && !pick.value) return; // A new device: the plain post
+      e.preventDefault();
+      const token = form.elements.token.value.trim();
+      if (again.hidden) {
+        pick.length = 1;
+        try {
+          const r = await fetch('/api/v1/devices?all=1', { headers: { Authorization: 'Bearer ' + token } });
+          if (r.ok) for (const d of (await r.json()).devices) if (d.can_reconnect && d.kind === 'browser') pick.add(new Option(d.name, d.id));
+        } catch { /* no list: sign in as a new device */ }
+        if (pick.length < 2) return form.submit(); // submit() fires no submit event, so no loop
+        again.hidden = false;
+        return pick.focus();
+      }
+      say.textContent = '';
+      try {
+        const r = await post('/api/v1/session', { token, name: form.elements.name.value, install, reconnect: pick.value });
+        if (r.ok) return location.reload();
+        say.textContent = (await r.json()).error || 'Could not sign in as that device.';
+      } catch {
+        say.textContent = 'Could not reach the server.';
+      }
+    });
+  }
+
   // On click, make a code at url and show its QR, then run step every 1.5 s
   // until it returns true or the code expires. step gets the code and stop.
   const qrFlow = (box, url, waiting, step) => {
