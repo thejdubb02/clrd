@@ -821,7 +821,12 @@ scheme.
   time, and nothing reconnects from a saved browser id. The change appends an
   event of type `device`, `{"seq","type":"device","action":"reconnected","id"}`,
   that only the owner's streams receive (clients ignore unknown types,
-  section 3), and a `reconnected` line in the device log.
+  section 3), and a `reconnected` line in the device log. The web sign-in
+  form offers the same choice (#1016): after a typed-in token, it reads
+  `GET /api/v1/devices` with that token, and when the list has browsers
+  marked `can_reconnect` it shows a "Sign in as" list, never preselected,
+  before it signs in. With none, or when the token fails, it signs in as a
+  new device as before.
 - `DELETE /api/v1/session` revokes
   the browser's token and clears the cookie. The cookie works on `/api/v1/*`
   only, never on the ntfy-style GET publish webhooks.
