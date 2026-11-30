@@ -312,7 +312,7 @@ class MainActivity : ComponentActivity() {
                 pair.value = null
                 app.io.execute {
                     pair.value = try {
-                        PairUi.Ask(api, link.code, api.pairInfo(link.code), url)
+                        PairUi.Ask(api, link.code, api.pairInfo(link.code), url, api.reconnectable())
                     } catch (e: Exception) {
                         PairUi.Note(pairError(e))
                     }
@@ -321,12 +321,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun approvePair(ask: PairUi.Ask) {
+    private fun approvePair(ask: PairUi.Ask, reconnect: String?) {
         pair.value = null // closed first, so a second tap cannot send it again
         App.of(this).io.execute {
             pair.value = PairUi.Note(
                 try {
-                    ask.api.pairApprove(ask.code)
+                    ask.api.pairApprove(ask.code, reconnect)
                     getString(R.string.pair_done)
                 } catch (e: Exception) {
                     pairError(e)
@@ -350,7 +350,8 @@ class MainActivity : ComponentActivity() {
 
 /** What the sign-in dialog shows: a question to approve, or a one-line result. */
 sealed interface PairUi {
-    class Ask(val api: Api, val code: String, val name: String, val server: String) : PairUi
+    /** [again]: signed-out browser rows it may sign in as instead (#1012). */
+    class Ask(val api: Api, val code: String, val name: String, val server: String, val again: List<org.json.JSONObject> = emptyList()) : PairUi
     class Note(val text: String) : PairUi
     /** Link this phone to [link]'s server? [replaces] is the server it is set up with now, if any. */
     class Confirm(val link: LinkCode, val replaces: String?, val adds: Boolean = false) : PairUi
@@ -358,7 +359,7 @@ sealed interface PairUi {
 }
 
 @Composable
-private fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.Ask) -> Unit, claim: (LinkCode) -> Unit) {
+internal fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.Ask, String?) -> Unit, claim: (LinkCode) -> Unit) {
     val app = App.of(LocalContext.current)
     when (ui) {
         null -> Unit
@@ -368,18 +369,40 @@ private fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.Ask
             confirmButton = { TextButton(onClick = { set(null) }) { Text(stringResource(R.string.ok)) } },
         )
         // Back or a tap outside closes it without approving; the code then just expires.
-        is PairUi.Ask -> AlertDialog(
-            onDismissRequest = { set(null) },
-            title = { Text(stringResource(R.string.pair_title)) },
-            text = { Text(stringResource(R.string.pair_text, ui.name, ui.server)) },
-            confirmButton = { TextButton(onClick = { approve(ui) }) { Text(stringResource(R.string.pair_approve)) } },
-            dismissButton = {
-                TextButton(onClick = {
-                    set(null)
-                    app.io.execute { runCatching { ui.api.pairDeny(ui.code) } }
-                }) { Text(stringResource(R.string.pair_deny)) }
-            },
-        )
+        is PairUi.Ask -> {
+            // A new device unless a row is picked: a plain Approve never signs another browser out (#1012).
+            var pick by remember(ui) { mutableStateOf<String?>(null) }
+            val ctx = LocalContext.current
+            @Composable fun choice(id: String?, name: String, line: String?) =
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().selectable(pick == id, role = Role.RadioButton) { pick = id }) {
+                    RadioButton(selected = pick == id, onClick = null)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(name)
+                        line?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            AlertDialog(
+                onDismissRequest = { set(null) },
+                title = { Text(stringResource(R.string.pair_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(stringResource(R.string.pair_text, ui.name, ui.server))
+                        if (ui.again.isNotEmpty()) {
+                            Text(stringResource(R.string.pair_sign_in_as), fontWeight = FontWeight.Bold)
+                            choice(null, stringResource(R.string.pair_new_device), null)
+                            ui.again.forEach { choice(it.optString("id"), it.optString("name"), againLine(ctx, it)) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { approve(ui, pick) }) { Text(stringResource(R.string.pair_approve)) } },
+                dismissButton = {
+                    TextButton(onClick = {
+                        set(null)
+                        app.io.execute { runCatching { ui.api.pairDeny(ui.code) } }
+                    }) { Text(stringResource(R.string.pair_deny)) }
+                },
+            )
+        }
         is PairUi.Confirm -> AlertDialog(
             onDismissRequest = { set(null) },
             title = { Text(stringResource(R.string.link_title, ui.link.server)) },
@@ -1378,6 +1401,12 @@ internal fun approveChoices(list: List<org.json.JSONObject>, d: org.json.JSONObj
 internal fun refusal(ctx: Context, e: Throwable): String =
     if ((e as? HttpError)?.let { it.code == 403 && it.reason == "approve_denied" } == true) ctx.getString(R.string.device_not_allowed)
     else ctx.getString(R.string.device_approve_failed, e.message)
+
+/** A reconnect row's second line: browser and system, last seen, so rows of one name differ (#1018). */
+private fun againLine(ctx: Context, d: org.json.JSONObject): String = listOfNotNull(
+    d.optString("detail").takeIf { it.isNotEmpty() },
+    millisOf(d.optString("last_seen_at"))?.let { ctx.getString(R.string.device_seen, ago(ctx, it)) } ?: ctx.getString(R.string.device_never_seen),
+).joinToString(", ")
 
 /** One device's second line: what it is, what it hangs under, when it was last seen. */
 private fun deviceLine(ctx: Context, d: org.json.JSONObject): String = listOfNotNull(

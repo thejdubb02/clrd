@@ -455,6 +455,16 @@ class SyncClientTest {
         await { devices == 2 } // once for the message, once on ready (changes made while offline)
     }
 
+    @Test fun aReconnectedDeviceEventReloadsTheListAndKeepsTheStream() { // #1012: a signed-out row taken back
+        onConnect = { _, ws ->
+            ws.send("""{"type":"ready","seq":0}""")
+            ws.send("""{"seq":1,"type":"device","action":"reconnected","id":"dev_1"}""")
+        }
+        start()
+        await { devices == 2 } // once on ready, once for the event
+        assertEquals(SyncClient.Status.CONNECTED, statuses.last())
+    }
+
     @Test fun anAskAnswerShowsThePromptAndKeepsTheQuestionOpen() { // #330: 202 with the confirm prompt
         store.rows["asked"] = notif("asked", "acknowledged", 4) // the tap's local guess
         store.queue += Pending(1, "asked", "reply", """{"reply":"yes","seq":4}""")
