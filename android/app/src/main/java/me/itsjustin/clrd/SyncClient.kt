@@ -252,7 +252,7 @@ class SyncClient(
             "reset" -> reset()
             // Sent on every connect and on every change. True means the phone began following a set, so reload what it shows (#764).
             "settings" -> o.optJSONObject("settings")?.let { if (onSettings(it)) reset() }
-            "devices" -> onDevices() // a linked device connected, dropped or had its approve setting changed (#345)
+            "devices", "device" -> onDevices() // "device": a signed-out row reconnected (#1012). "devices": a linked device connected, dropped or had its approve setting changed (#345)
             // Unknown types (pings, future additions) are ignored on purpose.
         }
     }

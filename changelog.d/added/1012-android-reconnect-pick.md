@@ -1,0 +1,1 @@
+- Android: approving a browser sign-in from the app now offers "Sign in as" with your signed-out browsers, each shown with its browser, system and when it was last seen, so the browser takes back its old row instead of becoming a new device. "A new device" stays the default (#1012).
