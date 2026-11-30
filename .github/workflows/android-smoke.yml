@@ -1,7 +1,8 @@
 name: android-smoke
 
 # Manual only: installs the release APK on an API 30 emulator, opens the app and
-# checks it is still running with no native library or crash errors in logcat.
+# checks it is still running with no native library or crash errors in logcat,
+# then runs one sync round trip against a throwaway clrd server on the runner (#524).
 # Costs nothing unless someone runs it from the Actions tab.
 on:
   workflow_dispatch:
@@ -29,6 +30,24 @@ jobs:
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/debug.jks" --ks-pass pass:android \
             --out "$RUNNER_TEMP/clrd.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+      # A throwaway clrd server on this runner for the sync check (#524); the emulator
+      # reaches it at 10.0.2.2. Two tokens: one links the phone and publishes, the
+      # other clears as a second device.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: start clrd
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/clrd" ./server/cmd/clrd
+          export CLRD_DB="$RUNNER_TEMP/smoke.db" CLRD_LISTEN=127.0.0.1:8080
+          web=$("$RUNNER_TEMP/clrd" token create --name smoke-web 2>/dev/null)
+          other=$("$RUNNER_TEMP/clrd" token create --name smoke-other 2>/dev/null)
+          echo "::add-mask::$web"
+          echo "::add-mask::$other"
+          { echo "CLRD_WEB_TOKEN=$web"; echo "CLRD_OTHER_TOKEN=$other"; } >>"$GITHUB_ENV"
+          nohup "$RUNNER_TEMP/clrd" >"$RUNNER_TEMP/clrd.log" 2>&1 &
+          for i in $(seq 50); do curl -fs http://127.0.0.1:8080/healthz >/dev/null && exit 0; sleep 0.2; done
+          exit 1
       - uses: reactivecircus/android-emulator-runner@v2.33.0
         with:
           api-level: 30
@@ -37,3 +56,15 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
           disable-animations: true
           script: bash .github/android-smoke.sh "$RUNNER_TEMP/clrd.apk"
+      - name: server log
+        if: always()
+        run: tail -n 100 "$RUNNER_TEMP/clrd.log" || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: smoke-failure
+          path: |
+            fail.png
+            ui.xml
+            logcat.txt
+          if-no-files-found: ignore
