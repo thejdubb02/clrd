@@ -1,0 +1,1 @@
+- Android: smaller download. The app's native library is now stored compressed, so the APK is 42 KB smaller.
