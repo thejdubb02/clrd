@@ -31,10 +31,17 @@ fn serve() -> (Kill, String, String) {
         .port();
     let base = format!("http://127.0.0.1:{port}");
 
-        // Allowed, like the setup token a real install starts from: only an
-        // allowed device may change where its clears apply (#767).
+    // Allowed, like the setup token a real install starts from: only an
+    // allowed device may change where its clears apply (#767).
     let out = Command::new(&bin)
-        .args(["token", "create", "--name", "desktop-test", "--approve", "allowed"])
+        .args([
+            "token",
+            "create",
+            "--name",
+            "desktop-test",
+            "--approve",
+            "allowed",
+        ])
         .env("CLRD_DB", &db)
         .output()
         .unwrap();
