@@ -5,9 +5,6 @@ name: android-smoke
 # Costs nothing unless someone runs it from the Actions tab.
 on:
   workflow_dispatch:
-  # TEMPORARY: GitHub cannot dispatch a workflow that is not on main yet; one push run, removed in the next commit.
-  push:
-    branches: [android/apk-slack]
 
 jobs:
   smoke:
