@@ -80,6 +80,15 @@
       if (s.state !== 'claimed') return false;
       link.querySelector('[data-link-name]').textContent = s.name; // from the phone: text only
       link.querySelector('[data-link-check]').textContent = s.check;
+      // A reinstalled phone can take its old row back (#1012): pick it here.
+      // Never preselected, so a plain Approve never signs another phone out.
+      const pick = link.querySelector('[data-link-reconnect]');
+      pick.length = 1;
+      try {
+        const { devices } = await (await fetch('/api/v1/devices?all=1')).json();
+        for (const d of devices) if (d.can_reconnect && d.kind === 'phone') pick.add(new Option(d.name, d.id));
+      } catch { /* no list: link as a new device */ }
+      link.querySelector('[data-link-again]').hidden = pick.length < 2;
       img.hidden = true;
       msg.textContent = '';
       ask.hidden = false;
@@ -89,7 +98,8 @@
       ask.hidden = true;
       const { code, stop } = current;
       try {
-        const r = await post(`/api/v1/link/${code}/${verb}`);
+        const reconnect = verb === 'approve' ? link.querySelector('[data-link-reconnect]').value : '';
+        const r = await post(`/api/v1/link/${code}/${verb}`, reconnect ? { reconnect } : {});
         if (verb === 'deny') return stop('Denied. That phone was not connected.');
         if (!r.ok) return stop('The code expired.');
         stop(`Connected: ${(await r.json()).name}.`);

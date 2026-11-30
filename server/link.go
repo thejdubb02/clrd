@@ -49,13 +49,17 @@ func (s *Server) linkRoutes() {
 		return nil
 	})
 	s.api("POST /api/v1/link/{code}/approve", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
+		rc, err := s.reconnectOf(r, tok, true)
+		if err != nil {
+			return err
+		}
 		s.pairMu.Lock()
 		p := s.ownLinkLocked(r.PathValue("code"), tok)
 		claimed := p != nil && p.secret != ""
 		if claimed {
 			// A fresh window for the bound phone to collect its token, so an
 			// approval near the end of the code's life is not lost (#184).
-			p.approved, p.created = true, time.Now()
+			p.approved, p.created, p.dev.reconnect = true, time.Now(), rc
 		}
 		s.pairMu.Unlock()
 		if p == nil {
@@ -81,6 +85,32 @@ func (s *Server) linkRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
+}
+
+// reconnectOf is the device an approve's optional {"reconnect": id} body
+// names (#1012), or the /pair page's reconnect field, checked now so a wrong
+// pick fails before the code is used. The sign-in checks it again when it
+// takes the row.
+func (s *Server) reconnectOf(r *http.Request, tok *Token, phone bool) (string, error) {
+	var in struct {
+		Reconnect string `json:"reconnect"`
+	}
+	switch ct := r.Header.Get("Content-Type"); {
+	case strings.HasPrefix(ct, "application/x-www-form-urlencoded"):
+		in.Reconnect = r.PostFormValue("reconnect")
+	case strings.HasPrefix(ct, "application/json") && r.ContentLength != 0:
+		if err := decodeJSON(r, &in); err != nil {
+			return "", err
+		}
+	}
+	if in.Reconnect == "" {
+		return "", nil
+	}
+	d, err := s.device(r.Context(), s.db, tok, in.Reconnect)
+	if err == nil {
+		err = canReconnect(d, phone)
+	}
+	return in.Reconnect, err
 }
 
 // ownLinkLocked is the live link for code if tok made it. Call with pairMu held.
@@ -134,11 +164,11 @@ func (s *Server) handleLinkClaim(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	_, raw, err := s.linkDevice(ctx, p.owner, parent, p.name, true, p.dev)
+	st, raw, err := s.linkDevice(ctx, p.owner, parent, p.name, true, p.dev)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]string{"state": "approved", "token": raw, "name": p.name})
+	writeJSON(w, 200, map[string]string{"state": "approved", "token": raw, "name": st.Name}) // a reconnect keeps its old name
 	return nil
 }
 
