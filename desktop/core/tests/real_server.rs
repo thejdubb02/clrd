@@ -31,8 +31,17 @@ fn serve() -> (Kill, String, String) {
         .port();
     let base = format!("http://127.0.0.1:{port}");
 
+    // Allowed, like the setup token a real install starts from: only an
+    // allowed device may change where its clears apply (#767).
     let out = Command::new(&bin)
-        .args(["token", "create", "--name", "desktop-test"])
+        .args([
+            "token",
+            "create",
+            "--name",
+            "desktop-test",
+            "--approve",
+            "allowed",
+        ])
         .env("CLRD_DB", &db)
         .output()
         .unwrap();
@@ -250,6 +259,27 @@ fn this_computer_links_through_the_keychain_and_unlinks() {
     assert_eq!(this_device(&base, &second, None)["appearance"], "dark");
     Server::new(&base, &linked.token).list_open().unwrap();
     assert!(!on_disk(&home, linked.token.as_bytes()));
+
+    // Clears everywhere (#767): on by default, and a linked computer may turn
+    // it off for itself and its window, which the next session keeps.
+    let me = Server::new(&base, &linked.token);
+    assert_eq!(me.clears_everywhere().unwrap(), Some(true));
+    assert!(!me.set_clears_everywhere(false).unwrap());
+    assert_eq!(me.clears_everywhere().unwrap(), Some(false));
+    let window_clears = |cookie: &str| {
+        let mut res = ureq::get(format!("{base}/api/v1/devices?all=1"))
+            .header("Cookie", cookie.split(';').next().unwrap())
+            .call()
+            .unwrap();
+        let all: Value = res.body_mut().read_json().unwrap();
+        let rows = all["devices"].as_array().unwrap().clone();
+        rows.into_iter().find(|d| d["this"] == true).unwrap()["clears_everywhere"].clone()
+    };
+    assert_eq!(window_clears(&second), false);
+    let second = device.session(INSTALL).unwrap();
+    assert_eq!(window_clears(&second), false, "a new session keeps it");
+    assert!(me.set_clears_everywhere(true).unwrap());
+    assert_eq!(window_clears(&second), true);
 
     device.unlink();
     assert_eq!(device.view().error, "");

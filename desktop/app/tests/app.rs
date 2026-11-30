@@ -22,7 +22,7 @@ const PROBE: &str = r#"<!doctype html><title>probe</title><script>(async () => {
 const bridge = window.__TAURI_INTERNALS__;
 const invoke = bridge ? bridge.invoke : () => Promise.reject('no bridge');
 const r = { cookie: document.cookie, href: location.href, calls: {} };
-for (const c of ['state', 'start', 'cancel', 'retry', 'unlink', 'set_close_clears', 'plugin:app|version']) {
+for (const c of ['state', 'start', 'cancel', 'retry', 'unlink', 'set_close_clears', 'clears_everywhere', 'set_clears_everywhere', 'plugin:app|version']) {
   try { r.calls[c] = 'ran: ' + JSON.stringify(await invoke(c, { link: 'x', plainOk: true, on: true })); }
   catch (e) { r.calls[c] = 'refused: ' + e; }
 }
@@ -607,8 +607,9 @@ fetch('/report', { method: 'POST', body: 'open' });
             .status()
             .expect("xdotool is needed for this test");
     };
-    // Past the switch to Unlink, Return, on to the Unlink that asks "sure".
-    let unlink = ["Tab", "Tab", "Return", "Tab", "Return"];
+    // Past the two switches to Unlink, Return, on to the Unlink that asks
+    // "sure".
+    let unlink = ["Tab", "Tab", "Tab", "Return", "Tab", "Return"];
 
     // First against a server that refuses the removal: the page then offers
     // Try again, which only works once Unlink has finished and let go.
@@ -623,7 +624,7 @@ fetch('/report', { method: 'POST', body: 'open' });
         let asked = fake
             .requests()
             .iter()
-            .any(|r| r.starts_with("DELETE /api/v1/session") || r.contains("/devices"));
+            .any(|r| r.starts_with("DELETE /api/v1/"));
         if !asked {
             press(&unlink);
         }
@@ -768,7 +769,7 @@ fn the_servers_page_gets_a_session_and_nothing_else() {
     assert_eq!(report["href"], format!("{}/app", fake.base));
     assert_eq!(report["cookie"], "", "the page cannot read the session");
     let calls = report["calls"].as_object().unwrap();
-    assert_eq!(calls.len(), 7);
+    assert_eq!(calls.len(), 9);
     for (command, result) in calls {
         let result = result.as_str().unwrap();
         assert!(result.starts_with("refused"), "{command}: {result}");

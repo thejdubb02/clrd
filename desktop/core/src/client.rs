@@ -105,6 +105,19 @@ struct List {
     epoch: String,
 }
 
+/// A row of the device list, as far as this app reads it.
+#[derive(Deserialize)]
+struct Device {
+    id: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    via_id: String,
+    #[serde(default)]
+    this: bool,
+    clears_everywhere: Option<bool>,
+}
+
 impl Server {
     /// `base` is the server's address, like `https://clrd.example.com`.
     pub fn new(base: &str, token: &str) -> Self {
@@ -191,6 +204,85 @@ impl Server {
                 .call(),
         )
         .map(|_| ())
+    }
+
+    /// Every device this token sees (`GET /api/v1/devices?all=1`).
+    fn devices(&self) -> Result<Vec<Device>, Error> {
+        #[derive(Deserialize)]
+        struct Devices {
+            devices: Vec<Device>,
+        }
+        let mut res = Self::checked(
+            self.http
+                .get(format!("{}/api/v1/devices?all=1", self.base))
+                .header("Authorization", &self.bearer)
+                .call(),
+        )?;
+        Ok(res
+            .body_mut()
+            .read_json::<Devices>()
+            .map_err(retry)?
+            .devices)
+    }
+
+    /// This device's "Clears everywhere" (#767): `None` from a server older
+    /// than that option.
+    pub fn clears_everywhere(&self) -> Result<Option<bool>, Error> {
+        let rows = self.devices()?;
+        Ok(rows
+            .into_iter()
+            .find(|d| d.this)
+            .and_then(|d| d.clears_everywhere))
+    }
+
+    /// Sets "Clears everywhere" on this device and on the app windows signed
+    /// in under it, so a clear in the window follows the same switch as one
+    /// on a system notification. Returns what the server kept for this
+    /// device. A refusal comes back as a `Retry` with the sentence to show:
+    /// it is not a refused token, so it must never reach `set_refused`.
+    pub fn set_clears_everywhere(&self, everywhere: bool) -> Result<bool, Error> {
+        let rows = self.devices()?;
+        // By id: "this" as an id needs a newer server (#987).
+        let me = rows
+            .iter()
+            .find(|d| d.this)
+            .ok_or_else(|| retry("the server does not list this device"))?;
+        let kept = self.put_clears(&me.id, everywhere)?;
+        for d in &rows {
+            if d.via_id == me.id && d.kind == "browser" && d.clears_everywhere != Some(kept) {
+                self.put_clears(&d.id, kept)?;
+            }
+        }
+        Ok(kept)
+    }
+
+    fn put_clears(&self, id: &str, everywhere: bool) -> Result<bool, Error> {
+        #[derive(Deserialize)]
+        struct Refusal {
+            #[serde(default)]
+            code: String,
+        }
+        let mut res = self
+            .http
+            .put(format!("{}/api/v1/devices/{id}/clears", self.base))
+            .header("Authorization", &self.bearer)
+            .send_json(serde_json::json!({ "everywhere": everywhere }))
+            .map_err(retry)?;
+        if res.status() == 403 {
+            let code = res.body_mut().read_json::<Refusal>().map(|r| r.code);
+            let why = match code.as_deref() {
+                Ok("approve_denied") => "Not changed: the server lets only an allowed device change this. Change it from one that is allowed, or from the web as an admin.",
+                Ok("forbidden") => "Not changed: this computer's sign-in is limited to some topics, and such a sign-in cannot change this. Change it from the web as an admin.",
+                _ => return Err(Error::Auth),
+            };
+            return Err(Error::Retry(why.into(), None));
+        }
+        let mut res = Self::checked(Ok(res))?;
+        res.body_mut()
+            .read_json::<Device>()
+            .map_err(retry)?
+            .clears_everywhere
+            .ok_or_else(|| retry("the server did not say where clears apply"))
     }
 
     fn checked(

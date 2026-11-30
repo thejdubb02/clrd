@@ -28,6 +28,10 @@ function show([view, status, noted, offer, closing, colors]) {
   $('server').textContent = view.server;
   $('name').textContent = view.name;
   $('refused').hidden = !view.refused;
+  // Asked when this computer turns up linked, then every 30 seconds while
+  // it could not be read (offline, or a server from before #767).
+  if (linked && (!wasLinked || ($('clears').hidden && Date.now() - asked > 30000))) clears();
+  wasLinked = linked;
   $('retry').hidden = !view.refused && !noted && (view.error === '' || waiting);
 }
 
@@ -74,6 +78,36 @@ $('close-clears').addEventListener('change', async (e) => {
   e.target.disabled = true;
   $('setting-error').textContent = await invoke('set_close_clears', { on: e.target.checked }).then(() => '', String);
   await refresh();
+  e.target.disabled = false;
+});
+// Clears everywhere (#767), kept on the server: hidden when it cannot be
+// read. Shows what the server kept, which is not always what was clicked.
+let wasLinked = false;
+let asked = 0;
+function showClears(on) {
+  $('clears').hidden = on === null;
+  $('clears-everywhere').checked = !!on;
+  $('clears-explain').textContent = on
+    ? 'Clearing a notification on this computer clears it on all your devices.'
+    : 'Clearing a notification on this computer hides it here only. Your other devices keep it.';
+}
+async function clears() {
+  asked = Date.now();
+  showClears(await invoke('clears_everywhere').catch(() => null));
+}
+$('clears-everywhere').addEventListener('change', async (e) => {
+  e.target.disabled = true;
+  $('clears-error').textContent = '';
+  try {
+    showClears(await invoke('set_clears_everywhere', { on: e.target.checked }));
+  } catch (err) {
+    $('clears-error').textContent = String(err);
+    // Part of a change can be kept (this computer, not its window): show
+    // what the server holds now, or when that cannot be read, put it back.
+    const now = await invoke('clears_everywhere').catch(() => null);
+    if (now === null) e.target.checked = !e.target.checked;
+    else showClears(now);
+  }
   e.target.disabled = false;
 });
 $('unlink').addEventListener('click', () => { $('sure').hidden = false; });

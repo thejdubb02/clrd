@@ -19,9 +19,12 @@ is not released yet: there is nothing to install from here today.
   window shows the server's own `/app` in the system's web view, so there is
   no bundled browser. `app/ui/` is the one page the app brings itself, "This
   computer": paste a link from Settings > Devices on the server, confirm the
-  check code there, and unlink later. It also has the "Closing clears
-  everywhere" switch: off at first, so closing a system notification only
-  hides it on this computer; on, a close clears it on every device.
+  check code there, and unlink later. It also has two switches. "Clears
+  everywhere", on at first and kept on the server: off, clearing a
+  notification on this computer (the Clear button or the window) hides it
+  here only, and your other devices keep it. "Closing clears everywhere",
+  off at first, so closing a system notification only hides it on this
+  computer; on, a close clears it the same as the Clear button.
 
 With the package or the Windows installer installed, "Open in the clrd app"
 on the server's link page opens this app with the link already in the box. A
@@ -46,7 +49,7 @@ left as it is. GNOME's Light style states no preference, so there the GTK
 theme decides.
 
 On Windows, notifications are toasts, with the same rules as on Linux: the
-Clear button clears everywhere, closing one only hides it on this computer
+Clear button clears everywhere (unless "Clears everywhere" is off), closing one only hides it on this computer
 unless the switch is on, and one cleared elsewhere leaves the screen and the
 notification centre. Windows shows them for an installed app only, so a
 build run from the source tree syncs without them. A click opens the clrd
