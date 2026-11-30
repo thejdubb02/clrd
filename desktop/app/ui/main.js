@@ -28,8 +28,9 @@ function show([view, status, noted, offer, closing, colors]) {
   $('server').textContent = view.server;
   $('name').textContent = view.name;
   $('refused').hidden = !view.refused;
-  // Asked once each time this computer turns up linked, not every second.
-  if (linked && !wasLinked) clears();
+  // Asked when this computer turns up linked, then every 30 seconds while
+  // it could not be read (offline, or a server from before #767).
+  if (linked && (!wasLinked || ($('clears').hidden && Date.now() - asked > 30000))) clears();
   wasLinked = linked;
   $('retry').hidden = !view.refused && !noted && (view.error === '' || waiting);
 }
@@ -82,6 +83,7 @@ $('close-clears').addEventListener('change', async (e) => {
 // Clears everywhere (#767), kept on the server: hidden when it cannot be
 // read. Shows what the server kept, which is not always what was clicked.
 let wasLinked = false;
+let asked = 0;
 function showClears(on) {
   $('clears').hidden = on === null;
   $('clears-everywhere').checked = !!on;
@@ -90,6 +92,7 @@ function showClears(on) {
     : 'Clearing a notification on this computer hides it here only. Your other devices keep it.';
 }
 async function clears() {
+  asked = Date.now();
   showClears(await invoke('clears_everywhere').catch(() => null));
 }
 $('clears-everywhere').addEventListener('change', async (e) => {
@@ -99,7 +102,11 @@ $('clears-everywhere').addEventListener('change', async (e) => {
     showClears(await invoke('set_clears_everywhere', { on: e.target.checked }));
   } catch (err) {
     $('clears-error').textContent = String(err);
-    e.target.checked = !e.target.checked;
+    // Part of a change can be kept (this computer, not its window): show
+    // what the server holds now, or when that cannot be read, put it back.
+    const now = await invoke('clears_everywhere').catch(() => null);
+    if (now === null) e.target.checked = !e.target.checked;
+    else showClears(now);
   }
   e.target.disabled = false;
 });
