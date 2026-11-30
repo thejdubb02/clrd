@@ -60,11 +60,11 @@ jobs:
         if: always()
         run: tail -n 100 "$RUNNER_TEMP/clrd.log" || true
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always() # known-failing scenarios keep their artifacts too
         with:
-          name: smoke-failure
+          name: smoke-artifacts
           path: |
-            fail.png
-            ui.xml
+            fail-*.png
+            ui-*.xml
             logcat.txt
           if-no-files-found: ignore
