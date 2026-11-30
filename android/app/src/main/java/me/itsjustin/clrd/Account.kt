@@ -132,6 +132,16 @@ class Account(private val ctx: Context, val id: Int) {
     val clientCert by lazy { MutableStateFlow(prefs.getString("client_cert", null)) }
 
     val status = MutableStateFlow(SyncClient.Status.OFFLINE)
+    /** This phone's own unlink is in flight (#1007): the server ends the stream before it answers, and that is no "Token rejected". */
+    @Volatile var unlinking = false
+    /** A "Token rejected" held back while [unlinking]; shown if the unlink fails. */
+    @Volatile var heldAuth = false
+
+    /** A status from the sync client started at [gen]. */
+    fun report(s: SyncClient.Status, gen: Int = configGen) = synchronized(configLock) {
+        if (gen != configGen) return@synchronized // a stopped client's late word
+        if (unlinking && s == SyncClient.Status.AUTH_FAILED) heldAuth = true else status.value = s
+    }
 
     /** Live sync client while the service runs; null otherwise. */
     @Volatile var sync: SyncClient? = null
@@ -163,10 +173,17 @@ class Account(private val ctx: Context, val id: Int) {
      */
     var trayHidden: Set<String>
         get() = prefs.getStringSet("tray_hidden", emptySet()).orEmpty()
-        set(v) = prefs.edit().putStringSet("tray_hidden", v).apply()
+        set(v) { prefs.edit().putStringSet("tray_hidden", v).commit() } // on disk before the swipe's receiver returns (#994)
 
     /** Hides [ids] on this phone only while sign-in [gen] still holds, so a stale swipe never hides the next sign-in's row (#943). */
     fun hide(ids: Collection<String>, gen: Int) = synchronized(configLock) { (gen == configGen).also { if (it) trayHidden += ids } }
+
+    /** Drops the hides [keep] says no to, under the same lock as [hide], so a swipe landing mid-sync is never written over (#994). */
+    fun keepHidden(keep: (String) -> Boolean) = synchronized(configLock) {
+        val now = trayHidden
+        val next = now.filterTo(HashSet(), keep)
+        if (next.size != now.size) trayHidden = next
+    }
 
     /** This phone's notification sound (docs/SPEC.md section 2.2). Unset means the phone's own default. Change it with [saveSound]. */
     val sound: String get() = Sounds.known(prefs.getString("sound", null))
