@@ -132,6 +132,16 @@ class Account(private val ctx: Context, val id: Int) {
     val clientCert by lazy { MutableStateFlow(prefs.getString("client_cert", null)) }
 
     val status = MutableStateFlow(SyncClient.Status.OFFLINE)
+    /** This phone's own unlink is in flight (#1007): the server ends the stream before it answers, and that is no "Token rejected". */
+    @Volatile var unlinking = false
+    /** A "Token rejected" held back while [unlinking]; shown if the unlink fails. */
+    @Volatile var heldAuth = false
+
+    /** A status from the sync client started at [gen]. */
+    fun report(s: SyncClient.Status, gen: Int = configGen) = synchronized(configLock) {
+        if (gen != configGen) return@synchronized // a stopped client's late word
+        if (unlinking && s == SyncClient.Status.AUTH_FAILED) heldAuth = true else status.value = s
+    }
 
     /** Live sync client while the service runs; null otherwise. */
     @Volatile var sync: SyncClient? = null

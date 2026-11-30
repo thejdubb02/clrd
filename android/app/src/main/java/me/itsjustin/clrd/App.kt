@@ -120,6 +120,8 @@ class App : Application() {
                 a.tray.clear()
             } else purge(a)
             a.status.value = SyncClient.Status.OFFLINE // a "Token rejected" its last connect saw is not this phone's state any more (#1004)
+            a.unlinking = false
+            a.heldAuth = false
             redraw() // already on io, so a drain after the removal covers it; one server left drops the host
             if (!anyConfigured) stopService(android.content.Intent(this, SyncService::class.java)) else SyncService.start(this)
         }
@@ -129,9 +131,25 @@ class App : Application() {
      * does: its token, tray entries and connection go (#1004). Throws if the server refused. Call on [io].
      */
     fun unlink(a: Account, d: org.json.JSONObject, creds: Pair<String, String> = a.creds()) {
-        Api(a.http, creds.first, creds.second).delete(unlinkPath(d))
-        // A sign-in saved while the unlink was queued is another token: it stays (#1004).
-        if (d.optBoolean("this") && a.creds() == creds) removeAccount(a.id)
+        val self = d.optBoolean("this")
+        if (self) a.unlinking = true // the stream's close before the answer shows no "Token rejected" (#1007)
+        var removing = false
+        try {
+            Api(a.http, creds.first, creds.second).delete(unlinkPath(d))
+            // A sign-in saved while the unlink was queued is another token: it stays (#1004).
+            removing = self && a.creds() == creds
+            if (removing) removeAccount(a.id) // clears the flag once the status is reset
+        } finally {
+            if (self && !removing) synchronized(a.configLock) {
+                a.unlinking = false
+                // Still linked with the same token, so what its stream saw stands; the notice shows it too.
+                if (a.heldAuth && a.creds() == creds) {
+                    a.status.value = SyncClient.Status.AUTH_FAILED
+                    SyncService.start(this)
+                }
+                a.heldAuth = false
+            }
+        }
     }
 
     private fun removing() = prefs.getString("removing", null).orEmpty().split(',').mapNotNull { it.toIntOrNull() }

@@ -77,6 +77,39 @@ class UnlinkSelfTest {
         assertEquals("newer", app.token)
     }
 
+    /** The server ends the stream before its answer comes (#1007): what the screen sees meanwhile. */
+    private fun streamClosesDuringTheDelete(code: Int): SyncClient.Status? {
+        var during: SyncClient.Status? = null
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                app.account.report(SyncClient.Status.AUTH_FAILED)
+                during = app.account.status.value
+                return MockResponse().setResponseCode(code)
+            }
+        }
+        app.account.status.value = SyncClient.Status.CONNECTED
+        app.io.submit { runCatching { app.unlink(app.account, JSONObject().put("this", true)) } }.get(10, TimeUnit.SECONDS)
+        drain()
+        return during
+    }
+
+    @Test fun noTokenRejectedWhileThisPhoneUnlinksItself() {
+        val gen = app.account.configGen
+        assertEquals(SyncClient.Status.CONNECTED, streamClosesDuringTheDelete(204))
+        assertEquals(SyncClient.Status.OFFLINE, app.account.status.value)
+        assertFalse(app.configured)
+        app.account.report(SyncClient.Status.AUTH_FAILED, gen) // the stopped client's late word
+        assertEquals(SyncClient.Status.OFFLINE, app.account.status.value)
+        app.account.report(SyncClient.Status.AUTH_FAILED) // a later sign-in's rejection shows again
+        assertEquals(SyncClient.Status.AUTH_FAILED, app.account.status.value)
+    }
+
+    @Test fun aFailedUnlinkShowsTheRejectionItHeldBack() {
+        assertEquals(SyncClient.Status.CONNECTED, streamClosesDuringTheDelete(401))
+        assertTrue(app.configured)
+        assertEquals(SyncClient.Status.AUTH_FAILED, app.account.status.value)
+    }
+
     @Test fun aFailedUnlinkKeepsThisPhoneSignedIn() {
         server.enqueue(MockResponse().setResponseCode(503))
         val failed = app.io.submit(java.util.concurrent.Callable { runCatching { app.unlink(app.account, JSONObject().put("this", true)) }.exceptionOrNull() }).get(10, TimeUnit.SECONDS)
