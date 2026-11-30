@@ -37,6 +37,9 @@ func (s *Server) SetClears(ctx context.Context, tok *Token, id string, everywher
 	if err := approveGate(tok, ApproveAllowed); err != nil {
 		return d, err
 	}
+	if id == "this" { // the caller itself, as unlink and the device theme take it
+		id = tok.ID
+	}
 	tx, d, err := s.deviceTx(ctx, tok, id)
 	if tx != nil {
 		defer tx.Rollback()

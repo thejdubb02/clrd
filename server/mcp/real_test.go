@@ -160,7 +160,19 @@ func TestSetupToolsAgainstRealServer(t *testing.T) {
 	if text, isErr := tool(dadmin, "create_token", map[string]any{"name": "me too", "scopes": []string{"read"}, "approve": "allowed"}); !isErr || !strings.Contains(text, "400") {
 		t.Fatalf("denied admin made an allowed token: %v %s", isErr, text)
 	}
-	ok("devices", nil, `"approve":"allowed"`)
+	ok("devices", nil, `"approve":"allowed"`, `"clears_everywhere":true`)
+	if d := ok("device_clears", map[string]any{"id": "this", "everywhere": false}, `"clears_everywhere":false`); d["this"] != true || d["name"] != "agent" {
+		t.Fatalf("this changed another device: %v", d)
+	}
+	ok("devices", nil, `"clears_everywhere":false`)
+	if text, isErr := tool(admin, "device_clears", map[string]any{"id": "this"}); !isErr || !strings.Contains(text, "400") {
+		t.Fatalf("device_clears without everywhere: %v %s", isErr, text)
+	}
+	// A token that may not approve cannot change where clears apply (#767).
+	if text, isErr := tool(dadmin, "device_clears", map[string]any{"id": "this", "everywhere": false}); !isErr || !strings.Contains(text, "403") {
+		t.Fatalf("denied token changed its clears: %v %s", isErr, text)
+	}
+	ok("device_clears", map[string]any{"id": "this", "everywhere": true}, `"clears_everywhere":true`)
 	ok("revoke_token", map[string]any{"id": cam["id"]})
 	if text, isErr := tool(cam["token"].(string), "topics", nil); !isErr || !strings.Contains(text, "401") {
 		t.Fatalf("revoked token still works: %v %s", isErr, text)

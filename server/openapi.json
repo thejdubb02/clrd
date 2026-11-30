@@ -2096,7 +2096,7 @@
   "/api/v1/devices/{id}/clears": {
    "put": {
     "summary": "Set whether a device's clears apply everywhere",
-    "description": "Body {\"everywhere\":true} (the default) or {\"everywhere\":false}. Off, a dismiss (single or bulk) made with that device's token hides the notification on that device only: the shared state stays, no other device hears of it, and no hook or push fires. Reopen on that device shows it again. Same rules as PUT /api/v1/devices/{id}/approve: scope read, a token not limited to some topics, whose own approve setting is allowed (else 403 approve_denied), and the device must be in GET /api/v1/devices?all=1 (else 404). Returns the device.",
+    "description": "Body {\"everywhere\":true} (the default) or {\"everywhere\":false}. Off, a dismiss (single or bulk) made with that device's token hides the notification on that device only: the shared state stays, no other device hears of it, and no hook or push fires. Reopen on that device shows it again. Same rules as PUT /api/v1/devices/{id}/approve: scope read, a token not limited to some topics, whose own approve setting is allowed (else 403 approve_denied), and the device must be in GET /api/v1/devices?all=1 (else 404). The id this means the calling device. MCP: device_clears. Returns the device.",
     "tags": [
      "auth"
     ],
