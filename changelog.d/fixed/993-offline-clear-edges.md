@@ -1,0 +1,1 @@
+- Android: Undo on a card cleared while offline now puts it back in the notification shade at once, quietly, and it stays back when the Clear's late answer arrives before the Undo is sent. A reply typed after an offline Clear no longer brings the cleared card back into the list (#993).
