@@ -42,6 +42,18 @@ class ReconnectPickTest {
         assertEquals(listOf(null, "b2", null), picks)
     }
 
+    @Test fun aPickedRowGoneAsksAgainAndOtherErrorsDoNot() {
+        val ask = PairUi.Ask(api, "code1234code1234", "Firefox", "https://clrd.example")
+        val note = { e: Exception? -> PairUi.Note(e?.message ?: "done") }
+        server.enqueue(MockResponse().setResponseCode(409))
+        server.enqueue(MockResponse().setBody("""{"devices":[{"id":"b3","name":"Firefox","kind":"browser","can_reconnect":true}]}"""))
+        val again = approved(ask, "b1", "gone", note) as PairUi.Ask
+        assertEquals("gone", again.note)
+        assertEquals(listOf("b3"), again.again.map { it.getString("id") })
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals(true, approved(ask, null, "gone", note) is PairUi.Note) // no pick: the code itself expired
+    }
+
     @Test fun noOldRowsMeansNoList() {
         rule.setContent { PairDialog(PairUi.Ask(api, "code1234code1234", "Firefox", "https://clrd.example"), {}, { _, _ -> }, {}) }
         rule.onNodeWithText("Sign in as").assertDoesNotExist()

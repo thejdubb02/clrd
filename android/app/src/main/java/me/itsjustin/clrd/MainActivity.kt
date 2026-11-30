@@ -324,14 +324,7 @@ class MainActivity : ComponentActivity() {
     private fun approvePair(ask: PairUi.Ask, reconnect: String?) {
         pair.value = null // closed first, so a second tap cannot send it again
         App.of(this).io.execute {
-            pair.value = PairUi.Note(
-                try {
-                    ask.api.pairApprove(ask.code, reconnect)
-                    getString(R.string.pair_done)
-                } catch (e: Exception) {
-                    pairError(e)
-                },
-            )
+            pair.value = approved(ask, reconnect, getString(R.string.pair_pick_gone)) { PairUi.Note(it?.let(::pairError) ?: getString(R.string.pair_done)) }
         }
     }
 
@@ -348,10 +341,20 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Sends the approve; a picked row gone meanwhile asks again with the list read afresh, as the code still works (#1012). */
+internal fun approved(ask: PairUi.Ask, reconnect: String?, gone: String, note: (Exception?) -> PairUi): PairUi = try {
+    ask.api.pairApprove(ask.code, reconnect)
+    note(null)
+} catch (e: Exception) {
+    if (reconnect != null && e is HttpError && (e.code == 404 || e.code == 409)) {
+        PairUi.Ask(ask.api, ask.code, ask.name, ask.server, ask.api.reconnectable(), gone)
+    } else note(e)
+}
+
 /** What the sign-in dialog shows: a question to approve, or a one-line result. */
 sealed interface PairUi {
     /** [again]: signed-out browser rows it may sign in as instead (#1012). */
-    class Ask(val api: Api, val code: String, val name: String, val server: String, val again: List<org.json.JSONObject> = emptyList()) : PairUi
+    class Ask(val api: Api, val code: String, val name: String, val server: String, val again: List<org.json.JSONObject> = emptyList(), val note: String? = null) : PairUi
     class Note(val text: String) : PairUi
     /** Link this phone to [link]'s server? [replaces] is the server it is set up with now, if any. */
     class Confirm(val link: LinkCode, val replaces: String?, val adds: Boolean = false) : PairUi
@@ -387,6 +390,7 @@ internal fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.As
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                         Text(stringResource(R.string.pair_text, ui.name, ui.server))
+                        ui.note?.let { Text(it, color = LocalBrand.current.signal) }
                         if (ui.again.isNotEmpty()) {
                             Text(stringResource(R.string.pair_sign_in_as), fontWeight = FontWeight.Bold)
                             choice(null, stringResource(R.string.pair_new_device), null)
