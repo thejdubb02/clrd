@@ -28,6 +28,9 @@ function show([view, status, noted, offer, closing, colors]) {
   $('server').textContent = view.server;
   $('name').textContent = view.name;
   $('refused').hidden = !view.refused;
+  // Asked once each time this computer turns up linked, not every second.
+  if (linked && !wasLinked) clears();
+  wasLinked = linked;
   $('retry').hidden = !view.refused && !noted && (view.error === '' || waiting);
 }
 
@@ -74,6 +77,30 @@ $('close-clears').addEventListener('change', async (e) => {
   e.target.disabled = true;
   $('setting-error').textContent = await invoke('set_close_clears', { on: e.target.checked }).then(() => '', String);
   await refresh();
+  e.target.disabled = false;
+});
+// Clears everywhere (#767), kept on the server: hidden when it cannot be
+// read. Shows what the server kept, which is not always what was clicked.
+let wasLinked = false;
+function showClears(on) {
+  $('clears').hidden = on === null;
+  $('clears-everywhere').checked = !!on;
+  $('clears-explain').textContent = on
+    ? 'Clearing a notification on this computer clears it on all your devices.'
+    : 'Clearing a notification on this computer hides it here only. Your other devices keep it.';
+}
+async function clears() {
+  showClears(await invoke('clears_everywhere').catch(() => null));
+}
+$('clears-everywhere').addEventListener('change', async (e) => {
+  e.target.disabled = true;
+  $('clears-error').textContent = '';
+  try {
+    showClears(await invoke('set_clears_everywhere', { on: e.target.checked }));
+  } catch (err) {
+    $('clears-error').textContent = String(err);
+    e.target.checked = !e.target.checked;
+  }
   e.target.disabled = false;
 });
 $('unlink').addEventListener('click', () => { $('sure').hidden = false; });

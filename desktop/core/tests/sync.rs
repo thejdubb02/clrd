@@ -453,3 +453,67 @@ fn state_file_is_private_and_survives_reopen() {
     assert_eq!(again.seq(), 1);
     assert_eq!(log.log(), ["show a quiet"]);
 }
+
+/// Clears everywhere (#767): set by this device's own id, carried to its
+/// window session, and what the server kept wins over what was sent.
+#[test]
+fn clears_everywhere_sets_this_device_and_its_window() {
+    let fake = Fake::start();
+    let server = Server::new(&fake.base, TOKEN);
+    assert_eq!(server.clears_everywhere().unwrap(), Some(true));
+
+    assert!(!server.set_clears_everywhere(false).unwrap());
+    let puts: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|r| r.starts_with("PUT "))
+        .collect();
+    assert_eq!(
+        puts,
+        [
+            "PUT /api/v1/devices/dev-this/clears HTTP/1.1",
+            "PUT /api/v1/devices/dev-window/clears HTTP/1.1"
+        ]
+    );
+    assert_eq!(
+        fake.clears().get("dev-other"),
+        None,
+        "another device is left alone"
+    );
+    assert_eq!(server.clears_everywhere().unwrap(), Some(false));
+
+    // The server keeps on: the window follows that, not the click.
+    fake.keep_clears(true);
+    assert!(server.set_clears_everywhere(false).unwrap());
+    assert_eq!(fake.clears().get("dev-window"), Some(&true));
+}
+
+#[test]
+fn a_refused_clears_change_is_said_and_is_not_a_dead_sign_in() {
+    let fake = Fake::start();
+    let server = Server::new(&fake.base, TOKEN);
+    fake.refuse_clears("approve_denied");
+    match server.set_clears_everywhere(false) {
+        Err(Error::Retry(why, _)) => assert!(
+            why.starts_with("Not changed: the server lets only an allowed device"),
+            "{why}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    fake.refuse_clears("forbidden");
+    match server.set_clears_everywhere(false) {
+        Err(Error::Retry(why, _)) => assert!(why.contains("limited to some topics"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(fake.clears().is_empty());
+}
+
+#[test]
+fn an_older_server_hides_the_switch() {
+    let fake = Fake::start();
+    fake.old_clears();
+    assert_eq!(
+        Server::new(&fake.base, TOKEN).clears_everywhere().unwrap(),
+        None
+    );
+}

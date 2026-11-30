@@ -42,6 +42,10 @@ struct Inner {
     session_path: Option<String>, // where new session cookies go; None is /
     page: String,          // what /app serves to a signed-in window
     reports: Vec<String>,  // what that page posted to /report
+    clears: BTreeMap<String, bool>, // clears_everywhere per device row; absent is on
+    clears_refuse: Option<String>, // a PUT of clears answers 403 with this code
+    clears_keep: Option<bool>, // the server keeps this, whatever was sent
+    clears_old: bool,      // the device list has no clears_everywhere
 }
 
 impl Inner {
@@ -204,6 +208,27 @@ impl Fake {
     /// The page `/app` serves to a signed-in window.
     pub fn set_page(&self, html: &str) {
         self.inner.lock().unwrap().page = html.into();
+    }
+
+    /// Where each device row clears, as the server keeps it.
+    pub fn clears(&self) -> BTreeMap<String, bool> {
+        self.inner.lock().unwrap().clears.clone()
+    }
+
+    /// A change of where clears apply answers 403 with this code from now on.
+    pub fn refuse_clears(&self, code: &str) {
+        self.inner.lock().unwrap().clears_refuse = Some(code.into());
+    }
+
+    /// The server keeps this value, whatever a change asks for.
+    pub fn keep_clears(&self, on: bool) {
+        self.inner.lock().unwrap().clears_keep = Some(on);
+    }
+
+    /// The device list leaves out clears_everywhere, as a server from before
+    /// #767 does.
+    pub fn old_clears(&self) {
+        self.inner.lock().unwrap().clears_old = true;
     }
 
     /// What that page posted to `/report`.
@@ -403,6 +428,47 @@ fn serve(mut conn: TcpStream, inner: Arc<Mutex<Inner>>) {
         i.sessions.clear();
         i.drop_conns();
         return respond(&mut conn, "200 OK", "{}");
+    }
+    // This device, its window session and a phone (#767).
+    if method == "GET" && path == "/api/v1/devices" {
+        let rows = [
+            ("dev-this", "token", "", true),
+            ("dev-window", "browser", "dev-this", false),
+            ("dev-other", "phone", "", false),
+        ];
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|(id, kind, via, this)| {
+                let mut row = json!({"id": id, "kind": kind, "via_id": via, "this": this});
+                if !i.clears_old {
+                    row["clears_everywhere"] = json!(i.clears.get(*id).copied().unwrap_or(true));
+                }
+                row
+            })
+            .collect();
+        return respond(&mut conn, "200 OK", &json!({"devices": rows}).to_string());
+    }
+    if method == "PUT" {
+        if let Some(id) = path
+            .strip_prefix("/api/v1/devices/")
+            .and_then(|p| p.strip_suffix("/clears"))
+        {
+            if let Some(code) = &i.clears_refuse {
+                let body = json!({"error": "forbidden", "code": code}).to_string();
+                return respond(&mut conn, "403 Forbidden", &body);
+            }
+            if !["dev-this", "dev-window", "dev-other"].contains(&id) {
+                return respond(&mut conn, "404 Not Found", r#"{"error":"not_found"}"#);
+            }
+            let sent: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let on = i
+                .clears_keep
+                .or(sent["everywhere"].as_bool())
+                .unwrap_or(true);
+            i.clears.insert(id.into(), on);
+            let body = json!({"id": id, "clears_everywhere": on}).to_string();
+            return respond(&mut conn, "200 OK", &body);
+        }
     }
     if method == "GET" && path == "/api/v1/notifications" {
         let open: Vec<&Value> = i

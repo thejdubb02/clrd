@@ -572,6 +572,29 @@ fn set_close_clears(app: AppHandle, on: bool) -> Result<(), String> {
         .map_err(|e| format!("The setting could not be saved: {e}"))
 }
 
+/// "Clears everywhere" (#767), kept on the server for this device: `None`
+/// hides the switch (not linked, unreachable, or a server older than it).
+#[tauri::command(async)]
+fn clears_everywhere(app: AppHandle) -> Option<bool> {
+    let linked = app.state::<Shell>().device.linked()?;
+    Server::new(&linked.base, &linked.token)
+        .clears_everywhere()
+        .ok()
+        .flatten()
+}
+
+/// Sets it and answers with what the server kept.
+#[tauri::command(async)]
+fn set_clears_everywhere(app: AppHandle, on: bool) -> Result<bool, String> {
+    let linked = app.state::<Shell>().device.linked().ok_or("Not linked.")?;
+    Server::new(&linked.base, &linked.token)
+        .set_clears_everywhere(on)
+        .map_err(|e| match e {
+            Error::Retry(why, _) if why.starts_with("Not changed") => why,
+            e => format!("Not changed: {e}."),
+        })
+}
+
 #[tauri::command(async)]
 fn start(app: AppHandle, link: String, plain_ok: bool) -> Result<bool, String> {
     app.state::<Shell>()
@@ -943,6 +966,8 @@ fn main() {
             unlink,
             retry,
             set_close_clears,
+            clears_everywhere,
+            set_clears_everywhere,
             updates,
             set_auto_update,
             check_update

@@ -1609,6 +1609,15 @@ rules. Its token lives in the OS keychain and is sent only as an
   or a close on a toast in the notification centre is reported at all.
 - The Clear button on a system notification is a deliberate click and does
   sync: it dismisses with `via: "desktop_button"`.
+- "Clears everywhere" (section 2, #767) is on the "This computer" page, on
+  by default and kept on the server. The app reads it from the `this` row of
+  `GET /api/v1/devices?all=1` and changes it with
+  `PUT /api/v1/devices/{id}/clears` by its own id, then sets the same value
+  on its window sessions (rows of kind `browser` under it), so a clear in
+  the window follows it too. Off, the Clear button and the window's Clear
+  only hide the notification on this device. A 403 is shown as said, with
+  the switch put back; the switch is hidden when the server does not send
+  `clears_everywhere`.
 - "Closing clears everywhere" is a setting on that computer, off by default.
   With it on, a close by the user dismisses with `via: "desktop_close"`.
   The switch is on the app's This computer page. It belongs to the computer,

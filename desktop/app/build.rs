@@ -9,6 +9,8 @@ fn main() {
             "unlink",
             "retry",
             "set_close_clears",
+            "clears_everywhere",
+            "set_clears_everywhere",
             "updates",
             "set_auto_update",
             "check_update",
