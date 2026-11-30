@@ -247,7 +247,10 @@ undo_keeps_snooze() { # #473: Clear then Undo on a snoozed row leaves it snoozed
 }
 
 reply_box() { # #153: a typed answer from the app's reply box reaches the server
-  local t id text
+  local t id text phone
+  # A linked phone starts denied for approval requests; the allowed token that linked it may raise it (#187).
+  phone=$(call "$CLRD_WEB_TOKEN" GET "/devices?all=1" | jq -er '[.devices[] | select(.kind == "phone")][0].id') || fail "the server lists no linked phone"
+  call "$CLRD_WEB_TOKEN" PUT "/devices/$phone/approve" '{"approve":"allowed"}' | jq -e '.approve == "allowed"' >/dev/null || fail "could not let the phone answer approval requests"
   t="question $(date +%s)"
   text="smoke-answer-$(date +%s)"
   id=$(publish s153 "$t" '"actions":[{"label":"Yes","reply":"yes"},{"label":"Other","reply":"other","text":true}]')
