@@ -303,3 +303,38 @@ func TestReconnectPairPage(t *testing.T) {
 		t.Fatalf("paired browser is not the old row: %v", me)
 	}
 }
+
+// The web sign-in form posts reconnect as a form field (#1016): same path,
+// same row kept, old secret ended, and the form still redirects.
+func TestReconnectSignInForm(t *testing.T) {
+	s, ts, _ := newTest(t)
+	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
+	id, old := namedIn(t, ts, laptop, "Kitchen")
+	n := countTokens(t, s)
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/session", strings.NewReader(url.Values{"token": {laptop}, "reconnect": {id}, "next": {"/app"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", firefoxLinux)
+	res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	var fresh *http.Cookie
+	for _, k := range res.Cookies() {
+		if k.Name == sessionCookie {
+			fresh = k
+		}
+	}
+	if res.StatusCode != 303 || fresh == nil {
+		t.Fatalf("form reconnect: %d %v", res.StatusCode, fresh)
+	}
+	if c := withCookie(t, ts, "GET", "/api/v1/devices", old); c != 401 {
+		t.Fatalf("old secret after form reconnect: %d, want 401", c)
+	}
+	if tok := s.lookupToken(context.Background(), fresh.Value); tok == nil || tok.ID != id {
+		t.Fatalf("new cookie is not the old row %s: %v", id, tok)
+	}
+	if got := countTokens(t, s); got != n {
+		t.Fatalf("tokens %d, want %d: a form reconnect adds no row", got, n)
+	}
+}
