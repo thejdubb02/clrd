@@ -376,14 +376,10 @@ internal fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.As
             // A new device unless a row is picked: a plain Approve never signs another browser out (#1012).
             var pick by remember(ui) { mutableStateOf<String?>(null) }
             val ctx = LocalContext.current
-            @Composable fun choice(id: String?, name: String, line: String?) =
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().selectable(pick == id, role = Role.RadioButton) { pick = id }) {
-                    RadioButton(selected = pick == id, onClick = null)
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(name)
-                        line?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
+            @Composable fun choice(id: String?, name: String, line: String?) = RadioRow(pick == id, { pick = id }) {
+                Text(name)
+                line?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
             AlertDialog(
                 onDismissRequest = { set(null) },
                 title = { Text(stringResource(R.string.pair_title)) },
@@ -2144,16 +2140,21 @@ private fun soundLabel(name: String) = when (name) {
     else -> R.string.sound_soft
 }
 
+/** One radio choice: the appearance picker and the reconnect pick list share it, so the APK carries one copy. */
+@Composable
+internal fun RadioRow(selected: Boolean, onPick: () -> Unit, label: @Composable () -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onPick)) {
+        RadioButton(selected = selected, onClick = null)
+        Column(Modifier.padding(start = 12.dp)) { label() }
+    }
+
 /** Display, Appearance (#583): System, Light or Dark, applied at once. */
 @Composable
 internal fun AppearancePicker(app: App) {
     val b = LocalBrand.current
     val look by app.appearance.collectAsState()
     listOf("system" to R.string.appearance_system, "light" to R.string.appearance_light, "dark" to R.string.appearance_dark).forEach { (v, label) ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().selectable(look == v, role = Role.RadioButton) { app.pickAppearance(v) }) {
-            RadioButton(selected = look == v, onClick = null)
-            Text(stringResource(label), color = b.ink, modifier = Modifier.padding(start = 12.dp))
-        }
+        RadioRow(look == v, { app.pickAppearance(v) }) { Text(stringResource(label), color = b.ink) }
     }
 }
 
