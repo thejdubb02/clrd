@@ -163,10 +163,17 @@ class Account(private val ctx: Context, val id: Int) {
      */
     var trayHidden: Set<String>
         get() = prefs.getStringSet("tray_hidden", emptySet()).orEmpty()
-        set(v) = prefs.edit().putStringSet("tray_hidden", v).apply()
+        set(v) { prefs.edit().putStringSet("tray_hidden", v).commit() } // on disk before the swipe's receiver returns (#994)
 
     /** Hides [ids] on this phone only while sign-in [gen] still holds, so a stale swipe never hides the next sign-in's row (#943). */
     fun hide(ids: Collection<String>, gen: Int) = synchronized(configLock) { (gen == configGen).also { if (it) trayHidden += ids } }
+
+    /** Drops the hides [keep] says no to, under the same lock as [hide], so a swipe landing mid-sync is never written over (#994). */
+    fun keepHidden(keep: (String) -> Boolean) = synchronized(configLock) {
+        val now = trayHidden
+        val next = now.filterTo(HashSet(), keep)
+        if (next.size != now.size) trayHidden = next
+    }
 
     /** This phone's notification sound (docs/SPEC.md section 2.2). Unset means the phone's own default. Change it with [saveSound]. */
     val sound: String get() = Sounds.known(prefs.getString("sound", null))
