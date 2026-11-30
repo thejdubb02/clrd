@@ -41,9 +41,17 @@ fail() {
 call() { # call TOKEN METHOD PATH [JSON]
   curl -sS -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$api$3"
 }
-dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml ui.xml >/dev/null; }
+# Each probe fails when the read fails, so a failed read never counts as "gone".
+# The old dump is removed first: uiautomator can time out and still exit 0.
+dump() {
+  rm -f ui.xml
+  adb shell rm -f /sdcard/ui.xml && adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb pull /sdcard/ui.xml ui.xml >/dev/null
+}
 on_screen() { dump && grep -qF "text=\"$1\"" ui.xml; }
-in_tray() { adb shell dumpsys notification --noredact | grep -qF "$1"; }
+off_screen() { dump && ! grep -qF "text=\"$1\"" ui.xml; }
+tray() { tray=$(adb shell dumpsys notification --noredact); }
+in_tray() { tray && grep -qF "$1" <<<"$tray"; }
+off_tray() { tray && ! grep -qF "$1" <<<"$tray"; }
 tap() { # tap the centre of the view whose text is exactly $1
   local b x1 y1 x2 y2
   for _ in $(seq 20); do
@@ -76,6 +84,7 @@ wait_for 30 "the app never claimed the link code" claimed
 call "$CLRD_WEB_TOKEN" POST "/link/$code/approve" >/dev/null
 wait_for 30 "the app never said it was linked" on_screen "Phone linked. Syncing now."
 tap OK
+tap Inbox # a fresh install opens on Settings
 
 # Publish, then see it in the tray and in the app.
 title="smoke $(date +%s)"
@@ -86,9 +95,8 @@ wait_for 30 "the notification card never showed in the app" on_screen "$title"
 
 # Clear it as another device, then it must leave the tray and the app.
 curl -fsS -X POST -H "Authorization: Bearer $CLRD_OTHER_TOKEN" "$api/notifications/$id/dismiss" >/dev/null || fail "dismiss as another device failed"
-not() { ! "$@"; }
-wait_for 30 "the cleared notification stayed in the tray" not in_tray "$title"
-wait_for 30 "the cleared card stayed in the app" not on_screen "$title"
+wait_for 30 "the cleared notification stayed in the tray" off_tray "$title"
+wait_for 30 "the cleared card stayed in the app" off_screen "$title"
 adb logcat -d > logcat.txt
 grep -q "FATAL EXCEPTION" logcat.txt && fail "the app crashed during the sync check"
 echo "sync ok: published, shown on the phone, cleared by another device, gone from the phone"
