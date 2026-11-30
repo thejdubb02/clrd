@@ -425,7 +425,8 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
 
     /** A cleared row whose last queued action is an Undo stays back until that Undo is sent, as the phone showed it (#993). */
     private fun undone(rows: List<Notif>): List<Notif> {
-        val reopen = dao.pending().associateBy { it.notifId }.filterValues { it.action == "reopen" }
+        // A reply or ack queued after the Undo does not change what the card shows, so it does not hide the Undo.
+        val reopen = dao.pending().filter { it.action != "reply" && it.action != "ack" }.associateBy { it.notifId }.filterValues { it.action == "reopen" }
         return rows.map { n ->
             val p = reopen[n.id]?.takeIf { n.isFinal } ?: return@map n
             val until = snoozeEnd(org.json.JSONObject(p.body))
