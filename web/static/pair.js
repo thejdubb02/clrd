@@ -34,6 +34,8 @@
           const r = await fetch('/api/v1/devices?all=1', { headers: { Authorization: 'Bearer ' + token } });
           if (r.ok) for (const d of (await r.json()).devices) if (d.can_reconnect && d.kind === 'browser') pick.add(new Option(d.name, d.id));
         } catch { /* no list: sign in as a new device */ }
+        // The token changed while the list loaded: that list is not this token's.
+        if (form.elements.token.value.trim() !== token) { pick.length = 1; return; }
         if (pick.length < 2) return form.submit(); // submit() fires no submit event, so no loop
         again.hidden = false;
         return pick.focus();
