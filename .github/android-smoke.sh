@@ -44,14 +44,15 @@ fail() { # keeps a screenshot, the screen text and logcat, named after the scena
 call() { # call TOKEN METHOD PATH [JSON]
   curl -sS -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$api$3"
 }
-publish() { # publish TOPIC TITLE [EXTRA_JSON_FIELDS]: prints the new id
+publish() { # publish TOPIC TITLE [EXTRA_JSON_FIELDS]: prints the new id (sent as the second token: the phone is linked under the first, and the server refuses a reply to a request from its own token tree)
   local id
-  id=$(call "$CLRD_WEB_TOKEN" POST /notifications "{\"topic\":\"$1\",\"title\":\"$2\",\"message\":\"sync check\"${3:+,$3}}" | jq -r .id)
+  id=$(call "$CLRD_OTHER_TOKEN" POST /notifications "{\"topic\":\"$1\",\"title\":\"$2\",\"message\":\"sync check\"${3:+,$3}}" | jq -r .id)
   [[ -n $id && $id != null ]] || fail "publishing \"$2\" gave no id"
   echo "$id"
 }
 field() { call "$CLRD_OTHER_TOKEN" GET "/notifications/$1" | jq -r ".$2"; } # field ID NAME, as another device sees it
 is() { [ "$(field "$1" "$2")" = "$3" ]; } # is ID FIELD VALUE
+sent() { off_screen Send || { tap Send; false; }; } # the reply box closed, tapping Send again if not
 claimed() { [ "$(call "$CLRD_WEB_TOKEN" GET "/link/$1" | jq -r .state)" = claimed ]; } # claimed CODE
 # Each probe fails when the read fails, so a failed read never counts as "gone".
 # The old dump is removed first: uiautomator can time out and still exit 0.
@@ -104,11 +105,12 @@ swipe_tray() { # open the shade and swipe the entry titled $1 away, as a person 
   adb shell cmd statusbar collapse
 }
 reset() { # back online, nothing open on the server, no cards on the phone, Inbox showing
-  local id
+  local id ids
   airplane disable >/dev/null 2>&1 || true
   adb shell cmd statusbar collapse >/dev/null 2>&1 || true
-  for id in $(call "$CLRD_OTHER_TOKEN" GET "/notifications?state=open&limit=200" | jq -r '.notifications[].id'); do
-    call "$CLRD_OTHER_TOKEN" POST "/notifications/$id/dismiss" >/dev/null
+  ids=$(call "$CLRD_OTHER_TOKEN" GET "/notifications?state=open&limit=200" | jq -er ".notifications[].id") || [ $? = 4 ] || fail "could not list what is open on the server"
+  for id in $ids; do
+    call "$CLRD_OTHER_TOKEN" POST "/notifications/$id/dismiss" | jq -e ".state == \"dismissed\"" >/dev/null || fail "could not dismiss $id"
   done
   tap Inbox
   wait_for 30 "cards from an earlier scenario stayed on the phone" no_cards
@@ -239,7 +241,7 @@ undo_keeps_snooze() { # #473: Clear then Undo on a snoozed row leaves it snoozed
   tap Clear
   tap Undo
   wait_for 30 "the snoozed card did not come back after Undo" on_screen "$t"
-  sleep 5
+  sleep 10 # the Clear and its Undo both reach the server first
   is "$id" state snoozed || fail "after Undo the server shows $(field "$id" state), not snoozed"
   is "$id" snooze_until "$until" || fail "after Undo snooze_until is $(field "$id" snooze_until), not $until"
 }
@@ -255,6 +257,7 @@ reply_box() { # #153: a typed answer from the app's reply box reaches the server
   tap_on 'class="android.widget.EditText"'
   adb shell input text "$text"
   tap Send
+  wait_for 20 "the reply box stayed open after Send" sent # the first tap can land while the keyboard is still settling
   wait_for 30 "the server never got the typed answer" is "$id" reply_text "$text"
   is "$id" reply other || fail "the answer reached the server as $(field "$id" reply), not other"
 }
