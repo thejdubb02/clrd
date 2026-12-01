@@ -266,7 +266,7 @@ func (s *Server) followWith(ctx context.Context, tok *Token, since int64, topics
 	}
 replay:
 	for {
-		if _, gone := s.revoked.Load(tok.ID); gone { // a long replay may send nothing visible
+		if _, gone := s.revoked.Load(tok.ID); gone || tok.expired() { // a long replay may send nothing visible
 			return errRevoked
 		}
 		evs, err := s.replayEventsAfter(ctx, since, 500, floors)

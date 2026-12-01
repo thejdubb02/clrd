@@ -240,6 +240,13 @@ func TestWebPush(t *testing.T) {
 	// DELETE and revoking the token both drop it.
 	status = 201
 	call(t, ts, "PUT", "/api/v1/push", phone, sub)
+	// An expired token gets no pushes, though its row and subscription stay (#846).
+	s.db.Exec(`UPDATE tokens SET expires_at = ? WHERE name = 'phone'`, ms(time.Now().Add(-time.Second)))
+	publish(map[string]any{"topic": "alerts", "message": "m"})
+	if len(pushes()) != 0 {
+		t.Fatal("pushed to an expired token")
+	}
+	s.db.Exec(`UPDATE tokens SET expires_at = NULL WHERE name = 'phone'`)
 	if code, _ := call(t, ts, "DELETE", "/api/v1/push", phone, nil); code != 204 {
 		t.Fatalf("delete: %d", code)
 	}
