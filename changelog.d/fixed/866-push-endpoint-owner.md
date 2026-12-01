@@ -1,0 +1,1 @@
+- Web push: a token that knows another browser's push address can no longer take over its notifications. Saving an address that belongs to another device now returns 409.
