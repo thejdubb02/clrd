@@ -5365,6 +5365,56 @@
     }
    }
   },
+  "/api/v1/topics/{topic}/hooks/{name}/github": {
+   "post": {
+    "summary": "GitHub's issue events for a github hook: closing an issue the hook opened resolves its notification",
+    "description": "Scope publish on the topic, usually as ?auth= in the payload URL, plus X-Hub-Signature-256 made with the hook's inbound_secret. Send as application/json with the Issues event. Only action closed on the issue the hook opened for a notification, in the hook's repo, resolves it, with state_by set to the GitHub user and via github. Every other signed event is a 200 with resolved false and a reason. A missing hook or a bad signature is 401.",
+    "tags": [
+     "notifications"
+    ],
+    "parameters": [
+     {
+      "name": "topic",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "resolved": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "reason": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/topics/{topic}/hooks/preview": {
    "post": {
     "summary": "Dry run an outgoing webhook body template: returns the JSON it would POST, sends nothing",
@@ -6380,6 +6430,14 @@
      },
      "kind": {
       "type": "string"
+     },
+     "inbound_url": {
+      "type": "string",
+      "description": "github hooks only, read only: the payload URL for GitHub's issue events (add ?auth= and a token). A close there resolves the notification."
+     },
+     "inbound_secret": {
+      "type": "string",
+      "description": "github hooks only, read only: the secret to paste in GitHub's webhook form."
      }
     }
    },

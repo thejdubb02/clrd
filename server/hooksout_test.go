@@ -1705,3 +1705,118 @@ func hookNotice(t *testing.T, s *Server, topic, name string) *Notification {
 	}
 	return n
 }
+
+// #849: GitHub's signed close of an issue a github hook opened resolves the
+// notification; anything unsigned, unrelated or forged changes nothing.
+func TestHooksOutGitHubCloseResolves(t *testing.T) {
+	s, ts, admin := newTest(t)
+	if code, _ := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/gh", admin, map[string]any{"url": githubAPI + "o/r", "kind": "github", "secret": "ghtok"}); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	inbound := func() (string, string) {
+		_, out := call(t, ts, "GET", "/api/v1/topics/ops/hooks", admin, nil)
+		h := out["hooks"].([]any)[0].(map[string]any)
+		u, _ := h["inbound_url"].(string)
+		k, _ := h["inbound_secret"].(string)
+		return u, k
+	}
+	u, key := inbound()
+	if u != ts.URL+"/api/v1/topics/ops/hooks/gh/github" || len(key) != 40 {
+		t.Fatalf("inbound url %q secret %q", u, key)
+	}
+	// The web form saves without the token; the inbound key stays.
+	// Issues go to the repo without the URL's query, so the repo check must too.
+	if code, _ := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/gh", admin, map[string]any{"url": githubAPI + "o/r?x=1", "kind": "github", "secret": "ghtok2"}); code != 200 {
+		t.Fatal("re-save")
+	}
+	if _, k := inbound(); k != key {
+		t.Fatal("re-save changed the inbound secret")
+	}
+	_, n := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "ops", "message": "disk full"})
+	id := n["id"].(string)
+	if _, err := s.db.Exec(`INSERT INTO hook_posts (topic, name, id, remote_id) VALUES ('ops', 'gh', ?, '7')`, id); err != nil {
+		t.Fatal(err)
+	}
+	closedAt := time.Now().Add(time.Second)
+	payload := func(mark string, number int, repo string) []byte {
+		b, _ := json.Marshal(map[string]any{"action": "closed", "issue": map[string]any{"number": number, "body": mark + "\r\nAn alert from clrd", "closed_at": closedAt.UTC().Format(time.RFC3339)},
+			"repository": map[string]any{"full_name": repo}, "sender": map[string]any{"login": "octocat"}})
+		return b
+	}
+	mark := strings.TrimSuffix(githubMark("gh", &Notification{Topic: "ops", ID: id}), "\n")
+	post := func(tok, event, sig string, body []byte) (int, map[string]any) {
+		req, _ := http.NewRequest("POST", u, strings.NewReader(string(body)))
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		req.Header.Set("X-GitHub-Event", event)
+		req.Header.Set("X-Hub-Signature-256", sig)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		out := map[string]any{}
+		json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	signed := func(b []byte) string { return "sha256=" + hmacHex(key, b) }
+	state := func() string {
+		var st string
+		s.db.QueryRow(`SELECT state FROM notifications WHERE id = ?`, id).Scan(&st)
+		return st
+	}
+	good := payload(mark, 7, "o/r")
+	closedAt = time.Now().Add(-time.Hour)
+	stale := payload(mark, 7, "o/r")
+	closedAt = time.Now().Add(time.Second)
+	reader := mkToken(t, s, "reader", []string{ScopeRead}, nil)
+	for _, c := range []struct {
+		what, tok, event, sig string
+		body                  []byte
+		code                  int
+	}{
+		{"no token", "", "issues", signed(good), good, 401},
+		{"read-only token", reader, "issues", signed(good), good, 403},
+		{"bad signature", admin, "issues", "sha256=" + hmacHex("guess", good), good, 401},
+		{"no signature", admin, "issues", "", good, 401},
+		{"ping", admin, "ping", signed([]byte(`{"zen":"hi"}`)), []byte(`{"zen":"hi"}`), 200},
+		{"other hook", admin, "issues", "", payload(githubMark("other", &Notification{Topic: "ops", ID: id}), 7, "o/r"), 200},
+		{"other topic", admin, "issues", "", payload(githubMark("gh", &Notification{Topic: "dev", ID: id}), 7, "o/r"), 200},
+		{"copied mark on another issue", admin, "issues", "", payload(mark, 8, "o/r"), 200},
+		{"another repo", admin, "issues", "", payload(mark, 7, "x/r"), 200},
+		{"no mark", admin, "issues", "", payload("", 7, "o/r"), 200},
+		{"close from before the last change", admin, "issues", "", stale, 200},
+		{"form encoded", admin, "issues", "", []byte("payload=%7B%7D"), 400},
+	} {
+		sig := c.sig
+		if sig == "" && c.what != "no signature" {
+			sig = signed(c.body)
+		}
+		code, out := post(c.tok, c.event, sig, c.body)
+		if code != c.code || out["resolved"] == true || state() != Active {
+			t.Fatalf("%s: %d %v, state %s", c.what, code, out, state())
+		}
+	}
+	var seq int64
+	s.db.QueryRow(`SELECT max(seq) FROM events`).Scan(&seq)
+	if code, out := post(admin, "issues", signed(good), good); code != 200 || out["resolved"] != true || state() != Resolved {
+		t.Fatalf("good close: %d %v, state %s", code, out, state())
+	}
+	var via, by string
+	var n2, queued int
+	s.db.QueryRow(`SELECT json_extract(data, '$.via'), json_extract(data, '$.notification.state_by'), count(*) FROM events WHERE seq > ?`, seq).Scan(&via, &by, &n2)
+	s.db.QueryRow(`SELECT count(*) FROM hook_deliveries WHERE name = 'gh' AND event = 'resolved'`).Scan(&queued)
+	if via != "github" || by != "octocat on GitHub" || n2 != 1 || queued != 0 {
+		t.Fatalf("event via %q by %q count %d, queued back %d", via, by, n2, queued)
+	}
+	// The close clrd itself makes later (or a redelivery) changes nothing.
+	if code, out := post(admin, "issues", signed(good), good); code != 200 || out["resolved"] != false {
+		t.Fatalf("repeat: %d %v", code, out)
+	}
+	var after int64
+	s.db.QueryRow(`SELECT max(seq) FROM events`).Scan(&after)
+	if after != seq+1 {
+		t.Fatalf("repeat wrote an event: %d -> %d", seq, after)
+	}
+}
