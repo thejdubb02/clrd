@@ -80,6 +80,20 @@ func (s *Server) ownerOf(ctx context.Context, tok *Token) (string, bool, error) 
 	return "t:" + top, top != tok.ID || tok.follow, err
 }
 
+// ownerIn is ownerOf's owner for token id, read through q from its top
+// token's user, so a write sees the owner as of its own transaction (#1014).
+func ownerIn(ctx context.Context, q querier, id string) (string, error) {
+	var top string
+	var user sql.NullString
+	err := q.QueryRowContext(ctx, `WITH RECURSIVE up(id, n) AS
+	  (SELECT ?, 0 UNION SELECT parent_id, n + 1 FROM sessions JOIN up ON token_id = up.id)
+	  SELECT t.id, t.user_id FROM up JOIN tokens t ON t.id = up.id ORDER BY n DESC LIMIT 1`, id).Scan(&top, &user)
+	if user.Valid {
+		return "u:" + user.String, err
+	}
+	return "t:" + top, err
+}
+
 // withView is tok with its view loaded fresh; all is subscribed=all.
 func (s *Server) withView(ctx context.Context, tok *Token, all bool) (*Token, error) {
 	owner, filtered, err := s.ownerOf(ctx, tok)

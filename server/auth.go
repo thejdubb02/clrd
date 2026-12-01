@@ -737,15 +737,11 @@ func (s *Server) linkDevice(ctx context.Context, access *Token, parentID, name s
 // above its own approve setting nor access's (#187). It moves under parentID
 // as a new row would, and its Web Push subscriptions go with the old browser.
 func (s *Server) reconnect(ctx context.Context, access, own *Token, parentID string, phone bool, dev deviceInfo) (*Token, string, error) {
-	owner, _, err := s.ownerOf(ctx, access)
-	if err != nil {
-		return nil, "", err
-	}
 	raw := tokenPrefix + randomString(32)
-	e := Event{Type: EventDevice, Notification: &Notification{Topic: subMark + "d:" + owner}}
+	var e Event
 	var d LinkedDevice
 	var approve string
-	err = func() error {
+	err := func() error {
 		tx, dd, err := s.deviceTx(ctx, access, dev.reconnect)
 		defer s.mu.Unlock()
 		if tx != nil {
@@ -787,6 +783,13 @@ func (s *Server) reconnect(ctx context.Context, access, own *Token, parentID str
 		if _, err := tx.ExecContext(ctx, `DELETE FROM push_subs WHERE token_id = ?`, d.ID); err != nil {
 			return err
 		}
+		// The owner of the row's top token as of this transaction, not of
+		// access as a pairing captured it: the tree may have moved since (#1014).
+		owner, err := ownerIn(ctx, tx, d.ID)
+		if err != nil {
+			return err
+		}
+		e = Event{Type: EventDevice, Notification: &Notification{Topic: subMark + "d:" + owner}}
 		err = addEvent(ctx, tx, &e, func(seq int64) []byte {
 			return fmt.Appendf(nil, `{"seq":%d,"type":%q,"action":"reconnected","id":%q}`, seq, e.Type, d.ID)
 		})
