@@ -60,11 +60,16 @@ type Token struct {
 	User       string     `json:"user,omitempty"`   // the person it belongs to (#143), "" for none
 	CreatedAt  time.Time  `json:"created_at"`
 	LastSeenAt *time.Time `json:"last_seen_at"`
+	ExpiresAt  *time.Time `json:"expires_at"` // when it stops working (#846), nil for never
 	view       *view      // its subscriptions filter once loaded (subs.go); nil until then
 	union      []*Token   // set: may what any of these may (an admin's ?for=<user>, subs.go)
 	follow     bool       // subscribed=mine: a typed-in token with no user follows its own set (#764)
 	hash       string     // its secret's hash as loaded: a rotate since changes it (#119)
+	ends       time.Time  // the first expiry of it or any token it is signed in under, zero for never (tokenWhere)
 }
+
+// expired reports whether t, or a token it is signed in under, has expired.
+func (t *Token) expired() bool { return !t.ends.IsZero() && !time.Now().Before(t.ends) }
 
 // limited reports whether the token is held to some topics.
 func (t *Token) limited() bool { return len(t.Topics) > 0 || len(t.Grants) > 0 || len(t.union) > 0 }
@@ -160,6 +165,9 @@ func checkToken(t *Token) error {
 	if err := checkApprove(t.Approve); err != nil {
 		return err
 	}
+	if t.ExpiresAt != nil && !t.ExpiresAt.After(time.Now()) {
+		return errf(400, "bad_request", "expires must be in the future")
+	}
 	if len(t.Grants) == 0 {
 		return nil
 	}
@@ -201,8 +209,12 @@ func insertToken(ctx context.Context, db execer, t *Token, hash string) error {
 		b, _ := json.Marshal(t.Grants)
 		grants = string(b)
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO tokens (id, name, hash, scopes, topics, grants, created_at, approve, user_id) VALUES (?,?,?,?,?,?,?,?,NULLIF(?, ''))`,
-		t.ID, t.Name, hash, strings.Join(t.Scopes, ","), strings.Join(t.Topics, ","), grants, ms(t.CreatedAt), t.Approve, t.User)
+	var expires any
+	if t.ExpiresAt != nil {
+		expires = ms(*t.ExpiresAt)
+	}
+	_, err := db.ExecContext(ctx, `INSERT INTO tokens (id, name, hash, scopes, topics, grants, created_at, approve, user_id, expires_at) VALUES (?,?,?,?,?,?,?,?,NULLIF(?, ''),?)`,
+		t.ID, t.Name, hash, strings.Join(t.Scopes, ","), strings.Join(t.Topics, ","), grants, ms(t.CreatedAt), t.Approve, t.User, expires)
 	if err != nil && strings.Contains(err.Error(), "FOREIGN KEY") { // user_id is the only foreign key
 		return errf(400, "bad_request", "no user %q", t.User)
 	}
@@ -244,7 +256,35 @@ func splitList(s string) []string {
 // CreateToken stores a new token and returns it with its secret value,
 // which is shown once and never stored.
 func (s *Server) CreateToken(ctx context.Context, name, approve string, scopes, topics []string) (*Token, string, error) {
-	return s.createToken(ctx, &Token{Name: name, Scopes: scopes, Topics: topics, Approve: approve})
+	return s.CreateTokenExpiring(ctx, name, approve, "", scopes, topics)
+}
+
+// CreateTokenExpiring is CreateToken with an expiry: "" for never, or as
+// ParseExpiry takes it (#846).
+func (s *Server) CreateTokenExpiring(ctx context.Context, name, approve, expires string, scopes, topics []string) (*Token, string, error) {
+	at, err := ParseExpiry(expires)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.createToken(ctx, &Token{Name: name, Scopes: scopes, Topics: topics, Approve: approve, ExpiresAt: at})
+}
+
+// ParseExpiry reads a token expiry (#846): "" for never, a duration from
+// now as ntfy's --expires takes it ("30d", "12h"), or an RFC 3339 time.
+func ParseExpiry(v string) (*time.Time, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return nil, nil
+	}
+	at, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		d, derr := parseDuration(v)
+		if derr != nil || d <= 0 {
+			return nil, errf(400, "bad_request", "expires %q: want a duration like 30d or 12h, or a time like 2027-01-31T00:00:00Z", v)
+		}
+		at = time.Now().Add(d)
+	}
+	at = at.UTC().Truncate(time.Millisecond)
+	return &at, nil
 }
 
 func (s *Server) createToken(ctx context.Context, t *Token) (*Token, string, error) {
@@ -256,14 +296,14 @@ func (s *Server) createToken(ctx context.Context, t *Token) (*Token, string, err
 	return t, raw, nil
 }
 
-const tokenCols = `id, name, scopes, topics, grants, created_at, last_seen_at, approve, COALESCE(user_id, ''), hash`
+const tokenCols = `id, name, scopes, topics, grants, created_at, last_seen_at, approve, COALESCE(user_id, ''), hash, expires_at`
 
 func scanToken(r scanner) (*Token, error) {
 	var t Token
 	var scopes, topics, grants string
 	var created int64
-	var seen sql.NullInt64
-	if err := r.Scan(&t.ID, &t.Name, &scopes, &topics, &grants, &created, &seen, &t.Approve, &t.User, &t.hash); err != nil {
+	var seen, expires sql.NullInt64
+	if err := r.Scan(&t.ID, &t.Name, &scopes, &topics, &grants, &created, &seen, &t.Approve, &t.User, &t.hash, &expires); err != nil {
 		return nil, err
 	}
 	if grants != "" {
@@ -275,6 +315,10 @@ func scanToken(r scanner) (*Token, error) {
 	if seen.Valid {
 		v := fromMS(seen.Int64)
 		t.LastSeenAt = &v
+	}
+	if expires.Valid {
+		v := fromMS(expires.Int64)
+		t.ExpiresAt = &v
 	}
 	return &t, nil
 }
@@ -447,18 +491,34 @@ func (s *Server) lookupToken(ctx context.Context, raw string) *Token {
 }
 
 // tokenWhere loads the token matching where with its user's access, marks
-// it seen, and is nil when there is none or its user cannot be read. Every
-// credential lookup goes through here, so access always follows the user.
+// it seen, and is nil when there is none, its user cannot be read, or it or
+// a token it is signed in under has expired (#846). Every credential lookup
+// goes through here, so access always follows the user and the expiry.
 func (s *Server) tokenWhere(ctx context.Context, where string, args ...any) *Token {
 	t, err := scanToken(s.db.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM tokens WHERE `+where, args...))
 	if err == nil {
 		err = s.withUser(ctx, t)
 	}
-	if err != nil {
+	if err == nil {
+		err = s.withEnds(ctx, t)
+	}
+	if err != nil || t.expired() {
 		return nil
 	}
 	s.touch(ctx, t)
 	return t
+}
+
+// withEnds sets t.ends: the earliest expiry of t and every token above it,
+// so a browser or phone signed in with an expiring token ends with it.
+func (s *Server) withEnds(ctx context.Context, t *Token) error {
+	var ends sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT parent_id FROM sessions JOIN up ON token_id = up.id)
+	  SELECT MIN(expires_at) FROM tokens WHERE id IN up`, t.ID).Scan(&ends)
+	if ends.Valid {
+		t.ends = fromMS(ends.Int64)
+	}
+	return err
 }
 
 // touch records that a device was seen, at most once a minute per token.

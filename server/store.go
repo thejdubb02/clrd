@@ -592,7 +592,8 @@ func openDB(path string) (*sql.DB, error) {
 	// Devices (#765): install is the id a browser or app keeps for itself, so
 	// linking again replaces its own row; detail is a short "Chrome 131,
 	// Windows 10" from the user agent, to tell rows of one name apart.
-	for _, c := range []string{`install TEXT NOT NULL DEFAULT ''`, `detail TEXT NOT NULL DEFAULT ''`} {
+	// expires_at (#846): when the token stops working, ms; NULL for never.
+	for _, c := range []string{`install TEXT NOT NULL DEFAULT ''`, `detail TEXT NOT NULL DEFAULT ''`, `expires_at INTEGER`} {
 		if err := addColumn(db, `ALTER TABLE tokens ADD COLUMN `+c, "add tokens column"); err != nil {
 			db.Close()
 			return nil, err
