@@ -338,3 +338,56 @@ func TestReconnectSignInForm(t *testing.T) {
 		t.Fatalf("tokens %d, want %d: a form reconnect adds no row", got, n)
 	}
 }
+
+// Issue #1014: the token tree moves to another user between a pair approve
+// and the browser's claim. The reconnect's device event goes to the new
+// owner's log, read in the same transaction as the row, not the old one's.
+func TestReconnectEventFollowsReassign(t *testing.T) {
+	s, ts, admin := newTest(t)
+	ctx := context.Background()
+	user := func(name string) string {
+		_, u := call(t, ts, "POST", "/api/v1/users", admin, map[string]any{"name": name})
+		return u["id"].(string)
+	}
+	attach := func(raw, uid string) {
+		if c, out := call(t, ts, "PUT", "/api/v1/tokens/"+s.lookupToken(ctx, raw).ID+"/user", admin, map[string]any{"user": uid}); c != 200 {
+			t.Fatalf("attach: %d %v", c, out)
+		}
+	}
+	ann, bob := user("ann"), user("bob")
+	laptop := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
+	annDesk := mkToken(t, s, "ann desk", []string{ScopeRead}, nil)
+	bobDesk := mkToken(t, s, "bob desk", []string{ScopeRead}, nil)
+	attach(laptop, ann)
+	attach(annDesk, ann)
+	attach(bobDesk, bob)
+	b, _ := namedIn(t, ts, laptop, "Kitchen")
+
+	pc := browser(t)
+	_, p, _ := pairSend(t, pc, "POST", ts.URL+"/api/v1/pair", "", nil)
+	code := p["code"].(string)
+	if c, out, _ := pairSend(t, browser(t), "POST", ts.URL+"/api/v1/pair/"+code+"/approve", laptop, map[string]any{"reconnect": b}); c != 200 {
+		t.Fatalf("pair approve: %d %v", c, out)
+	}
+	attach(laptop, bob) // mid-pairing
+	seq := s.CurrentSeq()
+	if c, out, _ := pairSend(t, pc, "POST", ts.URL+"/api/v1/pair/claim", "", map[string]string{"code": code}); c != 200 {
+		t.Fatalf("pair claim: %d %v", c, out)
+	}
+	deviceEvents := func(raw string) []any {
+		_, ev := call(t, ts, "GET", fmt.Sprintf("/api/v1/events?since=%d", seq), raw, nil)
+		var out []any
+		for _, e := range ev["events"].([]any) {
+			if e.(map[string]any)["type"] == "device" {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	if evs := deviceEvents(bobDesk); len(evs) != 1 || evs[0].(map[string]any)["id"] != b {
+		t.Fatalf("new owner's device events: %v", evs)
+	}
+	if evs := deviceEvents(annDesk); len(evs) != 0 {
+		t.Fatalf("old owner got the reconnect: %v", evs)
+	}
+}
