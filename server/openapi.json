@@ -2269,6 +2269,10 @@
          "user": {
           "type": "string",
           "description": "Id of the user it belongs to (GET /api/v1/users). The user's grants, when set, replace its topics and grants at every request."
+         },
+         "expires": {
+          "type": "string",
+          "description": "Optional. The token stops working after this long (30d, 12h) or at this RFC 3339 time, which must be in the future; its open streams close then. Leave out for never."
          }
         },
         "required": [
@@ -6849,6 +6853,14 @@
        "null"
       ],
       "format": "date-time"
+     },
+     "expires_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When it stops working, null for never. Browsers and phones signed in with it stop then too."
      }
     }
    },

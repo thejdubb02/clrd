@@ -709,6 +709,14 @@ scheme.
   Scopes: `publish`, `read`, `admin`. Optional topic allow-list per token.
   Tokens imported from ntfy keep their `tk_...` value (also stored hashed) and
   work everywhere a `clrd_` token does.
+- **Expiry:** optional. `expires` on `POST /api/v1/tokens` (a duration like
+  `30d` or `12h`, or an RFC3339 time, in the future; anything else is 400),
+  `--expires` on `clrd token create`, `expires` on the MCP `create_token`.
+  Metadata shows `expires_at` (RFC3339, or null for never). From that moment
+  the token, and every browser or phone signed in or linked from it, is 401
+  everywhere, and its open WebSocket and SSE streams close at once (close
+  reason `token revoked`), without waiting for a request. A token with no
+  expiry never expires. Expired rows stay in the list until revoked.
 - **Per-topic grants:** a token may instead carry an ordered list of grants,
   each a topic pattern (`*` matches any run of characters) and the scopes it
   gives there (`read`, `publish`, both, or none, which denies). For a topic the
@@ -1465,7 +1473,7 @@ the rest is the body of a POST or PUT, and state changes add `via: "mcp"`: `dism
 `preview_template(topic, name, payload, headers?, template?)`, and, admin
 only, `hooks(topic)`, `set_hook(topic, name, url, events?, secret?, body?)`,
 `preview_hook(topic, body, event?)`, `hook_allow()`, `set_hook_allow(networks, ports)`, `delete_hook(topic, name)`, `hook_deliveries(topic, name)`, `tokens()`,
-`create_token(name, scopes, topics? | grants?)`, `revoke_token(id)`,
+`create_token(name, scopes, topics? | grants?, expires?)`, `revoke_token(id)`,
 `rename_token(id, name)`, `rotate_token(id)`,
 `create_agent_invite(name, topics, expires_in?)` (`POST /api/v1/agents/invite`, section 4),
 `subscriptions(topics?, new_topics?, for?)` (section 2.3), `server_env()` (`GET /api/v1/server`), `version()` (`GET /api/v1/version`, section 5.2, any token), `ntfy_ignored()`, `senders()` and

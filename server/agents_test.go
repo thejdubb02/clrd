@@ -231,4 +231,12 @@ func TestAgentInviteLimits(t *testing.T) {
 	if code, _ := call(t, ts, "POST", "/api/v1/agents/claim", "", map[string]string{"code": iv["code"].(string)}); code != 410 {
 		t.Fatalf("claim after the maker was revoked: %d, want 410", code)
 	}
+
+	// An expired maker's invites die with it (#846).
+	et, short, _ := s.CreateTokenExpiring(context.Background(), "short", "denied", "1h", []string{ScopeAdmin}, nil)
+	_, iv = call(t, ts, "POST", "/api/v1/agents/invite", short, map[string]any{"name": "r", "topics": []string{"alerts"}})
+	s.db.Exec(`UPDATE tokens SET expires_at = ? WHERE id = ?`, ms(time.Now().Add(-time.Second)), et.ID)
+	if code, _ := call(t, ts, "POST", "/api/v1/agents/claim", "", map[string]string{"code": iv["code"].(string)}); code != 410 {
+		t.Fatalf("claim after the maker expired: %d, want 410", code)
+	}
 }

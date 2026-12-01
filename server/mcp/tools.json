@@ -1116,9 +1116,13 @@
   "name": "tokens"
  },
  {
-  "description": "Create an API token for a phone, script or agent. The secret is in the result once and never again. It starts denied for approval requests; raise it with request_approve or from an allowed device. Limit it with topics, or with grants (per-topic scopes, first match wins), not both. Needs an admin token.",
+  "description": "Create an API token for a phone, script or agent. The secret is in the result once and never again. It starts denied for approval requests; raise it with request_approve or from an allowed device. Limit it with topics, or with grants (per-topic scopes, first match wins), not both. Set expires for a token that stops working on its own. Needs an admin token.",
   "inputSchema": {
    "properties": {
+    "expires": {
+     "description": "Optional: it stops working after this long (30d, 12h) or at this RFC 3339 time; open streams close then. Leave out for never",
+     "type": "string"
+    },
     "grants": {
      "description": "Per-topic rules, like [{\"topic\":\"home-*\",\"scopes\":[\"publish\"]}]; each grant's scopes must be in scopes",
      "items": {

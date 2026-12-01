@@ -194,7 +194,11 @@ func (s *Server) followWith(ctx context.Context, tok *Token, since int64, topics
 	if tok = s.tokenWhere(ctx, `id = ? AND hash = ?`, tok.ID, tok.hash); tok == nil {
 		return errRevoked
 	}
-	tok.follow = follow              // the request's subscribed=mine, not stored on the row (#764)
+	tok.follow = follow     // the request's subscribed=mine, not stored on the row (#764)
+	if !tok.ends.IsZero() { // an expiring token's stream closes when it expires, not at its next request (#846)
+		cut := time.AfterFunc(time.Until(tok.ends), func() { st.cut.Store(true); s.hub.unsubscribe(sub) })
+		defer cut.Stop()
+	}
 	hid, err := s.hiddenOf(ctx, tok) // after subscribing, so a hide since is in the set or still to come
 	if err != nil {
 		return err
@@ -222,7 +226,7 @@ func (s *Server) followWith(ctx context.Context, tok *Token, since int64, topics
 	}
 	inner := send
 	send = func(msg []byte, seq int64) error {
-		if _, gone := s.revoked.Load(tok.ID); gone {
+		if _, gone := s.revoked.Load(tok.ID); gone || tok.expired() {
 			return errRevoked
 		}
 		if st.cut.Load() {
@@ -262,7 +266,7 @@ func (s *Server) followWith(ctx context.Context, tok *Token, since int64, topics
 	}
 replay:
 	for {
-		if _, gone := s.revoked.Load(tok.ID); gone { // a long replay may send nothing visible
+		if _, gone := s.revoked.Load(tok.ID); gone || tok.expired() { // a long replay may send nothing visible
 			return errRevoked
 		}
 		evs, err := s.replayEventsAfter(ctx, since, 500, floors)
@@ -375,7 +379,7 @@ replay:
 			}
 		case e, ok := <-sub:
 			if !ok {
-				if _, gone := s.revoked.Load(tok.ID); gone {
+				if _, gone := s.revoked.Load(tok.ID); gone || tok.expired() {
 					return errRevoked
 				}
 				return errDropped
@@ -427,6 +431,9 @@ replay:
 
 // tokenAlive notes the device as seen and reports whether its token still exists.
 func (s *Server) tokenAlive(ctx context.Context, tok *Token) bool {
+	if tok.expired() {
+		return false
+	}
 	var one int
 	if s.db.QueryRowContext(ctx, `SELECT 1 FROM tokens WHERE id = ?`, tok.ID).Scan(&one) != nil {
 		return false

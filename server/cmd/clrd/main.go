@@ -108,15 +108,20 @@ func tokenCmd(opt server.Options, args []string) error {
 		name := fs.String("name", "cli", "device name, shown as state_by")
 		scope := fs.String("scope", "read,publish", "comma list of read, publish, admin")
 		topics := fs.String("topics", "", "optional comma list of allowed topics")
+		expires := fs.String("expires", "", "optional: stops working after this long (30d, 12h) or at this RFC 3339 time")
 		approve := fs.String("approve", "denied", "allowed lets it answer approval requests (Allow on an agent prompt); ask lets it answer once an allowed device confirms")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		t, raw, err := s.CreateToken(context.Background(), *name, *approve, split(*scope), split(*topics))
+		t, raw, err := s.CreateTokenExpiring(context.Background(), *name, *approve, *expires, split(*scope), split(*topics))
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "created %s (%s), scopes %s, in %s. Shown once:\n", t.Name, t.ID, strings.Join(t.Scopes, ","), s.DBPath())
+		until := ""
+		if t.ExpiresAt != nil {
+			until = ", expires " + t.ExpiresAt.Format(time.RFC3339)
+		}
+		fmt.Fprintf(os.Stderr, "created %s (%s), scopes %s%s, in %s. Shown once:\n", t.Name, t.ID, strings.Join(t.Scopes, ","), until, s.DBPath())
 		fmt.Println(raw)
 	case "list":
 		ts, err := s.Tokens(context.Background(), time.Time{})
@@ -132,7 +137,11 @@ func tokenCmd(opt server.Options, args []string) error {
 			for _, g := range t.Grants {
 				grants += " " + g.Topic + "=" + strings.Join(g.Scopes, "+")
 			}
-			fmt.Printf("%s\t%s\t%s\ttopics=%s\tgrants=%s\tseen=%s\n", t.ID, t.Name, strings.Join(t.Scopes, ","), strings.Join(t.Topics, ","), strings.TrimSpace(grants), seen)
+			expires := "never"
+			if t.ExpiresAt != nil {
+				expires = t.ExpiresAt.Format(time.RFC3339)
+			}
+			fmt.Printf("%s\t%s\t%s\ttopics=%s\tgrants=%s\tseen=%s\texpires=%s\n", t.ID, t.Name, strings.Join(t.Scopes, ","), strings.Join(t.Topics, ","), strings.TrimSpace(grants), seen, expires)
 		}
 	default:
 		return fmt.Errorf("unknown token command %q", args[0])

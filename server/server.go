@@ -1107,9 +1107,14 @@ func (s *Server) routesSetup() {
 			Topics  []string `json:"topics"`
 			Grants  []Grant  `json:"grants"`
 			Approve string   `json:"approve"`
-			User    string   `json:"user"` // the person it belongs to (#143)
+			User    string   `json:"user"`    // the person it belongs to (#143)
+			Expires string   `json:"expires"` // "30d", "12h" or an RFC 3339 time; "" for never (#846)
 		}
 		if err := decodeJSON(r, &in); err != nil {
+			return err
+		}
+		at, err := ParseExpiry(in.Expires)
+		if err != nil {
 			return err
 		}
 		if in.Grants != nil && len(in.Grants) == 0 { // empty would mean every topic, not none
@@ -1120,7 +1125,7 @@ func (s *Server) routesSetup() {
 		if in.Approve != "" && in.Approve != ApproveDenied {
 			return errf(400, "bad_request", "a new token starts denied; raise it with PUT /api/v1/devices/{id}/approve")
 		}
-		t, raw, err := s.createToken(r.Context(), &Token{Name: in.Name, Scopes: in.Scopes, Topics: in.Topics, Grants: in.Grants, Approve: ApproveDenied, User: in.User})
+		t, raw, err := s.createToken(r.Context(), &Token{Name: in.Name, Scopes: in.Scopes, Topics: in.Topics, Grants: in.Grants, Approve: ApproveDenied, User: in.User, ExpiresAt: at})
 		if err != nil {
 			return err
 		}

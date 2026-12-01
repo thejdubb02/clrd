@@ -178,6 +178,9 @@ func (s *Server) handleInviteClaim(w http.ResponseWriter, r *http.Request) error
 	}
 	iv := p.invite
 	ctx := context.WithoutCancel(r.Context())
+	if maker := (&Token{ID: iv.owner}); s.withEnds(ctx, maker) != nil || maker.expired() { // expired makers lose their invites too (#846)
+		return errf(410, "gone", "the invite's maker expired")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
