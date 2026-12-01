@@ -114,11 +114,7 @@ func (s *Server) pushRoutes() {
 		if _, _, err := p.keys(); err != nil {
 			return err
 		}
-		// One per device, and an endpoint on one device only: a browser
-		// signed in again replaces the row its old session had.
-		_, err := s.db.ExecContext(r.Context(), `INSERT OR REPLACE INTO push_subs (endpoint, token_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)`,
-			p.Endpoint, tok.ID, p.Keys.P256dh, p.Keys.Auth, ms(now()))
-		if err != nil {
+		if err := s.savePush(r.Context(), tok, p); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -134,6 +130,41 @@ func (s *Server) pushRoutes() {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
+}
+
+// savePush stores tok's subscription: one per device, and an endpoint on one
+// device only, so a browser signed in again replaces the row its old session
+// had. An endpoint held outside the caller's token tree is refused, so
+// knowing it is not enough to take it (#866).
+func (s *Server) savePush(ctx context.Context, tok *Token, p pushSub) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var held string
+	err = tx.QueryRowContext(ctx, `SELECT token_id FROM push_subs WHERE endpoint = ?`, p.Endpoint).Scan(&held)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && held != tok.ID {
+		a, err := topIn(ctx, tx, held)
+		if err != nil {
+			return err
+		}
+		b, err := topIn(ctx, tx, tok.ID)
+		if err != nil {
+			return err
+		}
+		if a != b {
+			return errf(409, "conflict", "this push endpoint belongs to another device")
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO push_subs (endpoint, token_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)`,
+		p.Endpoint, tok.ID, p.Keys.P256dh, p.Keys.Auth, ms(now())); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // keys checks a subscription and returns its decoded keys.

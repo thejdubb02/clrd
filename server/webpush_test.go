@@ -306,3 +306,61 @@ func TestWebPushHiddenWhileWaiting(t *testing.T) {
 		t.Fatalf("pushed to %v after it hid the card", <-arrived)
 	}
 }
+
+// TestWebPushEndpointOwner: a token that knows another owner's endpoint
+// cannot take it over, but the owner and its own browsers can save it again (#866).
+func TestWebPushEndpointOwner(t *testing.T) {
+	s, ts, _ := newTest(t)
+	ctx := context.Background()
+	sub := func() map[string]any {
+		ua, _ := ecdh.P256().GenerateKey(rand.Reader)
+		auth := make([]byte, 16)
+		rand.Read(auth)
+		return map[string]any{"endpoint": "https://push.example/sub/a", "keys": map[string]any{"p256dh": b64.EncodeToString(ua.PublicKey().Bytes()), "auth": b64.EncodeToString(auth)}}
+	}
+	row := func() (tok, auth string) {
+		t.Helper()
+		if err := s.db.QueryRow(`SELECT token_id, auth FROM push_subs WHERE endpoint = 'https://push.example/sub/a'`).Scan(&tok, &auth); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	a := mkToken(t, s, "a", []string{ScopeRead}, nil)
+	b := mkToken(t, s, "b", []string{ScopeRead}, nil)
+	aID := s.lookupToken(ctx, a).ID
+	if code, out := call(t, ts, "PUT", "/api/v1/push", a, sub()); code != 204 {
+		t.Fatalf("a subscribes: %d %v", code, out)
+	}
+	_, aAuth := row()
+	if code, out := call(t, ts, "PUT", "/api/v1/push", b, sub()); code != 409 {
+		t.Fatalf("b took a's endpoint: %d %v", code, out)
+	}
+	if id, auth := row(); id != aID || auth != aAuth {
+		t.Fatalf("a's row changed: %s %s", id, auth)
+	}
+	if _, info := call(t, ts, "GET", "/api/v1/push", b, nil); info["subscribed"] != false {
+		t.Fatal("b subscribed after a 409")
+	}
+
+	// A saving again with new keys still works.
+	again := sub()
+	if code, out := call(t, ts, "PUT", "/api/v1/push", a, again); code != 204 {
+		t.Fatalf("a saves again: %d %v", code, out)
+	}
+	if id, auth := row(); id != aID || auth != again["keys"].(map[string]any)["auth"] {
+		t.Fatalf("a's new keys not saved: %s %s", id, auth)
+	}
+
+	// A browser signed in under a takes the endpoint over from a.
+	browser := mkToken(t, s, "browser", []string{ScopeRead}, nil)
+	bID := s.lookupToken(ctx, browser).ID
+	if _, err := s.db.Exec(`INSERT INTO sessions (token_id, parent_id) VALUES (?, ?)`, bID, aID); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := call(t, ts, "PUT", "/api/v1/push", browser, sub()); code != 204 {
+		t.Fatalf("a's browser saves a's endpoint: %d %v", code, out)
+	}
+	if id, _ := row(); id != bID {
+		t.Fatalf("endpoint held by %s, want a's browser", id)
+	}
+}
