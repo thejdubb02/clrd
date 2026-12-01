@@ -1725,7 +1725,8 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 		t.Fatalf("inbound url %q secret %q", u, key)
 	}
 	// The web form saves without the token; the inbound key stays.
-	if code, _ := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/gh", admin, map[string]any{"url": githubAPI + "o/r", "kind": "github", "secret": "ghtok2"}); code != 200 {
+	// Issues go to the repo without the URL's query, so the repo check must too.
+	if code, _ := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/gh", admin, map[string]any{"url": githubAPI + "o/r?x=1", "kind": "github", "secret": "ghtok2"}); code != 200 {
 		t.Fatal("re-save")
 	}
 	if _, k := inbound(); k != key {
@@ -1736,8 +1737,9 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO hook_posts (topic, name, id, remote_id) VALUES ('ops', 'gh', ?, '7')`, id); err != nil {
 		t.Fatal(err)
 	}
+	closedAt := time.Now().Add(time.Second)
 	payload := func(mark string, number int, repo string) []byte {
-		b, _ := json.Marshal(map[string]any{"action": "closed", "issue": map[string]any{"number": number, "body": mark + "\r\nAn alert from clrd"},
+		b, _ := json.Marshal(map[string]any{"action": "closed", "issue": map[string]any{"number": number, "body": mark + "\r\nAn alert from clrd", "closed_at": closedAt.UTC().Format(time.RFC3339)},
 			"repository": map[string]any{"full_name": repo}, "sender": map[string]any{"login": "octocat"}})
 		return b
 	}
@@ -1765,6 +1767,9 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 		return st
 	}
 	good := payload(mark, 7, "o/r")
+	closedAt = time.Now().Add(-time.Hour)
+	stale := payload(mark, 7, "o/r")
+	closedAt = time.Now().Add(time.Second)
 	reader := mkToken(t, s, "reader", []string{ScopeRead}, nil)
 	for _, c := range []struct {
 		what, tok, event, sig string
@@ -1781,6 +1786,7 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 		{"copied mark on another issue", admin, "issues", "", payload(mark, 8, "o/r"), 200},
 		{"another repo", admin, "issues", "", payload(mark, 7, "x/r"), 200},
 		{"no mark", admin, "issues", "", payload("", 7, "o/r"), 200},
+		{"close from before the last change", admin, "issues", "", stale, 200},
 		{"form encoded", admin, "issues", "", []byte("payload=%7B%7D"), 400},
 	} {
 		sig := c.sig

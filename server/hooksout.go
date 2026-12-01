@@ -1244,8 +1244,9 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	var ev struct {
 		Action string `json:"action"`
 		Issue  struct {
-			Number int    `json:"number"`
-			Body   string `json:"body"`
+			Number   int       `json:"number"`
+			Body     string    `json:"body"`
+			ClosedAt time.Time `json:"closed_at"`
 		} `json:"issue"`
 		Repository struct {
 			FullName string `json:"full_name"`
@@ -1279,6 +1280,12 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	// Compare the repo the way the issues are sent: path only, no query.
+	repo, _ := url.Parse(hookURL)
+	if repo != nil {
+		repo.RawQuery, repo.Fragment = "", ""
+		hookURL = repo.String()
+	}
 	if remote != strconv.Itoa(ev.Issue.Number) || !strings.EqualFold(githubAPI+ev.Repository.FullName, strings.TrimSuffix(hookURL, "/")) {
 		return skip("not the issue this hook opened")
 	}
@@ -1292,6 +1299,12 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 		n, err := getNotification(r.Context(), tx, `id = ? AND topic = ?`, mark[2], topic)
 		if err != nil {
 			return nil, err
+		}
+		// A late or redelivered close from before the notification's last
+		// change (say clrd closed it, then someone reopened it) is stale.
+		// GitHub's closed_at has whole seconds.
+		if !ev.Issue.ClosedAt.IsZero() && ev.Issue.ClosedAt.Before(n.UpdatedAt.Truncate(time.Second)) {
+			return nil, nil
 		}
 		e, err := transition(n, Resolved, by, "github", nil)
 		if err != nil || e == nil {
