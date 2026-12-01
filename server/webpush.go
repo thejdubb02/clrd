@@ -134,20 +134,20 @@ func (s *Server) pushRoutes() {
 
 // savePush stores tok's subscription: one per device, and an endpoint on one
 // device only, so a browser signed in again replaces the row its old session
-// had. An endpoint held by another owner (another typed-in token's tree, or
-// another user) is refused, so knowing it is not enough to take it (#866).
+// had. An endpoint held outside the caller's token tree is refused, so
+// knowing it is not enough to take it (#866).
 func (s *Server) savePush(ctx context.Context, tok *Token, p pushSub) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var held, heldUser string
-	err = tx.QueryRowContext(ctx, `SELECT p.token_id, COALESCE(t.user_id, '') FROM push_subs p JOIN tokens t ON t.id = p.token_id WHERE p.endpoint = ?`, p.Endpoint).Scan(&held, &heldUser)
+	var held string
+	err = tx.QueryRowContext(ctx, `SELECT token_id FROM push_subs WHERE endpoint = ?`, p.Endpoint).Scan(&held)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && held != tok.ID && (tok.User == "" || heldUser != tok.User) {
+	if err == nil && held != tok.ID {
 		a, err := topIn(ctx, tx, held)
 		if err != nil {
 			return err
