@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS hooks_out (
   body TEXT NOT NULL DEFAULT '', -- a template for the POST body; '' sends the event (#239)
   kind TEXT NOT NULL DEFAULT '', -- '' or discord (#166)
   rev INTEGER NOT NULL DEFAULT 0, -- changes with url or kind (#878)
+  in_secret TEXT NOT NULL DEFAULT '', -- a github hook's key for GitHub's signed close events (#849)
   PRIMARY KEY (topic, name)
 );
 -- The message a discord hook posted for a notification, to edit it (#166).
@@ -352,6 +353,9 @@ type Event struct {
 	Raw     []byte `json:"-"`
 	replied bool   // a reply button was tapped: the "action" hook event
 	woke    bool   // server woke a snoozed notification (wakeSnoozed): never set from client via (#673)
+	// fromHook is the hook whose inbound event made this change, so the
+	// change is not sent back to it (#849).
+	fromHook string
 }
 
 // viaRe bounds the client's label: it is stored and sent to every device.
@@ -562,11 +566,15 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("add hook_failures table: %w", err)
 	}
-	for _, c := range []string{"body", "kind"} {
+	for _, c := range []string{"body", "kind", "in_secret"} {
 		if err := addColumn(db, `ALTER TABLE hooks_out ADD COLUMN `+c+` TEXT NOT NULL DEFAULT ''`, "add hooks_out "+c+" column"); err != nil {
 			db.Close()
 			return nil, err
 		}
+	}
+	if err := fillInSecrets(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("fill hooks_out in_secret: %w", err)
 	}
 	if err := addColumn(db, `ALTER TABLE hooks_out ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`, "add hooks_out rev column"); err != nil {
 		db.Close()

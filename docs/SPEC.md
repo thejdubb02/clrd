@@ -1004,6 +1004,7 @@ and via. Values clients send today:
 | `web_form` | The web inbox's buttons with scripts off |
 | `mcp` | An agent through the MCP endpoint |
 | `ntfy` | An ntfy-compatible clear or delete |
+| `github` | Closing on GitHub an issue a GitHub hook opened (section 6, #849) |
 | `api` | Anything else (scripts, older clients) |
 
 The server's own changes use `snooze_end`, `expired`, `checkin` (a late
@@ -1377,7 +1378,18 @@ and `initialize` reports `version` as `serverInfo.version`.
   (#680). Each subscribed state
   change comments with the status line; dismissed and resolved first close
   the issue. A deleted issue (410) is done; any other error is retried.
-  Delivery errors never carry the URL. Docs:
+  Closing the issue on GitHub can clear the notification too (#849, off until
+  set up): each github hook has a read-only `inbound_secret` and
+  `inbound_url` (`POST /api/v1/topics/{topic}/hooks/{name}/github`) in the
+  hooks list. A repo webhook (Issues event, application/json, that secret,
+  `?auth=` a token that can publish to the topic) posts there; clrd checks
+  `X-Hub-Signature-256` in constant time (401 when it fails), and on action
+  `closed` reads the mark, checks topic, hook, the repo and that this hook
+  opened that issue number, then resolves with via `github` and state_by
+  `LOGIN on GitHub`. Every other signed event is a 200 with
+  `{"resolved":false,"reason":...}`. An already cleared notification is left
+  alone, and the change is not sent back to the same hook, so a close clrd
+  made itself does not loop. Delivery errors never carry the URL. Docs:
   `docs/integrations/webhooks-out.md`.
 
 Full ntfy parity checklist lives in issue #2; tick it off there.

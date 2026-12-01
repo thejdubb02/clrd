@@ -945,7 +945,7 @@
   "name": "preview_template"
  },
  {
-  "description": "List a topic's outgoing webhooks: URLs clrd calls when its notifications are dismissed, acknowledged, resolved, snoozed or an action is tapped. Needs an admin token.",
+  "description": "List a topic's outgoing webhooks: URLs clrd calls when its notifications are dismissed, acknowledged, resolved, snoozed or an action is tapped. A github hook also lists inbound_url and inbound_secret for GitHub's repo webhook, so closing its issue on GitHub resolves the notification. Needs an admin token.",
   "inputSchema": {
    "properties": {
     "topic": {

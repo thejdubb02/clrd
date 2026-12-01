@@ -50,6 +50,10 @@ type OutHook struct {
 	FailingSince *time.Time `json:"failing_since"`
 	Body         string     `json:"body"` // a template for the POST body; "" sends the event (#239)
 	Kind         string     `json:"kind"` // "" POSTs events; "discord", "slack" and "github" post, then follow up (#166, #168)
+	// A github hook's address and key for GitHub's signed issue events: a
+	// close on GitHub resolves the notification (#849). Read only.
+	InboundURL    string `json:"inbound_url,omitempty"`
+	InboundSecret string `json:"inbound_secret,omitempty"`
 }
 
 // hookKinds: "discord" posts each new notification to a Discord webhook URL
@@ -203,8 +207,9 @@ func queueHooks(tx *sql.Tx, e *Event, t time.Time) error {
 		WHERE h.topic = ? AND h.enabled = 1 AND EXISTS (SELECT 1 FROM json_each(h.events) WHERE value IN (?, ?))
 		  AND (h.kind = ''
 		    OR EXISTS (SELECT 1 FROM hook_posts p WHERE p.topic = h.topic AND p.name = h.name AND p.id = ?)
-		    OR EXISTS (SELECT 1 FROM hook_deliveries d WHERE d.topic = h.topic AND d.name = h.name AND d.event = 'posted' AND d.status = 'pending' AND json_extract(d.body, '$.notification.id') = ?))`,
-		e.Seq, ev, string(e.Raw), ms(t), ms(t), e.Notification.Topic, ev, alt, e.Notification.ID, e.Notification.ID)
+		    OR EXISTS (SELECT 1 FROM hook_deliveries d WHERE d.topic = h.topic AND d.name = h.name AND d.event = 'posted' AND d.status = 'pending' AND json_extract(d.body, '$.notification.id') = ?))
+		  AND h.name != ?`, // a close on GitHub needs no close and comment sent back (#849)
+		e.Seq, ev, string(e.Raw), ms(t), ms(t), e.Notification.Topic, ev, alt, e.Notification.ID, e.Notification.ID, e.fromHook)
 	return err
 }
 
@@ -882,7 +887,7 @@ func (s *Server) OutHooks(ctx context.Context, tok *Token, topic string) ([]Topi
 	if err := hookOwner(tok, topic, ""); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT topic, name, url, events, secret != '', enabled, failing_since, body, kind
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, name, url, events, secret != '', enabled, failing_since, body, kind, in_secret
 		FROM hooks_out WHERE ? = '' OR topic = ? ORDER BY topic, name`, topic, topic)
 	if err != nil {
 		return nil, err
@@ -893,7 +898,7 @@ func (s *Server) OutHooks(ctx context.Context, tok *Token, topic string) ([]Topi
 		var h TopicHook
 		var events string
 		var since sql.NullInt64
-		if err := rows.Scan(&h.Topic, &h.Name, &h.URL, &events, &h.HasSecret, &h.Enabled, &since, &h.Body, &h.Kind); err != nil {
+		if err := rows.Scan(&h.Topic, &h.Name, &h.URL, &events, &h.HasSecret, &h.Enabled, &since, &h.Body, &h.Kind, &h.InboundSecret); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(events), &h.Events)
@@ -993,12 +998,18 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 	// github -> plain never carries a GitHub token to an arbitrary URL (#673).
 	// rev is random, not a count, so a hook deleted and made again never
 	// matches a send claimed before (#878).
-	if _, err := tx.ExecContext(ctx, `INSERT INTO hooks_out (topic, name, url, events, secret, body, kind, rev) VALUES (?, ?, ?, ?, ?, ?, ?, random())
+	// A github hook keeps its inbound key across saves, so GitHub's copy stays good (#849).
+	in := ""
+	if h.Kind == "github" {
+		in = randomString(40)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO hooks_out (topic, name, url, events, secret, body, kind, rev, in_secret) VALUES (?, ?, ?, ?, ?, ?, ?, random(), ?)
 		ON CONFLICT(topic, name) DO UPDATE SET url = excluded.url, events = excluded.events, kind = excluded.kind,
+		in_secret = CASE WHEN excluded.in_secret != '' AND hooks_out.in_secret != '' THEN hooks_out.in_secret ELSE excluded.in_secret END,
 		rev = CASE WHEN ? THEN excluded.rev ELSE hooks_out.rev END,
 		secret = CASE WHEN ? AND excluded.secret = '' AND hooks_out.kind = excluded.kind THEN hooks_out.secret ELSE excluded.secret END,
 		body = CASE WHEN ? AND excluded.body = '' THEN hooks_out.body ELSE excluded.body END, enabled = 1, failing_since = NULL`,
-		topic, name, h.URL, string(events), h.Secret, h.Body, h.Kind, moved, keepSecret, keepBody); err != nil {
+		topic, name, h.URL, string(events), h.Secret, h.Body, h.Kind, in, moved, keepSecret, keepBody); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1088,6 +1099,9 @@ func (s *Server) hookOutRoutes() {
 		out := make([]OutHook, len(hooks))
 		for i, h := range hooks {
 			out[i] = h.OutHook
+			if h.InboundSecret != "" {
+				out[i].InboundURL = s.baseFor(r) + githubInPath(topic, h.Name)
+			}
 		}
 		writeJSON(w, 200, map[string]any{"hooks": out})
 		return nil
@@ -1108,6 +1122,7 @@ func (s *Server) hookOutRoutes() {
 			h.Events = hookEvents
 		}
 		h.Name, h.HasSecret, h.Secret, h.Enabled = name, h.Secret != "", "", true
+		h.InboundURL, h.InboundSecret = "", "" // set by the server only; GET shows them
 		writeJSON(w, 200, h)
 		return nil
 	})
@@ -1150,6 +1165,7 @@ func (s *Server) hookOutRoutes() {
 		writeJSON(w, 200, map[string]string{"body": out}) // a string: the exact bytes sent
 		return nil
 	})
+	s.api("POST /api/v1/topics/{topic}/hooks/{name}/github", s.githubIn)
 	s.api("GET /api/v1/topics/{topic}/hooks/{name}/deliveries", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
 		topic, name := r.PathValue("topic"), r.PathValue("name")
 		if err := validTopic(topic); err != nil {
@@ -1162,4 +1178,137 @@ func (s *Server) hookOutRoutes() {
 		writeJSON(w, 200, map[string]any{"deliveries": out})
 		return nil
 	})
+}
+
+// githubInPath is where GitHub posts a github hook's issue events (#849).
+func githubInPath(topic, name string) string {
+	return "/api/v1/topics/" + url.PathEscape(topic) + "/hooks/" + url.PathEscape(name) + "/github"
+}
+
+// fillInSecrets gives every github hook saved before #849 its inbound key.
+func fillInSecrets(db *sql.DB) error {
+	rows, err := db.Query(`SELECT topic, name FROM hooks_out WHERE kind = 'github' AND in_secret = ''`)
+	if err != nil {
+		return err
+	}
+	var keys [][2]string
+	for rows.Next() {
+		var k [2]string
+		if err := rows.Scan(&k[0], &k[1]); err != nil {
+			rows.Close()
+			return err
+		}
+		keys = append(keys, k)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if _, err := db.Exec(`UPDATE hooks_out SET in_secret = ? WHERE topic = ? AND name = ? AND in_secret = ''`, randomString(40), k[0], k[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// githubIn takes GitHub's signed issue events for a github hook (#849). When
+// an issue the hook opened is closed on GitHub, the notification it came from
+// is resolved, by the GitHub user who closed it. GitHub sends every issue
+// event in the repo here, so anything else is a 200 that changes nothing. A
+// close that clrd made comes after the notification was cleared, so it is one
+// of those no-ops and the two never loop.
+func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) error {
+	topic, name := r.PathValue("topic"), r.PathValue("name")
+	if err := tok.need(ScopePublish, topic); err != nil {
+		return err
+	}
+	body, _ := io.ReadAll(r.Body) // read whole and capped by ServeHTTP
+	var hookURL, secret string
+	err := s.db.QueryRowContext(r.Context(), `SELECT url, in_secret FROM hooks_out WHERE topic = ? AND name = ? AND kind = 'github'`,
+		topic, name).Scan(&hookURL, &secret)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// No hook and a bad signature look the same; an empty key never matches.
+	if secret == "" || !hubSignature("X-Hub-Signature-256")(r, body, secret) {
+		return errf(401, "unauthorized", "X-Hub-Signature-256 does not match this hook's inbound secret")
+	}
+	skip := func(why string) error {
+		writeJSON(w, 200, map[string]any{"resolved": false, "reason": why})
+		return nil
+	}
+	if r.Header.Get("X-GitHub-Event") != "issues" { // the ping on save lands here too
+		return skip("not an issues event")
+	}
+	var ev struct {
+		Action string `json:"action"`
+		Issue  struct {
+			Number int    `json:"number"`
+			Body   string `json:"body"`
+		} `json:"issue"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+		Sender struct {
+			Login string `json:"login"`
+		} `json:"sender"`
+	}
+	if err := json.Unmarshal(body, &ev); err != nil {
+		return errf(400, "bad_request", "send the webhook as application/json")
+	}
+	if ev.Action != "closed" {
+		return skip("not a close")
+	}
+	// The mark the hook wrote first in the body: <!-- clrd TOPIC/HOOK/ID -->.
+	rest, ok := strings.CutPrefix(ev.Issue.Body, "<!-- clrd ")
+	esc, _, ok2 := strings.Cut(rest, " -->")
+	raw, err := url.QueryUnescape(esc)
+	mark := strings.SplitN(raw, "/", 3)
+	if !ok || !ok2 || err != nil || len(mark) != 3 {
+		return skip("no clrd mark")
+	}
+	if mark[0] != topic || mark[1] != name {
+		return skip("the mark is for another topic or hook")
+	}
+	// Anyone can open an issue with a copied mark in a public repo, so it
+	// must be the very issue this hook opened, in this hook's repo.
+	var remote string
+	err = s.db.QueryRowContext(r.Context(), `SELECT remote_id FROM hook_posts WHERE topic = ? AND name = ? AND id = ?`,
+		topic, name, mark[2]).Scan(&remote)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if remote != strconv.Itoa(ev.Issue.Number) || !strings.EqualFold(githubAPI+ev.Repository.FullName, strings.TrimSuffix(hookURL, "/")) {
+		return skip("not the issue this hook opened")
+	}
+	login := ev.Sender.Login
+	if login == "" {
+		login = "someone"
+	}
+	by := &Token{ID: tok.ID, Name: login + " on GitHub"}
+	changed := false
+	_, err = s.write(r.Context(), func(tx *sql.Tx) ([]Event, error) {
+		n, err := getNotification(r.Context(), tx, `id = ? AND topic = ?`, mark[2], topic)
+		if err != nil {
+			return nil, err
+		}
+		e, err := transition(n, Resolved, by, "github", nil)
+		if err != nil || e == nil {
+			return nil, err
+		}
+		e.fromHook, changed = name, true
+		return []Event{*e}, nil
+	})
+	if isNotFound(err) {
+		return skip("no such notification")
+	}
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return skip("already cleared")
+	}
+	writeJSON(w, 200, map[string]any{"resolved": true, "id": mark[2]})
+	return nil
 }

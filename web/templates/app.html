@@ -567,6 +567,12 @@
           {{if not .Enabled}}<p class="text-destructive text-sm" data-hook-off>Turned off after a day of failed deliveries. Fix the receiver, then save it again to turn it back on.</p>
           {{else if .FailingSince}}<p class="text-destructive text-sm">Failing since {{clock .FailingSince}}. It turns off after a day of failures.</p>{{end}}
         </div>
+        {{if .InboundSecret}}<details class="text-sm" data-hook-inbound>
+          <summary class="cursor-pointer font-medium">Clear when closed on GitHub</summary>
+          <p class="text-body mt-2">Optional. In the repo's settings, add a webhook with this payload URL, content type application/json, this secret, and the Issues event. Closing an issue this hook opened then resolves its notification everywhere. Put a token that can publish to {{.Topic}} after <code>auth=</code>. <a class="underline" href="{{base}}/docs/integrations/webhooks-out#clear-when-closed-on-github">How it works</a></p>
+          <p class="label mt-2">Payload URL</p><pre tabindex="0"><code>{{$.Base}}/api/v1/topics/{{.Topic}}/hooks/{{.Name}}/github?auth=TOKEN</code></pre>
+          <p class="label mt-2">Secret</p><pre tabindex="0"><code>{{.InboundSecret}}</code></pre>
+        </details>{{end}}
         <details class="text-sm" data-hook-log>
           <summary class="cursor-pointer font-medium">Delivery log</summary>
           {{if .Deliveries}}<table class="table mt-2">

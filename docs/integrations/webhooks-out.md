@@ -229,6 +229,31 @@ pause, and alerts that arrive while paused never open one. The
 token is write only: the API never shows it again. A scheduled notification
 does not open an issue.
 
+### Clear when closed on GitHub
+
+Off until you set it up. Closing on GitHub an issue that a clrd hook opened
+then resolves its notification on every device, recorded as by "LOGIN on
+GitHub" with via `github`.
+
+1. Open the hook on the topic's Webhooks page and expand "Clear when closed on
+   GitHub", or read `inbound_url` and `inbound_secret` from
+   `GET /api/v1/topics/{topic}/hooks` (or the MCP `hooks` tool).
+2. Make a token that can publish to the topic.
+3. In the repo, Settings, Webhooks, Add webhook: payload URL is the
+   `inbound_url` with `?auth=` and that token on the end, content type
+   `application/json`, secret is the `inbound_secret`, and pick only the
+   Issues event.
+
+clrd checks GitHub's `X-Hub-Signature-256` against the secret in constant
+time and answers 401 when it does not match. It then resolves only on action
+`closed`, and only when the hidden mark in the issue body names this topic and
+hook, the repo is the hook's repo, and this hook opened that issue number, so a
+mark copied into another issue does nothing. Every other signed event (the
+ping, an edit, a reopen) gets a 200 saying why nothing changed. A close that
+clrd made itself finds the notification already cleared and stops there, and
+the resolve is not sent back to the same hook as a comment. Reopening the
+issue does not bring the notification back.
+
 ## Retries and turning off
 
 A 2xx answer is a success when the destination accepts the delivery. Slack
