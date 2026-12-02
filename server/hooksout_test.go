@@ -1825,4 +1825,41 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 	if after != seq+1 {
 		t.Fatalf("repeat wrote an event: %d -> %d", seq, after)
 	}
+
+	// #1034: reopening the issue brings back a notification its close
+	// resolved, and sends nothing back to GitHub. A stale reopen, or one after
+	// a person cleared it in clrd, changes nothing.
+	reopened := func(at time.Time) []byte {
+		b, _ := json.Marshal(map[string]any{"action": "reopened", "issue": map[string]any{"number": 7, "body": mark + "\r\nAn alert from clrd", "updated_at": at.UTC().Format(time.RFC3339)},
+			"repository": map[string]any{"full_name": "o/r"}, "sender": map[string]any{"login": "octocat"}})
+		return b
+	}
+	deliveries := func() (n int) {
+		s.db.QueryRow(`SELECT count(*) FROM hook_deliveries WHERE name = 'gh'`).Scan(&n)
+		return
+	}
+	stale = reopened(time.Now().Add(-time.Hour))
+	if code, out := post(admin, "issues", signed(stale), stale); code != 200 || out["reopened"] == true || state() != Resolved {
+		t.Fatalf("stale reopen: %d %v, state %s", code, out, state())
+	}
+	before := deliveries()
+	r := reopened(time.Now().Add(time.Second))
+	if code, out := post(admin, "issues", signed(r), r); code != 200 || out["reopened"] != true || state() != Active {
+		t.Fatalf("reopen: %d %v, state %s", code, out, state())
+	}
+	if d := deliveries(); d != before {
+		t.Fatalf("reopen queued %d deliveries back to GitHub", d-before)
+	}
+	for _, how := range []string{"dismiss", "resolve"} {
+		call(t, ts, "POST", "/api/v1/notifications/"+id+"/"+how, admin, nil)
+		want := state()
+		if want == Active {
+			t.Fatalf("%s did not clear it", how)
+		}
+		r = reopened(time.Now().Add(time.Second))
+		if code, out := post(admin, "issues", signed(r), r); code != 200 || out["reopened"] == true || state() != want {
+			t.Fatalf("reopen after a person's %s: %d %v, state %s", how, code, out, state())
+		}
+		call(t, ts, "POST", "/api/v1/notifications/"+id+"/reopen", admin, nil)
+	}
 }

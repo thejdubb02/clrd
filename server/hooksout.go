@@ -1218,7 +1218,8 @@ func fillInSecrets(db *sql.DB) error {
 
 // githubIn takes GitHub's signed issue events for a github hook (#849). When
 // an issue the hook opened is closed on GitHub, the notification it came from
-// is resolved, by the GitHub user who closed it. GitHub sends every issue
+// is resolved, by the GitHub user who closed it; reopening the issue brings
+// it back, but only if that close cleared it (#1034). GitHub sends every issue
 // event in the repo here, so anything else is a 200 that changes nothing. A
 // close that clrd made comes after the notification was cleared, so it is one
 // of those no-ops and the two never loop.
@@ -1248,9 +1249,10 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	var ev struct {
 		Action string `json:"action"`
 		Issue  struct {
-			Number   int       `json:"number"`
-			Body     string    `json:"body"`
-			ClosedAt time.Time `json:"closed_at"`
+			Number    int       `json:"number"`
+			Body      string    `json:"body"`
+			ClosedAt  time.Time `json:"closed_at"`
+			UpdatedAt time.Time `json:"updated_at"`
 		} `json:"issue"`
 		Repository struct {
 			FullName string `json:"full_name"`
@@ -1262,8 +1264,9 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return errf(400, "bad_request", "send the webhook as application/json")
 	}
-	if ev.Action != "closed" {
-		return skip("not a close")
+	reopen := ev.Action == "reopened"
+	if ev.Action != "closed" && !reopen {
+		return skip("not a close or reopen")
 	}
 	// The mark the hook wrote first in the body: <!-- clrd TOPIC/HOOK/ID -->.
 	rest, ok := strings.CutPrefix(ev.Issue.Body, "<!-- clrd ")
@@ -1304,13 +1307,22 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 		if err != nil {
 			return nil, err
 		}
-		// A late or redelivered close from before the notification's last
+		// A late or redelivered event from before the notification's last
 		// change (say clrd closed it, then someone reopened it) is stale.
-		// GitHub's closed_at has whole seconds.
-		if !ev.Issue.ClosedAt.IsZero() && ev.Issue.ClosedAt.Before(n.UpdatedAt.Truncate(time.Second)) {
+		// GitHub's times have whole seconds.
+		at, target := ev.Issue.ClosedAt, Resolved
+		if reopen { // #1034
+			// Only a resolve this hook's own close made comes back; a person's
+			// dismiss or resolve stays final.
+			if n.State != Resolved || n.StateByID != tok.ID || !strings.HasSuffix(n.StateBy, " on GitHub") {
+				return nil, nil
+			}
+			at, target = ev.Issue.UpdatedAt, Active
+		}
+		if !at.IsZero() && at.Before(n.UpdatedAt.Truncate(time.Second)) {
 			return nil, nil
 		}
-		e, err := transition(n, Resolved, by, "github", nil)
+		e, err := transition(n, target, by, "github", nil)
 		if err != nil || e == nil {
 			return nil, err
 		}
@@ -1323,9 +1335,12 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	if err != nil {
 		return err
 	}
+	if !changed && reopen {
+		return skip("not cleared by this hook's close")
+	}
 	if !changed {
 		return skip("already cleared")
 	}
-	writeJSON(w, 200, map[string]any{"resolved": true, "id": mark[2]})
+	writeJSON(w, 200, map[string]any{"resolved": !reopen, "reopened": reopen, "id": mark[2]})
 	return nil
 }

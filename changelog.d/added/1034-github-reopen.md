@@ -1,0 +1,1 @@
+- Reopening an issue on GitHub brings back the notification that closing it cleared. A notification someone dismissed or resolved in clrd stays cleared.

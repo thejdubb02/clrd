@@ -249,10 +249,14 @@ time and answers 401 when it does not match. It then resolves only on action
 `closed`, and only when the hidden mark in the issue body names this topic and
 hook, the repo is the hook's repo, and this hook opened that issue number, so a
 mark copied into another issue does nothing. Every other signed event (the
-ping, an edit, a reopen) gets a 200 saying why nothing changed. A close that
-clrd made itself finds the notification already cleared and stops there, and
-the resolve is not sent back to the same hook as a comment. Reopening the
-issue does not bring the notification back.
+ping, an edit) gets a 200 saying why nothing changed. A close that clrd made
+itself finds the notification already cleared and stops there, and the resolve
+is not sent back to the same hook as a comment.
+
+Reopening the issue brings the notification back, with the same checks, but
+only when a close on GitHub cleared it and nothing changed it since. A
+notification someone dismissed or resolved in clrd stays cleared, and so does
+one clrd closed the issue for.
 
 ## Retries and turning off
 
