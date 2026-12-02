@@ -977,7 +977,10 @@ func TestSitePages(t *testing.T) {
 	if !ok || json.Unmarshal([]byte(ld), &m) != nil {
 		t.Fatalf("landing JSON-LD: %q", ld)
 	}
-	if m["@type"] != "SoftwareApplication" || m["name"] != "clrd" || m["url"] != ts.URL+"/" || m["description"] == "" {
+	if m["@type"] != "SoftwareApplication" || m["name"] != "clrd" || m["url"] != ts.URL+"/" {
+		t.Errorf("landing JSON-LD: %v", m)
+	}
+	if d, _ := m["description"].(string); d == "" {
 		t.Errorf("landing JSON-LD: %v", m)
 	}
 }
