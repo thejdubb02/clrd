@@ -1249,8 +1249,8 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	var ev struct {
 		Action string `json:"action"`
 		Issue  struct {
-			Number   int       `json:"number"`
-			Body     string    `json:"body"`
+			Number    int       `json:"number"`
+			Body      string    `json:"body"`
 			ClosedAt  time.Time `json:"closed_at"`
 			UpdatedAt time.Time `json:"updated_at"`
 		} `json:"issue"`
