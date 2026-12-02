@@ -951,6 +951,10 @@ func TestSitePages(t *testing.T) {
 	if code, ct, page := do("GET", "/no-such-page", ""); code != 404 || !strings.HasPrefix(ct, "text/html") || !strings.Contains(page, "Page not found") {
 		t.Errorf("GET /no-such-page: %d %s", code, ct)
 	}
+	// #1036: the privacy page, linked from every footer.
+	if code, ct, page := do("GET", "/privacy", ""); code != 200 || !strings.HasPrefix(ct, "text/html") || !strings.Contains(page, "<h1>Privacy</h1>") || !strings.Contains(page, `/privacy">Privacy</a>`) {
+		t.Errorf("GET /privacy: %d %s", code, ct)
+	}
 	if code, _, _ := do("HEAD", "/no/such/page", ""); code != 404 {
 		t.Errorf("HEAD /no/such/page: %d", code)
 	}
@@ -1006,7 +1010,7 @@ func TestHidePublicPages(t *testing.T) {
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for path, want := range map[string]int{"/": 302, "/docs": 404, "/docs/spec": 404, "/sitemap.xml": 404, "/llms.txt": 404, "/no-such-page": 404, "/robots.txt": 200, "/app": 401, "/static/app.css": 200} {
+	for path, want := range map[string]int{"/": 302, "/docs": 404, "/docs/spec": 404, "/sitemap.xml": 404, "/llms.txt": 404, "/privacy": 404, "/no-such-page": 404, "/robots.txt": 200, "/app": 401, "/static/app.css": 200} {
 		res, err := c.Get(ts.URL + path)
 		if err != nil {
 			t.Fatal(err)

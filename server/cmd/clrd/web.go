@@ -39,7 +39,7 @@ func private(s *server.Server, h http.Handler) http.Handler {
 		case p == "/robots.txt":
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			io.WriteString(w, "User-agent: *\nDisallow: /\n")
-		case p == "/docs" || strings.HasPrefix(p, "/docs/") || p == "/sitemap.xml" || p == "/llms.txt":
+		case p == "/docs" || strings.HasPrefix(p, "/docs/") || p == "/sitemap.xml" || p == "/llms.txt" || p == "/privacy":
 			http.NotFound(w, r)
 		default:
 			h.ServeHTTP(w, r)

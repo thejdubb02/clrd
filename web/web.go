@@ -1524,6 +1524,9 @@ func Handler(api API, baseURL string) http.Handler {
 			Docs []doc
 		}{base(r), docList})
 	})
+	mux.HandleFunc("GET /privacy", func(w http.ResponseWriter, r *http.Request) {
+		page(w, "privacy", 200, meta{Title: "Privacy: clrd", Desc: "What clrd stores, what it sends elsewhere, and how the server at clrd.willhitestrategy.org is run.", Path: r.URL.Path, Base: base(r)})
+	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		page(w, "notfound", http.StatusNotFound, meta{Title: "Page not found: clrd", Path: r.URL.Path, Base: base(r)})
 	})

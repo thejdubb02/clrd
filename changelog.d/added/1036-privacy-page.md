@@ -1,0 +1,1 @@
+- Web: a privacy page at `/privacy`, linked from the site footer, that says what a clrd server stores, what it sends elsewhere, and how clrd.willhitestrategy.org is run (#1036).
