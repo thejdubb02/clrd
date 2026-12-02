@@ -1517,6 +1517,16 @@ func Handler(api API, baseURL string) http.Handler {
 		}{base(r), docList})
 	})
 
+	mux.HandleFunc("GET /llms.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		tpl.ExecuteTemplate(w, "llms.txt", struct {
+			Base string
+			Docs []doc
+		}{base(r), docList})
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		page(w, "notfound", http.StatusNotFound, meta{Title: "Page not found: clrd", Path: r.URL.Path, Base: base(r)})
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		page(w, "landing", 200, meta{
 			Title: "clrd: dismiss once, gone everywhere",

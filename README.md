@@ -21,7 +21,7 @@ settings) is optional and has a default. Display settings, topics, tokens and
 webhooks are all on the REST API (`/openapi.json` describes it), so a script or
 an AI agent can set them up without a person clicking through Settings.
 
-Small on purpose. The server is one 16.3 MB binary (measured 2026-11-23;
+Small on purpose. The server is one 16.3 MB binary (measured 2026-12-02;
 ntfy 2.38.1: 77.5 MB) and the Android app is a 2.1 MB APK (clrd F-Droid
 build on 2026-11-26; ntfy 1.25.2: 9.3 MB measured 2026-11-20).
 CI fails any change that grows either past its budget in
@@ -132,6 +132,9 @@ offline catches up the moment it reconnects.
   Settings, About shows the app's and the server's version side by side and
   What's new (from the server, or the app's own copy offline), with a
   dismissible note after the app updates.
+- **Desktop app, in progress.** A tray app for Linux and Windows with system
+  notifications, which can keep its clears to itself like any device. It is
+  not released yet: build it from [desktop/](desktop/README.md).
 - **Add devices by QR code.** Sign a new browser in by scanning its code with
   the app, or link a phone from Settings in a signed-in browser. Both screens
   show the same 4-digit number, so no token is typed or copied.

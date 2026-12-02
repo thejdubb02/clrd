@@ -25,6 +25,7 @@ func mountWeb(s *server.Server, baseURL string, hide bool) {
 	for _, p := range []string{"/", "/docs", "/app", "/static", "/assets", "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/manifest.webmanifest", "/robots.txt", "/sitemap.xml", "/card-colors.css"} {
 		s.Mount(p, h)
 	}
+	s.NotFound(h) // /llms.txt and the 404 page, after the API and ntfy routes
 }
 
 // private hides the public site of a private server: / goes to the inbox,
@@ -38,7 +39,7 @@ func private(s *server.Server, h http.Handler) http.Handler {
 		case p == "/robots.txt":
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			io.WriteString(w, "User-agent: *\nDisallow: /\n")
-		case p == "/docs" || strings.HasPrefix(p, "/docs/") || p == "/sitemap.xml":
+		case p == "/docs" || strings.HasPrefix(p, "/docs/") || p == "/sitemap.xml" || p == "/llms.txt":
 			http.NotFound(w, r)
 		default:
 			h.ServeHTTP(w, r)

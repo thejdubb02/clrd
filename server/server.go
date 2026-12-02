@@ -285,6 +285,7 @@ type Server struct {
 	prefix string   // the path of CLRD_BASE_URL, "" at the root: every route is served under it
 	routes []string // every pattern registered, checked against openapi.json
 	mounts []mount
+	pages  http.Handler // GET or HEAD for a path no route has (NotFound)
 }
 
 type mount struct {
@@ -521,6 +522,12 @@ func (s *Server) Mount(prefix string, h http.Handler) {
 	sort.Slice(s.mounts, func(i, j int) bool { return len(s.mounts[i].prefix) > len(s.mounts[j].prefix) })
 }
 
+// NotFound serves h for a GET or HEAD that no route matches, outside /api/
+// and /v1/, so the site can answer /llms.txt or send its own 404 page. A
+// publish to /{topic} and ntfy's /{topic}/json and the like still route
+// first. Call before Run.
+func (s *Server) NotFound(h http.Handler) { s.pages = h }
+
 // bodyTimeout bounds how long a client may take to send a request body. A
 // server-wide ReadTimeout would also cut WebSocket and SSE streams.
 var bodyTimeout = 30 * time.Second
@@ -631,6 +638,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Access-Control-Allow-Headers", "*, Authorization")
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	if s.pages != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		!strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/v1/") {
+		if _, pat := s.mux.Handler(r); pat == "" { // no route, or only one for another method
+			s.pages.ServeHTTP(w, r)
+			return
+		}
 	}
 	s.mux.ServeHTTP(w, r)
 }
