@@ -931,6 +931,60 @@ func TestFormatCheckSettings(t *testing.T) {
 	}
 }
 
+// TestSitePages (#1030): an unknown page is a real 404 page, /llms.txt and the
+// landing page's structured data are served, and the API and ntfy routes that
+// share those paths still answer as before.
+func TestSitePages(t *testing.T) {
+	_, ts, raw := realServer(t)
+	do := func(method, path, body string) (int, string, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+raw)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, res.Header.Get("Content-Type"), string(b)
+	}
+	if code, ct, page := do("GET", "/no-such-page", ""); code != 404 || !strings.HasPrefix(ct, "text/html") || !strings.Contains(page, "Page not found") {
+		t.Errorf("GET /no-such-page: %d %s", code, ct)
+	}
+	if code, _, _ := do("HEAD", "/no/such/page", ""); code != 404 {
+		t.Errorf("HEAD /no/such/page: %d", code)
+	}
+	if code, ct, body := do("GET", "/api/v1/nothing", ""); code != 404 || strings.HasPrefix(ct, "text/html") {
+		t.Errorf("GET /api/v1/nothing: %d %s %.80s", code, ct, body)
+	}
+	code, ct, txt := do("GET", "/llms.txt", "")
+	if code != 200 || !strings.HasPrefix(ct, "text/plain") || !strings.HasPrefix(txt, "# clrd\n") || !strings.Contains(txt, ts.URL+"/docs/spec") {
+		t.Errorf("llms.txt: %d %s %.200q", code, ct, txt)
+	}
+	// A topic named like a site page still publishes, and its ntfy stream works.
+	for _, topic := range []string{"privacy", "no-such-page"} {
+		if code, _, body := do("POST", "/"+topic, "hello"); code != 200 {
+			t.Errorf("POST /%s: %d %.80s", topic, code, body)
+		}
+		if code, _, body := do("GET", "/"+topic+"/json?poll=1", ""); code != 200 || !strings.Contains(body, "hello") {
+			t.Errorf("GET /%s/json: %d %.80s", topic, code, body)
+		}
+	}
+	_, _, home := do("GET", "/", "")
+	_, ld, ok := strings.Cut(home, `<script type="application/ld+json">`)
+	ld, _, _ = strings.Cut(ld, "</script>")
+	var m map[string]any
+	if !ok || json.Unmarshal([]byte(ld), &m) != nil {
+		t.Fatalf("landing JSON-LD: %q", ld)
+	}
+	if m["@type"] != "SoftwareApplication" || m["name"] != "clrd" || m["url"] != ts.URL+"/" {
+		t.Errorf("landing JSON-LD: %v", m)
+	}
+	if d, _ := m["description"].(string); d == "" {
+		t.Errorf("landing JSON-LD: %v", m)
+	}
+}
+
 // TestHidePublicPages: CLRD_PUBLIC_PAGES=off keeps a private server's
 // address from showing the landing page or docs, or being indexed.
 func TestHidePublicPages(t *testing.T) {
@@ -952,7 +1006,7 @@ func TestHidePublicPages(t *testing.T) {
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for path, want := range map[string]int{"/": 302, "/docs": 404, "/docs/spec": 404, "/sitemap.xml": 404, "/robots.txt": 200, "/app": 401, "/static/app.css": 200} {
+	for path, want := range map[string]int{"/": 302, "/docs": 404, "/docs/spec": 404, "/sitemap.xml": 404, "/llms.txt": 404, "/no-such-page": 404, "/robots.txt": 200, "/app": 401, "/static/app.css": 200} {
 		res, err := c.Get(ts.URL + path)
 		if err != nil {
 			t.Fatal(err)

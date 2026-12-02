@@ -1,4 +1,11 @@
-{{define "landing"}}{{template "head" .}}</head>
+{{define "landing"}}{{template "head" .}}<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "clrd",
+"description": "{{.Desc}}", "url": "{{.Base}}/",
+"applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, Android",
+"license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": "https://github.com/thejdubb02/clrd",
+"offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}
+</script>
+</head>
 <body class="text-body">
 {{template "site-header" .}}
 <main id="main" tabindex="-1" class="[&_p]:leading-relaxed">
@@ -11,7 +18,7 @@
       <a class="btn" data-variant="primary" data-size="lg" href="#self-host">Self-host clrd</a>
       <a class="btn" data-variant="outline" data-size="lg" href="{{base}}/docs/">Read the docs</a>
     </p>
-    <p class="mb-3 max-w-[34em]">Small on purpose: a 16.3 MB server and a 2.1 MB Android app, against 77.5 MB and 9.3 MB for ntfy. Measurements are from 2026-11-23 for the clrd server, 2026-11-26 for its F-Droid build and 2026-11-20 for ntfy.</p>
+    <p class="mb-3 max-w-[34em]">Small on purpose: a 16.3 MB server and a 2.1 MB Android app, against 77.5 MB and 9.3 MB for ntfy. Measurements are from 2026-12-02 for the clrd server, 2026-11-26 for its F-Droid build and 2026-11-20 for ntfy.</p>
     <p class="meta">In early development. The API is settling; expect changes before 1.0.</p>
   </div>
 

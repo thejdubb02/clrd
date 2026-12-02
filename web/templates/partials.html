@@ -72,6 +72,35 @@ Disallow: /api/
 Sitemap: {{.}}/sitemap.xml
 {{end}}
 
+{{define "llms.txt"}}# clrd
+
+> clrd is a self-hosted notification server, Android app and web inbox. Send an alert with one HTTP call; clear it on any device and it clears on all of them. One Go binary with SQLite, ntfy compatible, open source under Apache 2.0.
+
+Source: https://github.com/thejdubb02/clrd
+
+## Docs
+
+{{range .Docs}}- [{{.Title}}]({{$.Base}}/docs/{{.Key}})
+{{end}}
+## Optional
+
+- [OpenAPI description]({{.Base}}/openapi.json)
+- [Changelog](https://github.com/thejdubb02/clrd/blob/main/CHANGELOG.md)
+{{end}}
+
+{{define "notfound"}}{{template "head" .}}<meta name="robots" content="noindex">
+</head>
+<body class="text-body">
+{{template "site-header" .}}
+<main id="main" class="prose mx-auto max-w-2xl px-4 py-12 sm:py-20">
+  <h1>Page not found</h1>
+  <p>There is nothing at this address. Try the <a href="{{base}}/">home page</a>, the <a href="{{base}}/docs/">docs</a> or your <a href="{{base}}/app">inbox</a>.</p>
+</main>
+{{template "site-footer" .}}
+</body>
+</html>
+{{end}}
+
 {{define "sitemap.xml"}}<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>{{.Base}}/</loc></url>

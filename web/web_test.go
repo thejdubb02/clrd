@@ -718,8 +718,10 @@ func TestAssets(t *testing.T) {
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "same-origin",
 	}
-	// The CSP forbids inline script and style, so none may be on a page.
+	// The CSP forbids inline script and style, so none may be on a page. JSON-LD
+	// is data that never runs, so the CSP does not touch it (#1030).
 	inline := regexp.MustCompile(`<script>|<script [^>]*>[^<]|<style|\sstyle="|\son[a-z]+="`)
+	ld := regexp.MustCompile(`(?s)<script type="application/ld\+json">.*?</script>`)
 	for _, p := range []string{"/", "/docs/", "/docs/spec", "/app", "/app/snoozed", "/app/cleared", "/app/settings"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
@@ -728,7 +730,7 @@ func TestAssets(t *testing.T) {
 				t.Errorf("%s: %s is %q, want %q", p, k, got, v)
 			}
 		}
-		if m := inline.FindString(w.Body.String()); m != "" {
+		if m := inline.FindString(ld.ReplaceAllString(w.Body.String(), "")); m != "" {
 			t.Errorf("%s: inline %q is blocked by the CSP", p, m)
 		}
 	}
