@@ -7,6 +7,8 @@ Thanks for helping. Bug reports, ideas, docs fixes and code are all welcome.
 - **Bugs and ideas:** open an issue with the matching template. Search first;
   it may already be filed.
 - **Security problems:** do not open a public issue. See [SECURITY.md](SECURITY.md).
+- **Code of conduct:** everyone taking part follows the
+  [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Bigger changes:** open an issue first so we can agree on the approach.
   [docs/SPEC.md](docs/SPEC.md) is the contract every part builds against (API,
   sync model, states, auth). A change to how parts talk to each other starts
