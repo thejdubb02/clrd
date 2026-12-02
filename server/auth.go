@@ -738,7 +738,11 @@ func (s *Server) linkDevice(ctx context.Context, access *Token, parentID, name s
 	// Its own access as stored, not as its user widens or narrows it: the
 	// child follows the user at every request anyway (#143).
 	own, err := scanToken(s.db.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM tokens WHERE id = ?`, access.ID))
-	if errors.Is(err, sql.ErrNoRows) {
+	if err == nil {
+		err = s.withEnds(ctx, own)
+	}
+	// Expired since a pairing captured it: the session would fail at once (#1032).
+	if errors.Is(err, sql.ErrNoRows) || err == nil && own.expired() {
 		err = errf(401, "unauthorized", "token revoked")
 	}
 	if err != nil {

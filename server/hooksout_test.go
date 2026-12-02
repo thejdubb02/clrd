@@ -1243,7 +1243,7 @@ func TestHooksOutGitHub(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/issues"):
 			hits = append(hits, h)
 			body := strings.ReplaceAll(h.body["body"].(string), "\n", "\r\n") // as an edit on GitHub's website saves it (#827)
-			opened = append([]map[string]any{{"number": 7 + len(opened), "body": body}}, opened...)
+			opened = append([]map[string]any{{"number": 7 + len(opened), "body": body, "created_at": time.Now().UTC().Format(time.RFC3339)}}, opened...)
 			if lose {
 				w.WriteHeader(502) // the issue is made, the answer is lost
 				return
@@ -1353,13 +1353,19 @@ func TestHooksOutGitHub(t *testing.T) {
 	s.deliverHooks(ctx)
 	mu.Lock()
 	lose = false
+	// Before the retry, someone copies the mark into a newer issue and into an
+	// older one edited since: neither is adopted (#1035).
+	real := opened[0]["number"]
+	copied := githubMark("gh", &Notification{Topic: "ops", ID: c2["id"].(string)}) + "copy"
+	opened = append([]map[string]any{{"number": 900, "body": copied, "created_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339)}}, opened...)
+	opened = append(opened, map[string]any{"number": 901, "body": copied, "created_at": "2020-01-01T00:00:00Z"})
 	mu.Unlock()
 	s.db.Exec(`UPDATE hook_deliveries SET next_at = 0`)
 	s.deliverHooks(ctx)
 	var remote string
 	s.db.QueryRow(`SELECT remote_id FROM hook_posts WHERE id = ?`, c2["id"]).Scan(&remote)
-	if len(hits) != 1 || remote != fmt.Sprint(6+len(opened)) || !strings.HasPrefix(hits[0].body["body"].(string), githubMark("gh", &Notification{Topic: "ops", ID: c2["id"].(string)})) {
-		t.Fatalf("want one issue, kept as %d; got %q and %+v", 6+len(opened), remote, hits)
+	if len(hits) != 1 || remote != fmt.Sprint(real) || !strings.HasPrefix(hits[0].body["body"].(string), githubMark("gh", &Notification{Topic: "ops", ID: c2["id"].(string)})) {
+		t.Fatalf("want one issue, kept as %v; got %q and %+v", real, remote, hits)
 	}
 }
 

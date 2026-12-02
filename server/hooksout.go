@@ -638,19 +638,23 @@ func (s *Server) githubFind(ctx context.Context, u url.URL, secret, mark string,
 		return "", code, err
 	}
 	var issues []struct {
-		Number int    `json:"number"`
-		Body   string `json:"body"`
+		Number    int       `json:"number"`
+		Body      string    `json:"body"`
+		CreatedAt time.Time `json:"created_at"`
 	}
 	if err := json.Unmarshal(resp, &issues); err != nil {
 		return "", 0, errors.New("unreadable issue list")
 	}
 	mark = strings.TrimSuffix(mark, "\n") // an edit on GitHub's website saves line breaks as \r\n (#827)
+	// The oldest match opened since the alert is clrd's: a copy of the mark
+	// lands in a newer issue, or in an older one edited (since is by update) (#1035).
+	found := ""
 	for _, i := range issues {
-		if strings.HasPrefix(i.Body, mark) {
-			return strconv.Itoa(i.Number), 200, nil
+		if strings.HasPrefix(i.Body, mark) && !i.CreatedAt.Before(since.Add(-10*time.Minute)) {
+			found = strconv.Itoa(i.Number) // newest first, so the last match is the oldest
 		}
 	}
-	return "", 200, nil
+	return found, 200, nil
 }
 
 // githubPriorityLabel maps a clrd priority (1 to 5) to a GitHub issue label (#680).

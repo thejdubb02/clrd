@@ -1,0 +1,1 @@
+- A phone or browser approved by a token that expired before it collected its sign-in now gets a clear 401 instead of a session that fails at once; an ntfy-compatible WebSocket closes at expiry with the reason `token revoked`; and a GitHub hook that retries after a lost reply no longer adopts an issue someone else opened or edited to carry clrd's mark.
