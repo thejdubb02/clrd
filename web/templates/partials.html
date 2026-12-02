@@ -51,6 +51,7 @@
       <a class="hover:text-foreground" href="{{base}}/docs/">Docs</a>
       <a class="hover:text-foreground" href="{{base}}/docs/spec">Spec</a>
       <a class="hover:text-foreground" href="https://github.com/thejdubb02/clrd">GitHub</a>
+      <a class="hover:text-foreground" href="{{base}}/privacy">Privacy</a>
     </nav>
   </div>
 </footer>
@@ -101,10 +102,59 @@ Source: https://github.com/thejdubb02/clrd
 </html>
 {{end}}
 
+{{define "privacy"}}{{template "head" .}}
+</head>
+<body class="text-body">
+{{template "site-header" .}}
+<main id="main" class="prose mx-auto max-w-2xl px-4 py-12 sm:py-20">
+  <h1>Privacy</h1>
+  <p>Last updated 2026-12-02.</p>
+  <p>clrd is open-source software that anyone can run on their own server. This page covers two things: what the clrd software stores on any server that runs it, and how the server at <a href="https://clrd.willhitestrategy.org">clrd.willhitestrategy.org</a> is run. If you reached this page on another clrd server, the person who runs that server decides what happens to your data there.</p>
+
+  <h2>Visiting this site</h2>
+  <p>The landing page and the docs set no cookies, load no third-party scripts or fonts, and send nothing to analytics or advertising services. clrd keeps no access log and does not log visitors' IP addresses. Rate limits count requests per IP address in memory only; the counts are never written to disk.</p>
+
+  <h2>What a clrd server stores</h2>
+  <ul>
+    <li><strong>Notifications</strong>: their title, message, tags, links and other fields you send, who changed their state and when, and any attached files.</li>
+    <li><strong>Senders</strong>: for each publisher, the IP address and browser or client name it sent from, so the owner can see and block who sends to a topic. Anonymous senders are capped at 500 per server.</li>
+    <li><strong>Devices</strong>: a name taken from the browser or app, and a short device log (up to 200 lines per owner) that holds no IP addresses.</li>
+    <li><strong>Tokens and passwords</strong>: access tokens are stored only as a SHA-256 hash, and passwords imported from ntfy only as bcrypt hashes.</li>
+    <li><strong>Web Push subscriptions</strong>: the browser's push address, kept until that device is removed.</li>
+    <li><strong>Outgoing webhooks</strong>: the address and secret the owner saves, and a record of recent deliveries.</li>
+  </ul>
+  <p>Cleared notifications and webhook delivery records are deleted after the retention period, 30 days unless the server owner changes it. Notifications that are still active are kept until they are cleared. The server log records state changes by notification id, topic and the name of who made them; it does not record message text or IP addresses.</p>
+
+  <h2>Cookies</h2>
+  <p>Signing in to the web inbox sets <code>clrd_session</code>, which keeps you signed in for up to a year, and pairing a browser with a phone sets <code>clrd_pair</code> for two minutes while the phone approves it. Both are first-party and HttpOnly. There are no tracking cookies.</p>
+
+  <h2>What a clrd server sends elsewhere</h2>
+  <ul>
+    <li>To show a link preview or a site icon, the server fetches that page or icon itself, as <code>clrd/1</code>, and caches icons for 7 days and previews for 24 hours. Your browser does not contact those sites.</li>
+    <li>Web Push notifications go, encrypted end to end, through the push service of the browser you subscribed with (for example Google, Mozilla or Apple).</li>
+    <li>Outgoing webhooks go only to the addresses the owner saves.</li>
+  </ul>
+  <p>clrd has no telemetry and no update check. The Android app does not use Firebase or Google Play Services.</p>
+
+  <h2>Deleting data</h2>
+  <p>The owner of a server can delete notifications, devices, tokens, people and push subscriptions from the web inbox, the API or the MCP tools. Removing a device deletes its push subscription. There is no self-service export or account deletion yet; on the server at clrd.willhitestrategy.org, ask us and we will do it by hand.</p>
+
+  <h2>The server at clrd.willhitestrategy.org</h2>
+  <p>We run this server for our own notifications and to host this site. It uses the defaults above, including the 30-day retention. Before each update we keep a copy of the database so we can roll back; those copies hold the same data and are stored on the same machine, and each one is deleted after 30 days.</p>
+
+  <h2>Contact</h2>
+  <p>Questions or requests: open an issue on <a href="https://github.com/thejdubb02/clrd/issues">GitHub</a>, email <a href="mailto:privacy@willhitestrategy.org">privacy@willhitestrategy.org</a>, or write to clrd, 1875 Mission St Ste 103 #809, San Francisco, CA 94103.</p>
+</main>
+{{template "site-footer" .}}
+</body>
+</html>
+{{end}}
+
 {{define "sitemap.xml"}}<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>{{.Base}}/</loc></url>
 <url><loc>{{.Base}}/docs/</loc></url>
+<url><loc>{{.Base}}/privacy</loc></url>
 {{range .Docs}}<url><loc>{{$.Base}}/docs/{{.Key}}</loc></url>
 {{end}}</urlset>
 {{end}}
