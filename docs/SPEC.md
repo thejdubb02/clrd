@@ -714,8 +714,10 @@ scheme.
   `--expires` on `clrd token create`, `expires` on the MCP `create_token`.
   Metadata shows `expires_at` (RFC3339, or null for never). From that moment
   the token, and every browser or phone signed in or linked from it, is 401
-  everywhere, and its open WebSocket and SSE streams close at once (close
-  reason `token revoked`), without waiting for a request. A token with no
+  everywhere, and its open WebSocket and SSE streams, ntfy-compatible ones
+  included, close at once (close reason `token revoked`), without waiting
+  for a request. A pairing or link approved before expiry and claimed after
+  it is 401. A token with no
   expiry never expires. Expired rows stay in the list until revoked.
 - **Per-topic grants:** a token may instead carry an ordered list of grants,
   each a topic pattern (`*` matches any run of characters) and the scopes it
@@ -1375,7 +1377,9 @@ and `initialize` reports `version` as `serverInfo.version`.
   count at any age). The issue body starts with a hidden mark
   `<!-- clrd TOPIC/HOOK/ID -->` (query-escaped); before opening, clrd lists
   the repo's newest 50 issues (GitHub counts pull requests among them) and
-  adopts one with that mark, so a lost reply does not open a second unless
+  adopts the oldest one with that mark opened since the alert (a newer copy
+  or an older issue edited to hold the mark is not clrd's), so a lost reply
+  does not open a second unless
   more than 50 issues or pull requests were opened in the repo before the
   retry. The issue title is prefixed with `[clrd <topic>] `,
   and issues carry the `clrd` and `priority:<min|low|default|high|urgent>`

@@ -911,6 +911,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 		}
 
 		var write func(m ntfyMsg) error
+		var ws *websocket.Conn
 		ctx := r.Context()
 		if format == "ws" {
 			// The origin was checked by ntfyCORS, as on every ntfy route.
@@ -919,6 +920,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 				return nil
 			}
 			defer c.CloseNow()
+			ws = c
 			ctx = c.CloseRead(ctx)
 			write = func(m ntfyMsg) error {
 				b, _ := json.Marshal(m)
@@ -964,7 +966,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 		// prune (before or during replay) restarts from the oldest event left,
 		// up to 3 times, then goes on from now.
 		resets := 0
-		s.follow(ctx, tok, since, topics, string(floors), opened, func(raw []byte, seq int64) error {
+		err = s.follow(ctx, tok, since, topics, string(floors), opened, func(raw []byte, seq int64) error {
 			if bytes.HasPrefix(raw, []byte(`{"type":"ready"`)) {
 				if poll {
 					return errStop
@@ -994,6 +996,9 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 			}
 			return write(s.ntfyMessage(e.Notification, seq, f.sched && (poll || seq <= replayEnd)))
 		}, func() error { return write(ntfyEvent("keepalive", joined)) })
+		if ws != nil && errors.Is(err, errRevoked) && ctx.Err() == nil { // the reason the native WebSocket gives (#1032)
+			ws.Close(websocket.StatusTryAgainLater, err.Error())
+		}
 		return nil
 	}
 }

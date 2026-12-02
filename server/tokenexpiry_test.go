@@ -88,6 +88,47 @@ func TestTokenExpiryCutsAccess(t *testing.T) {
 	}
 }
 
+// A link approved before the approving token expired gives the phone
+// nothing once it has: the claim is 401, not a token for a dead chain (#1032).
+func TestTokenExpiryAtLinkClaim(t *testing.T) {
+	s, ts, admin := newTest(t)
+	_, out := call(t, ts, "POST", "/api/v1/tokens", admin, map[string]any{"name": "linker", "scopes": []string{"read"}, "expires": "1h"})
+	raw := out["token"].(string)
+	c := linkStart(t, ts, raw)
+	if code, _ := linkClaim(t, ts.URL, c, phoneSecret); code != 202 {
+		t.Fatalf("claim: %d", code)
+	}
+	if code, _ := call(t, ts, "POST", "/api/v1/link/"+c+"/approve", raw, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	if _, err := s.db.Exec(`UPDATE tokens SET expires_at = ? WHERE name = 'linker'`, ms(time.Now().Add(-time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := linkClaim(t, ts.URL, c, phoneSecret); code != 401 {
+		t.Fatalf("claim after the approver expired: %d %v, want 401", code, out)
+	}
+}
+
+// An ntfy WebSocket closes at expiry with the reason the native one gives (#1032).
+func TestTokenExpiryNtfyWebSocket(t *testing.T) {
+	_, ts, admin := newTest(t)
+	_, out := call(t, ts, "POST", "/api/v1/tokens", admin, map[string]any{"name": "short", "scopes": []string{"read"}, "expires": "3s"})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/alerts/ws?auth="+basicAuthParam(out["token"].(string)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	var ce websocket.CloseError
+	for err == nil { // the open event, then nothing until expiry
+		_, _, err = c.Read(ctx)
+	}
+	if !errors.As(err, &ce) || ce.Reason != "token revoked" {
+		t.Fatalf("ntfy stream at expiry: %v", err)
+	}
+}
+
 // Without expires a token is as before: expires_at null, never cut. A bad
 // or past expiry is refused, and an RFC 3339 time is kept as given.
 func TestTokenExpiryInput(t *testing.T) {
