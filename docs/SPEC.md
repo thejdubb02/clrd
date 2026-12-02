@@ -1398,10 +1398,13 @@ and `initialize` reports `version` as `serverInfo.version`.
   `X-Hub-Signature-256` in constant time (401 when it fails), and on action
   `closed` reads the mark, checks topic, hook, the repo and that this hook
   opened that issue number, then resolves with via `github` and state_by
-  `LOGIN on GitHub`. Every other signed event is a 200 with
+  `LOGIN on GitHub`. Action `reopened`, with the same checks, makes it active
+  again (`{"reopened":true}`), but only if a GitHub close through this hook
+  resolved it and nothing changed it since (#1034); a person's dismiss or
+  resolve stays final. Every other signed event is a 200 with
   `{"resolved":false,"reason":...}`. An already cleared notification is left
-  alone, and the change is not sent back to the same hook, so a close clrd
-  made itself does not loop. Delivery errors never carry the URL. Docs:
+  alone, and neither change is sent back to the same hook, so a close or
+  reopen clrd made itself does not loop. Delivery errors never carry the URL. Docs:
   `docs/integrations/webhooks-out.md`.
 
 Full ntfy parity checklist lives in issue #2; tick it off there.
