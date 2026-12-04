@@ -1,1 +1,0 @@
-- Agents can turn a device's "Clears everywhere" option on or off with the new MCP `device_clears` tool, and `this` now works as the device id for it in the API.

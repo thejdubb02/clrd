@@ -1,1 +1,0 @@
-- Desktop: a "Clears everywhere" switch on the This computer page, on by default. Off, clearing a notification on this computer hides it here only and your other devices keep it, the same option the web and Android already have (#767).

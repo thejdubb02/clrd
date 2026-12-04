@@ -1,1 +1,0 @@
-- Android: when sync restarts while the old connection is still reloading the full list from the server, the old connection no longer saves that list over newer changes. Before, a clear made on another device could reappear on the phone until the next full reload.

@@ -1,1 +1,0 @@
-- Android: on a TV remote, a hardware keyboard or a switch, Right or Down on a card now steps into its buttons, so Clear, Ack and Snooze can be reached; Down from a button goes on to the next card.

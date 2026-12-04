@@ -16,6 +16,30 @@ ones to `CHANGELOG-archive.md` in the repo when this file nears
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-04
+
+### Added
+
+- Access tokens can expire (`clrd token create --expires 30d`, also on the API and MCP).
+- The `clrd` binary can publish, poll and subscribe from the command line.
+- Reconnect a signed-out browser or phone to its old device row instead of adding a new one.
+- Per-device "Clears everywhere" switch on desktop, also settable through the API and MCP.
+- Reopening a GitHub issue brings back the notification its close cleared.
+- Web inbox: share custom colors as a theme code, and turn off letter shortcuts.
+- Android: an About section with the app and server versions, and one-tap copy actions.
+- More ntfy compatibility: copy actions, named templates, scheduled times in RFC 3339, per-client rate limits, file-upload handling and age-based retention for migrated topics.
+- n8n, Node-RED and the SDKs expose more notification options.
+- A privacy page, a real 404 page and `/llms.txt`.
+
+### Changed
+
+- Smaller downloads: the server binary is about 136 KB smaller and the Android APK 42 KB smaller.
+- Android saves its Light, Dark or System choice on the server, so the web inbox and phone agree.
+
+### Fixed
+
+- About 50 fixes, mostly Android offline sync with several servers, ntfy publish and subscribe edge cases, desktop theme and update behavior, and web inbox accessibility. The full list is in CHANGELOG-archive.md.
+
 ## 0.1.0 - 2026-11-23
 
 ### Added

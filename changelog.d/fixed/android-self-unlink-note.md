@@ -1,1 +1,0 @@
-- Android: unlinking this phone from its own Settings no longer flashes "Token rejected" or the signed-out note while the request is in flight (#1007).

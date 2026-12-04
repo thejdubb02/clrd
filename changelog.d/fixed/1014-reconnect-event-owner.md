@@ -1,1 +1,0 @@
-- When an admin moves a token to another user while a browser is pairing back into its old row, the "reconnected" device event now reaches the new owner's devices instead of the old owner's.
