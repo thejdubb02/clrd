@@ -40,7 +40,7 @@ The web pictures are made by `web/e2e/screens.mjs` with `SET=readme` against the
 real server and fixed demo data, and the Android pictures are rendered on the JVM
 by `android/app/src/test/java/me/itsjustin/clrd/ScreensTest.kt`.
 
-> **Status: early, no tagged release yet.** The server, web inbox, Android app
+> **Status: early. First tagged release: [v0.2.0](https://github.com/thejdubb02/clrd/releases/tag/v0.2.0).** The server, web inbox, Android app
 > and SDKs have tests that run in CI, and so do the integration guides (see the
 > [integrations table](docs/integrations/README.md) for what each one runs). The Android app
 > is not in the main F-Droid catalog yet. It is available from [clrd's own F-Droid repo](android/README.md#install-from-the-clrd-f-droid-repo).
