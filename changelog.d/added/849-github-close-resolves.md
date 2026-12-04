@@ -1,1 +1,0 @@
-- GitHub issue hooks: closing on GitHub an issue that clrd opened can now clear its notification on every device. Off until set up: the hook shows a payload URL and secret for a signed GitHub repo webhook, also over the API and MCP (#849).

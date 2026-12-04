@@ -1,1 +1,0 @@
-- Android: a Clear, Ack or Snooze the server refuses because this device is not allowed to do it is now dropped, the card goes back to how the server has it, and the phone says so in plain words. Before, the refused action stayed stuck and held back every action queued after it (#996).
