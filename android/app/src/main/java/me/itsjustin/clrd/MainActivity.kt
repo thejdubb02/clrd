@@ -110,6 +110,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -125,6 +126,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -2340,7 +2343,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().clickable { picking = t }.padding(vertical = 8.dp),
                     ) {
-                        Icon(androidx.compose.ui.res.painterResource(StatusIcons.drawable(cur)), contentDescription = null, tint = b.ink, modifier = Modifier.size(20.dp))
+                        StatusIconGlyph(cur, b.ink)
                         Spacer(Modifier.width(12.dp))
                         Text(t, color = b.ink, modifier = Modifier.weight(1f))
                         Text(stringResource(StatusIcons.label(cur)), style = Mono, color = b.slate)
@@ -2368,7 +2371,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                                     ) {
                                         RadioButton(selected = name == cur, onClick = null)
                                         Spacer(Modifier.width(8.dp))
-                                        Icon(androidx.compose.ui.res.painterResource(StatusIcons.drawable(name)), contentDescription = null, tint = b.ink, modifier = Modifier.size(20.dp))
+                                        StatusIconGlyph(name, b.ink)
                                         Spacer(Modifier.width(12.dp))
                                         Text(stringResource(StatusIcons.label(name)), color = b.ink)
                                     }
@@ -2461,6 +2464,21 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
         TextButton(onClick = { runCatching { uri.openUri("$REPO/issues") } }) { Text(stringResource(R.string.report_problem), color = b.ink) }
         Text(stringResource(R.string.about, BuildConfig.VERSION_NAME), style = Mono, color = b.slate)
     }
+}
+
+/** Draws a monochrome status icon drawable via the framework VectorDrawable, avoiding Compose's XML vector parser in the APK. */
+@Composable
+private fun StatusIconGlyph(name: String?, tint: Color, modifier: Modifier = Modifier.size(20.dp)) {
+    val ctx = LocalContext.current
+    val id = StatusIcons.drawable(name)
+    val argb = tint.toArgb()
+    val drawable = remember(ctx, id, argb) { ctx.getDrawable(id)?.mutate()?.apply { setTint(argb) } }
+    Box(modifier.drawBehind {
+        drawable?.let {
+            it.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+            it.draw(drawContext.canvas.nativeCanvas)
+        }
+    })
 }
 
 internal const val REPO = "https://github.com/thejdubb02/clrd"

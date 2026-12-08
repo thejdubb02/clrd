@@ -66,7 +66,15 @@ android {
     }
 
     packaging {
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "/kotlin/**/*.kotlin_builtins",
+                "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
+            )
+        }
         // Compressed native libraries: no 16 KB page padding in the APK, so a few bytes of code never cost a whole page.
         jniLibs { useLegacyPackaging = true }
     }
