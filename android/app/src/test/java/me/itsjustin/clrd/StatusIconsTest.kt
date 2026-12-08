@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -68,9 +69,12 @@ class StatusIconsTest {
 
     @Test fun trayUsesTopicStatusIconForRowsAndSummariesAndRedrawsOnChange() {
         app.stack = true
-        val rows = listOf(row("a", "infra"), row("b", "infra"), row("c", "other"))
+        val rows = listOf(row("a", "infra"), row("b", "infra"), row("c", "other"), row("d", "mail"), row("e", "mail"))
         onIo { app.db.dao().applyAll(rows, 1) }
         app.tray.reconcile(rows, emptySet())
+        val mailSummaryBefore = shadowOf(nm).getNotification(Tray.GROUP + "mail", Tray.SUMMARY_ID)
+        assertNotNull(mailSummaryBefore)
+
         onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{"infra":"server","bad":"nope"}}""")) }
         // Wait for the refresh queued by saveSettings to finish.
         onIo {}
@@ -79,41 +83,59 @@ class StatusIconsTest {
         assertEquals(R.drawable.ic_stat_server, shadowOf(nm).getNotification("a", 0).smallIcon.resId)
         assertEquals(R.drawable.ic_stat_server, shadowOf(nm).getNotification(Tray.GROUP + "infra", Tray.SUMMARY_ID).smallIcon.resId)
         assertEquals(R.drawable.ic_stat_clrd, shadowOf(nm).getNotification("c", 0).smallIcon.resId)
+        assertSame("unrelated stacked summary must not be reposted", mailSummaryBefore, shadowOf(nm).getNotification(Tray.GROUP + "mail", Tray.SUMMARY_ID))
 
         // Updating or clearing topic_status_icons redraws the already-shown tray notifications.
         onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{"infra":"alert"}}""")) }
         onIo {}
         assertEquals(R.drawable.ic_stat_alert, shadowOf(nm).getNotification("a", 0).smallIcon.resId)
         assertEquals(R.drawable.ic_stat_alert, shadowOf(nm).getNotification(Tray.GROUP + "infra", Tray.SUMMARY_ID).smallIcon.resId)
+        assertSame("unrelated stacked summary must not be reposted on update", mailSummaryBefore, shadowOf(nm).getNotification(Tray.GROUP + "mail", Tray.SUMMARY_ID))
 
         onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{}}""")) }
         onIo {}
         assertEquals(emptyMap<String, String>(), app.topicStatusIcons.value)
         assertEquals(R.drawable.ic_stat_clrd, shadowOf(nm).getNotification("a", 0).smallIcon.resId)
+        assertSame("unrelated stacked summary must not be reposted on clear", mailSummaryBefore, shadowOf(nm).getNotification(Tray.GROUP + "mail", Tray.SUMMARY_ID))
     }
 
     @Test fun iconChangeKeepsUnrelatedVisibleNotificationsPastRebuildCutoff() {
         app.stack = false
+        val iconFetches = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.bare == "/icon.png" -> {
+                    iconFetches += request.bare
+                    MockResponse().setResponseCode(200)
+                }
+                request.method == "PUT" && request.bare == "/api/v1/topics/infra" ->
+                    MockResponse().setBody("""{"topic":"infra","status_icon":"alert"}""")
+                else -> MockResponse().setBody("{}")
+            }
+        }
         val others = (0 until 40).map { i -> row("o$i", "other", createdAt = (i + 1).toLong()) }
         val infra = row("i1", "infra", createdAt = 100L)
         val all = others + infra
-        onIo { app.db.dao().applyAll(all, 1) }
+        // Post all 41 visible rows, then store an uncached large icon on "infra" in Room to simulate cache eviction.
         all.forEach { app.tray.apply(TrayStep.Show(it, silent = true)) }
+        onIo { app.db.dao().applyAll(others + infra.copy(icon = server.url("/icon.png").toString()), 1) }
         assertEquals(41, nm.activeNotifications.count { it.id == 0 })
         assertNotNull(shadowOf(nm).getNotification("o0", 0))
 
-        // Settings push changes only "infra": the oldest unrelated notification past the 40-row cap stays visible.
+        // Settings push changes only "infra": even with a cache miss on its large icon, no refetch/redraw happens and all 41 stay visible.
         onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{"infra":"server"}}""")) }
         onIo {}
         assertEquals(R.drawable.ic_stat_server, shadowOf(nm).getNotification("i1", 0).smallIcon.resId)
+        assertEquals(emptyList<String>(), iconFetches)
         assertEquals(41, nm.activeNotifications.count { it.id == 0 })
         assertNotNull("oldest unrelated notification must stay visible", shadowOf(nm).getNotification("o0", 0))
         assertEquals(R.drawable.ic_stat_clrd, shadowOf(nm).getNotification("o0", 0).smallIcon.resId)
 
-        // Local picker save also refreshes only "infra" without cancelling unrelated rows.
-        server.enqueue(MockResponse().setBody("""{"topic":"infra","status_icon":"alert"}"""))
+        // Local picker save also updates the small icon in place without fetching images or cancelling unrelated rows.
         assertNull(onIo { app.saveTopicStatusIcon("infra", "alert") })
+        onIo {}
         assertEquals(R.drawable.ic_stat_alert, shadowOf(nm).getNotification("i1", 0).smallIcon.resId)
+        assertEquals(emptyList<String>(), iconFetches)
         assertEquals(41, nm.activeNotifications.count { it.id == 0 })
         assertNotNull("oldest unrelated notification must stay visible after picker save", shadowOf(nm).getNotification("o0", 0))
     }

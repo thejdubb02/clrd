@@ -268,23 +268,36 @@ class Tray(private val ctx: Context, private val acct: Account) {
     }
 
     /**
-     * Quietly refreshes only the currently displayed notifications and summaries belonging to [topics]
-     * (e.g. after a per-topic status bar icon change, #1056), leaving every other visible notification untouched.
+     * Quietly updates the small icon on currently displayed notifications and summaries belonging to [topics]
+     * (e.g. after a per-topic status bar icon change, #1056), without reposting unrelated notifications or
+     * summaries and without re-entering the image-loading or full-reconcile paths.
      */
     fun refreshTopics(topics: Set<String>, lookup: (String) -> Notif?) {
         if (topics.isEmpty()) return
-        val active = nm.activeNotifications
-        var changed = false
-        for (sbn in active) {
-            if (sbn.id != 0 || !owns(sbn.tag, tagPrefix)) continue
-            val n = lookup(sbn.tag.removePrefix(tagPrefix)) ?: continue
-            if (n.topic in topics) {
-                post(n, silent = true)
-                changed = true
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        for (sbn in nm.activeNotifications) {
+            when {
+                sbn.id == 0 && owns(sbn.tag, tagPrefix) -> {
+                    val n = lookup(sbn.tag.removePrefix(tagPrefix)) ?: continue
+                    if (n.topic !in topics) continue
+                    val updated = android.app.Notification.Builder.recoverBuilder(ctx, sbn.notification)
+                        .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[n.topic]))
+                        .setOnlyAlertOnce(true)
+                        .build()
+                    nm.notify(sbn.tag, 0, updated)
+                }
+                sbn.id == SUMMARY_ID && owns(sbn.tag, group) -> {
+                    val topic = sbn.tag.removePrefix(group)
+                    if (topic !in topics) continue
+                    val updated = android.app.Notification.Builder.recoverBuilder(ctx, sbn.notification)
+                        .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[topic]))
+                        .build()
+                    nm.notify(sbn.tag, SUMMARY_ID, updated)
+                }
             }
         }
-        val hasSummary = active.any { it.id == SUMMARY_ID && owns(it.tag, group) && it.tag.removePrefix(group) in topics }
-        if (changed || hasSummary) summaries()
     }
 
     /** Takes every entry of this account out of the tray, for a removed server. Writes nothing: its files are going. */
