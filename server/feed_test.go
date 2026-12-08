@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type atomFeedXML struct {
@@ -90,6 +91,7 @@ func TestNtfyAtomFeed(t *testing.T) {
 	}); code != 200 {
 		t.Fatalf("publish 1: %d %s", code, body)
 	}
+	time.Sleep(2 * time.Millisecond)
 	if code, body := raw(t, "POST", ts.URL+"/alerts", admin, "First line title\nSecond line body", nil); code != 200 {
 		t.Fatalf("publish 2: %d %s", code, body)
 	}
@@ -136,7 +138,7 @@ func TestNtfyAtomFeed(t *testing.T) {
 	if feed.Author != "clrd" || feed.Generator != "clrd" {
 		t.Fatalf("author=%q generator=%q", feed.Author, feed.Generator)
 	}
-	// Delayed notification is excluded by default; 2 alerts should appear newest first.
+	// Delayed notification is excluded while pending; 2 alerts should appear newest first.
 	if len(feed.Entries) != 2 {
 		t.Fatalf("got %d entries, want 2: %+v", len(feed.Entries), feed.Entries)
 	}
@@ -173,13 +175,6 @@ func TestNtfyAtomFeed(t *testing.T) {
 		t.Fatalf("entry 1 categories = %+v", e1.Categories)
 	}
 
-	// ?scheduled=1 includes the delayed notification.
-	if code, body := raw(t, "GET", ts.URL+"/alerts/atom?scheduled=1&token="+readAlerts, "", "", nil); code != 200 {
-		t.Fatalf("scheduled=1: %d %s", code, body)
-	} else if f := parseAtom(t, body); len(f.Entries) != 3 {
-		t.Fatalf("scheduled=1 got %d entries, want 3", len(f.Entries))
-	}
-
 	// ?limit=1 returns only the newest entry; invalid limit returns 400.
 	if code, body := raw(t, "GET", ts.URL+"/alerts/atom?limit=1&token="+readAlerts, "", "", nil); code != 200 {
 		t.Fatalf("limit=1: %d %s", code, body)
@@ -189,24 +184,9 @@ func TestNtfyAtomFeed(t *testing.T) {
 	if code, _ := raw(t, "GET", ts.URL+"/alerts/atom?limit=0&token="+readAlerts, "", "", nil); code != 400 {
 		t.Fatalf("limit=0: got %d, want 400", code)
 	}
-	if code, _ := raw(t, "GET", ts.URL+"/alerts/atom?state=bogus&token="+readAlerts, "", "", nil); code != 400 {
-		t.Fatalf("state=bogus: got %d, want 400", code)
-	}
-
-	// Dismiss one notification: default state=all still includes it, state=active excludes it.
-	firstID := strings.TrimPrefix(feed.Entries[0].ID, ts.URL+"/api/v1/notifications/")
-	if code, body := raw(t, "POST", ts.URL+"/api/v1/notifications/"+firstID+"/dismiss", admin, "", nil); code != 200 {
-		t.Fatalf("dismiss: %d %s", code, body)
-	}
-	if code, body := raw(t, "GET", ts.URL+"/alerts/atom?token="+readAlerts, "", "", nil); code != 200 {
-		t.Fatalf("default after dismiss: %d", code)
-	} else if f := parseAtom(t, body); len(f.Entries) != 2 {
-		t.Fatalf("default after dismiss: got %d entries, want 2", len(f.Entries))
-	}
-	if code, body := raw(t, "GET", ts.URL+"/alerts/atom?state=active&token="+readAlerts, "", "", nil); code != 200 {
-		t.Fatalf("state=active: %d", code)
-	} else if f := parseAtom(t, body); len(f.Entries) != 1 {
-		t.Fatalf("state=active: got %d entries, want 1", len(f.Entries))
+	// Multi-topic paths are rejected: one topic per feed.
+	if code, _ := raw(t, "GET", ts.URL+"/alerts,deploys/atom?token="+admin, "", "", nil); code != 400 {
+		t.Fatalf("multi-topic: got %d, want 400", code)
 	}
 
 	// Auth checks: Bearer, Basic, ?auth=, wrong ?token=, publish-only, wrong topic, no creds.
@@ -234,24 +214,95 @@ func TestNtfyAtomFeed(t *testing.T) {
 		t.Fatalf("wrong topic: got %d, want 403", code)
 	}
 
-	// Multi-topic feed and deduplication.
-	if code, body := raw(t, "GET", ts.URL+"/alerts,deploys,alerts/atom?token="+admin, "", "", nil); code != 200 {
-		t.Fatalf("multi-topic: %d %s", code, body)
-	} else {
-		mf := parseAtom(t, body)
-		if mf.Title != "clrd: alerts, deploys" || len(mf.Entries) != 3 {
-			t.Fatalf("multi-topic feed: title=%q entries=%d", mf.Title, len(mf.Entries))
-		}
-	}
-
 	// Cross-origin request is refused by ntfyCORS.
 	if code, _ := raw(t, "GET", ts.URL+"/alerts/atom?token="+readAlerts, "", "", map[string]string{"Origin": "https://evil.example"}); code != 403 {
 		t.Fatalf("cross-origin: got %d, want 403", code)
 	}
 }
 
-func TestNtfyAtomAnonymousAndBadToken(t *testing.T) {
+// A delayed message scheduled before newer publishes must rank at the top once
+// it wakes, even when limit=1.
+func TestNtfyAtomDelayedAppearsAfterWake(t *testing.T) {
 	s, ts, admin := newTest(t)
+	ctx := context.Background()
+
+	if code, body := raw(t, "POST", ts.URL+"/alerts", admin, "Scheduled body", map[string]string{
+		"Title": "Scheduled alert",
+		"Delay": "2h",
+	}); code != 200 {
+		t.Fatalf("publish delayed: %d %s", code, body)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if code, body := raw(t, "POST", ts.URL+"/alerts", admin, "Newer body", map[string]string{
+		"Title": "Newer alert",
+	}); code != 200 {
+		t.Fatalf("publish newer: %d %s", code, body)
+	}
+
+	// While pending, only the newer alert is visible.
+	code, body := raw(t, "GET", ts.URL+"/alerts/atom?limit=1&token="+admin, "", "", nil)
+	if code != 200 {
+		t.Fatalf("before wake: %d %s", code, body)
+	}
+	if f := parseAtom(t, body); len(f.Entries) != 1 || f.Entries[0].Title != "Newer alert" {
+		t.Fatalf("before wake entries = %+v", f.Entries)
+	}
+
+	// Wake the delayed message after the newer publish and verify it ranks first.
+	time.Sleep(2 * time.Millisecond)
+	if _, err := s.db.ExecContext(ctx, `UPDATE notifications SET snooze_until = ? WHERE title = 'Scheduled alert'`, ms(time.Now().Add(-time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.wakeSnoozed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	code, body = raw(t, "GET", ts.URL+"/alerts/atom?limit=1&token="+admin, "", "", nil)
+	if code != 200 {
+		t.Fatalf("after wake: %d %s", code, body)
+	}
+	if f := parseAtom(t, body); len(f.Entries) != 1 || f.Entries[0].Title != "Scheduled alert" {
+		t.Fatalf("after wake limit=1 entries = %+v", f.Entries)
+	}
+}
+
+// Unsafe or malformed click URLs are omitted while keeping the entry in the feed.
+func TestNtfyAtomUnsafeClickOmitted(t *testing.T) {
+	_, ts, admin := newTest(t)
+
+	for _, tc := range []struct {
+		title string
+		click string
+	}{
+		{"JS link", "javascript:alert(1)"},
+		{"Bad port", "https://example.com:99999/path"},
+	} {
+		if code, body := raw(t, "POST", ts.URL+"/alerts", admin, "Body for "+tc.title, map[string]string{
+			"Title": tc.title,
+			"Click": tc.click,
+		}); code != 200 {
+			t.Fatalf("publish %s: %d %s", tc.title, code, body)
+		}
+	}
+
+	code, body := raw(t, "GET", ts.URL+"/alerts/atom?token="+admin, "", "", nil)
+	if code != 200 {
+		t.Fatalf("feed: %d %s", code, body)
+	}
+	feed := parseAtom(t, body)
+	if len(feed.Entries) != 2 {
+		t.Fatalf("got %d entries, want 2: %+v", len(feed.Entries), feed.Entries)
+	}
+	for _, e := range feed.Entries {
+		for _, l := range e.Links {
+			if l.Rel == "alternate" {
+				t.Fatalf("unsafe click link emitted on %q: %+v", e.Title, l)
+			}
+		}
+	}
+}
+
+func TestNtfyAtomAnonymousAndBadToken(t *testing.T) {
+	_, ts, admin := newTest(t)
 
 	// Enable anonymous read on "public".
 	if code, body := raw(t, "PUT", ts.URL+"/api/v1/ntfy/anonymous", admin, `{"grants":[{"topic":"public","scopes":["read"]}]}`, nil); code != 200 {
@@ -275,5 +326,4 @@ func TestNtfyAtomAnonymousAndBadToken(t *testing.T) {
 	if code, _ := raw(t, "GET", ts.URL+"/public/atom?token=clrd_notavalidtoken000000000000000", "", "", nil); code != 401 {
 		t.Fatalf("bad ?token= with anon enabled: got %d, want 401", code)
 	}
-	_ = s
 }

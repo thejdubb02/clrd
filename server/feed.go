@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"cmp"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,80 +28,41 @@ func (s *Server) feedAuth(r *http.Request) *Token {
 	return s.ntfyAuth(r)
 }
 
-// ntfyAtom serves GET /{topics}/atom as a read-only Atom 1.0 feed (RFC 4287).
+// ntfyAtom serves GET /{topic}/atom as a read-only Atom 1.0 feed (RFC 4287).
 func (s *Server) ntfyAtom(w http.ResponseWriter, r *http.Request) error {
 	tok := s.feedAuth(r)
-	topics := splitList(r.PathValue("topics"))
-	if len(topics) == 0 {
-		return errf(400, "bad_request", "no topic given")
+	topic := r.PathValue("topic")
+	if err := validTopic(topic); err != nil {
+		return err
 	}
-	seen := make(map[string]bool)
-	distinct := topics[:0]
-	for _, t := range topics {
-		if seen[t] {
-			continue
-		}
-		if err := validTopic(t); err != nil {
-			return err
-		}
-		if err := tok.need(ScopeRead, t); err != nil {
-			return err
-		}
-		seen[t] = true
-		distinct = append(distinct, t)
-		if len(distinct) > ntfySubscribeTopicLimit {
-			return errf(400, "bad_request", "a feed can have at most %d topics", ntfySubscribeTopicLimit)
-		}
+	if err := tok.need(ScopeRead, topic); err != nil {
+		return err
 	}
-	topics = distinct
 
-	q := r.URL.Query()
 	limit := atomDefaultLimit
-	if v := q.Get("limit"); v != "" {
+	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
 			return errf(400, "bad_request", "invalid limit %q", v)
 		}
-		limit = n
-	}
-	state := cmp.Or(q.Get("state"), "all")
-	var sched bool
-	if b := ntfyMarkdown(param(r, "X-Scheduled", "Scheduled", "Sched")); b != nil {
-		sched = *b
+		limit = min(n, atomMaxLimit)
 	}
 
-	limit = min(limit, atomMaxLimit)
-	var ns []*Notification
-	cur := now()
-	before := ""
-	for len(ns) < limit {
-		batch, err := s.List(r.Context(), tok, ListQuery{
-			Topics: topics, State: state, Before: before, Limit: limit, All: true,
-		})
-		if err != nil {
-			return err
-		}
-		if len(batch) == 0 {
-			break
-		}
-		for _, n := range batch {
-			if !sched && state != Snoozed && n.State == Snoozed && n.SnoozeUntil != nil && n.SnoozeUntil.After(cur) {
-				continue
-			}
-			ns = append(ns, n)
-			if len(ns) == limit {
-				break
-			}
-		}
-		if len(batch) < limit {
-			break
-		}
-		before = batch[len(batch)-1].ID
+	ns, err := queryNotifications(s.db,
+		`SELECT `+notifCols+` FROM notifications
+		 WHERE topic = ?
+		   AND NOT (state = ? AND snooze_until IS NOT NULL AND snooze_until > ?)
+		   AND `+notHidden+`
+		 ORDER BY updated_at DESC, id DESC
+		 LIMIT ?`,
+		topic, Snoozed, ms(now()), tok.ID, limit)
+	if err != nil {
+		return err
 	}
+	forReader(tok, ns...)
 
 	base := s.baseFor(r)
-	joined := strings.Join(topics, ",")
-	feedURL := base + "/" + joined + "/atom"
+	feedURL := base + "/" + topic + "/atom"
 	updated := time.Unix(0, 0).UTC()
 	for _, n := range ns {
 		if n.UpdatedAt.After(updated) {
@@ -114,7 +74,7 @@ func (s *Server) ntfyAtom(w http.ResponseWriter, r *http.Request) error {
 	buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	buf.WriteString(`<feed xmlns="http://www.w3.org/2005/Atom">` + "\n")
 	writeXMLElem(&buf, "  ", "id", feedURL)
-	writeXMLElem(&buf, "  ", "title", "clrd: "+strings.Join(topics, ", "))
+	writeXMLElem(&buf, "  ", "title", "clrd: "+topic)
 	writeXMLElem(&buf, "  ", "updated", updated.Format(time.RFC3339))
 	buf.WriteString(`  <link href="`)
 	writeXMLEscape(&buf, feedURL)
@@ -136,7 +96,7 @@ func (s *Server) ntfyAtom(w http.ResponseWriter, r *http.Request) error {
 		buf.WriteString("    <author><name>")
 		writeXMLEscape(&buf, n.Topic)
 		buf.WriteString("</name></author>\n")
-		if n.Click != "" {
+		if isHTTPURL(n.Click) {
 			buf.WriteString(`    <link href="`)
 			writeXMLEscape(&buf, n.Click)
 			buf.WriteString(`" rel="alternate"/>` + "\n")
@@ -146,20 +106,22 @@ func (s *Server) ntfyAtom(w http.ResponseWriter, r *http.Request) error {
 			if strings.HasPrefix(u, "/") {
 				u = base + u
 			}
-			buf.WriteString(`    <link href="`)
-			writeXMLEscape(&buf, u)
-			buf.WriteString(`" rel="enclosure"`)
-			if a.Type != "" {
-				buf.WriteString(` type="`)
-				writeXMLEscape(&buf, a.Type)
-				buf.WriteByte('"')
+			if isHTTPURL(u) {
+				buf.WriteString(`    <link href="`)
+				writeXMLEscape(&buf, u)
+				buf.WriteString(`" rel="enclosure"`)
+				if a.Type != "" {
+					buf.WriteString(` type="`)
+					writeXMLEscape(&buf, a.Type)
+					buf.WriteByte('"')
+				}
+				if a.Size > 0 {
+					buf.WriteString(` length="`)
+					buf.WriteString(strconv.FormatInt(a.Size, 10))
+					buf.WriteByte('"')
+				}
+				buf.WriteString("/>\n")
 			}
-			if a.Size > 0 {
-				buf.WriteString(` length="`)
-				buf.WriteString(strconv.FormatInt(a.Size, 10))
-				buf.WriteByte('"')
-			}
-			buf.WriteString("/>\n")
 		}
 		writeXMLCategory(&buf, n.Topic)
 		for _, tag := range n.Tags {
@@ -180,6 +142,10 @@ func (s *Server) ntfyAtom(w http.ResponseWriter, r *http.Request) error {
 	w.WriteHeader(200)
 	_, _ = w.Write(buf.Bytes())
 	return nil
+}
+
+func isHTTPURL(v string) bool {
+	return v != "" && checkImageURL("link", v) == nil
 }
 
 func atomEntryTitle(title, msg, topic string) string {

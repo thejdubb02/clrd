@@ -4951,7 +4951,7 @@
     ]
    }
   },
-  "/{topics}/atom": {
+  "/{topic}/atom": {
    "get": {
     "summary": "Topic Atom feed (read-only)",
     "tags": [
@@ -4959,7 +4959,7 @@
     ],
     "responses": {
      "200": {
-      "description": "Atom 1.0 feed (RFC 4287) of recent notifications for the requested topic(s).",
+      "description": "Atom 1.0 feed (RFC 4287) of recent notifications for the requested topic.",
       "content": {
        "application/atom+xml": {
         "schema": {
@@ -4981,18 +4981,16 @@
     },
     "parameters": [
      {
-      "name": "topics",
+      "name": "topic",
       "in": "path",
       "required": true,
       "schema": {
        "type": "string"
       },
-      "description": "Up to 150 distinct comma-separated topic names."
+      "description": "Topic name."
      },
      {"name": "token", "in": "query", "description": "Read-only or topic-scoped API token in the URL for feed readers that cannot set Authorization headers. Header auth and ?auth= also work.", "schema": {"type": "string"}},
-     {"name": "limit", "in": "query", "description": "Maximum number of entries to return (default 50, max 500).", "schema": {"type": "integer"}},
-     {"name": "state", "in": "query", "description": "Filter by notification state: all (default), open, active, acknowledged, snoozed, dismissed or resolved.", "schema": {"type": "string"}},
-     {"name": "scheduled", "in": "query", "description": "1, yes or true includes future delayed or snoozed notifications (aliases sched and x-scheduled).", "schema": {"type": "string"}}
+     {"name": "limit", "in": "query", "description": "Maximum number of entries to return (default 50, max 500).", "schema": {"type": "integer"}}
     ]
    }
   },

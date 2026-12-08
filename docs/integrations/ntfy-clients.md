@@ -71,8 +71,8 @@ when an existing stream disconnects. A poll uses the request budget only.
 
 ## Atom feed
 
-Every topic also exposes a read-only Atom 1.0 feed at `GET /{topic}/atom` (or
-comma-separated topics `GET /{t1,t2}/atom`) for feed readers and dashboards:
+Every topic also exposes a read-only Atom 1.0 feed at `GET /{topic}/atom` for
+feed readers and dashboards:
 
 ```sh
 clrd token create --name rss --scope read --topics infra
@@ -81,9 +81,8 @@ curl "https://clrd.example.com/infra/atom?token=clrd_..."
 
 You can authenticate with `?token=clrd_...`, `?auth=...` (base64 Authorization
 header), `Authorization: Bearer` or Basic auth, or anonymous read access if
-enabled. Optional query parameters: `limit` (default 50, max 500), `state`
-(`all` by default, or `open`, `active`, `acknowledged`, `snoozed`, `dismissed`,
-`resolved`), and `scheduled=1` to include future delayed messages.
+enabled. Optional query parameter: `limit` (default 50, max 500). Pending
+delayed messages appear once delivered.
 
 ## Auto-resolve
 

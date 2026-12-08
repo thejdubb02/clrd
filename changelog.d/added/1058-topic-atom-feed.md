@@ -1,1 +1,1 @@
-- Read-only Atom 1.0 feed per topic at `GET /{topics}/atom`, supporting `?token=` URL authentication for feed readers and dashboards alongside standard header and `?auth=` credentials.
+- Read-only Atom 1.0 feed per topic at `GET /{topic}/atom`, supporting `?token=` URL authentication for feed readers and dashboards alongside standard header and `?auth=` credentials.
