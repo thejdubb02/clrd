@@ -145,7 +145,28 @@ func (s *Server) ntfyAtom(w http.ResponseWriter, r *http.Request) error {
 }
 
 func isHTTPURL(v string) bool {
-	return v != "" && checkImageURL("link", v) == nil
+	if v == "" || !utf8.ValidString(v) || checkImageURL("link", v) != nil {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c <= 0x20 || c == 0x7f {
+			return false
+		}
+		switch c {
+		case '<', '>', '"', '{', '}', '|', '\\', '^', '`':
+			return false
+		case '%':
+			if i+2 >= len(v) || !isHex(v[i+1]) || !isHex(v[i+2]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isHex(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 func atomEntryTitle(title, msg, topic string) string {

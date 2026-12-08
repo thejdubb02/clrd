@@ -269,13 +269,16 @@ func TestNtfyAtomDelayedAppearsAfterWake(t *testing.T) {
 func TestNtfyAtomUnsafeClickOmitted(t *testing.T) {
 	_, ts, admin := newTest(t)
 
-	for _, tc := range []struct {
+	cases := []struct {
 		title string
 		click string
 	}{
 		{"JS link", "javascript:alert(1)"},
 		{"Bad port", "https://example.com:99999/path"},
-	} {
+		{"Space in path", "https://example.com/Quarterly Report.pdf"},
+		{"Bad query escape", "https://example.com/path?q=%ZZ"},
+	}
+	for _, tc := range cases {
 		if code, body := raw(t, "POST", ts.URL+"/alerts", admin, "Body for "+tc.title, map[string]string{
 			"Title": tc.title,
 			"Click": tc.click,
@@ -289,8 +292,8 @@ func TestNtfyAtomUnsafeClickOmitted(t *testing.T) {
 		t.Fatalf("feed: %d %s", code, body)
 	}
 	feed := parseAtom(t, body)
-	if len(feed.Entries) != 2 {
-		t.Fatalf("got %d entries, want 2: %+v", len(feed.Entries), feed.Entries)
+	if len(feed.Entries) != len(cases) {
+		t.Fatalf("got %d entries, want %d: %+v", len(feed.Entries), len(cases), feed.Entries)
 	}
 	for _, e := range feed.Entries {
 		for _, l := range e.Links {
