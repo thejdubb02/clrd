@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1139,5 +1140,64 @@ func TestNotificationLink(t *testing.T) {
 		if res.StatusCode != 404 || strings.Contains(string(b), "disk full") || !strings.Contains(string(b), "This notification is gone") {
 			t.Errorf("%s by a work-only token: %d, want the not found page", u, res.StatusCode)
 		}
+	}
+}
+
+// Issue #1054: a browser behind a listed login proxy signs into the web inbox
+// from the configured header with no second login, scoped to that user's grants.
+func TestWebProxyAuth(t *testing.T) {
+	s, err := server.New(server.Options{
+		DB:              filepath.Join(t.TempDir(), "clrd.db"),
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ProxyAuthHeader: "Remote-User",
+		TrustedProxies:  []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	mountWeb(s, "", false)
+	ts := httptest.NewServer(s)
+	t.Cleanup(ts.Close)
+
+	_, admin, err := s.CreateToken(context.Background(), "admin", "allowed", []string{"admin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(t, ts, admin, "home", "front door")
+	publish(t, ts, admin, "secret", "vault code")
+
+	// Create user alice with read access to "home" only.
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/users", strings.NewReader(`{"name":"alice","grants":[{"topic":"home","scopes":["read"]}]}`))
+	req.Header.Set("Authorization", "Bearer "+admin)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("create user alice: %v %v", res, err)
+	}
+	res.Body.Close()
+
+	// Without the header, /app shows the sign-in form (401).
+	code, body, _ := fetch(t, http.DefaultClient, ts.URL+"/app")
+	if code != 401 || strings.Contains(body, "front door") {
+		t.Fatalf("/app without header: %d, want 401", code)
+	}
+
+	// With Remote-User: alice from the listed proxy, /app renders her inbox directly.
+	req, _ = http.NewRequest("GET", ts.URL+"/app", nil)
+	req.Header.Set("Remote-User", "alice")
+	code, body, _ = send(t, http.DefaultClient, req)
+	if code != 200 || !strings.Contains(body, "front door") || strings.Contains(body, "vault code") || !strings.Contains(body, `data-me="alice"`) {
+		t.Fatalf("/app with Remote-User: got %d, want 200 with alice's home notification only", code)
+	}
+
+	// Alice can dismiss her notification directly through the API with no login cookie.
+	list, _ := s.List(context.Background(), mustTok(t, s, admin), server.ListQuery{State: "active", Topics: []string{"home"}})
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/notifications/"+list[0].ID+"/dismiss", nil)
+	req.Header.Set("Remote-User", "alice")
+	req.Header.Set("Origin", ts.URL)
+	code, body, _ = send(t, http.DefaultClient, req)
+	if code != 200 || !strings.Contains(body, `"state":"dismissed"`) || !strings.Contains(body, `"state_by":"alice"`) {
+		t.Fatalf("dismiss via proxy header: %d %s", code, body)
 	}
 }

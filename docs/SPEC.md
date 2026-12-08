@@ -761,6 +761,18 @@ scheme.
   while it is still starting is never missed.
   A device whose user cannot be read is refused (401), never let through.
   These are separate from the ntfy password users below.
+- **Trusted proxy header (#1054):** off by default. Set
+  `CLRD_PROXY_AUTH_HEADER` (for example `Remote-User`) together with
+  `CLRD_TRUSTED_PROXIES` so a login proxy (Authelia, Authentik, Tinyauth) can
+  sign a browser into the web inbox and native API without a second login. The
+  header is ignored unless the peer matches an explicitly listed entry in
+  `CLRD_TRUSTED_PROXIES` (an empty list never trusts loopback or private peers)
+  and appears once. The value matches a `person` user in `people` by exact name
+  (never an `agent`), minting or reusing a `proxy-<user_id>` token with `read`
+  and `publish` scopes, `approve` starting `denied`, and access governed by the
+  user's grants on every request (never `admin`). Explicit `Authorization`
+  headers take precedence (an invalid one never falls back), cross-origin
+  writes are blocked by `sameOrigin`, and ntfy routes never accept the header.
 - Bootstrap: first start with no users prints a one-time admin setup URL to the log.
   `clrd token create --name pixel-9 --scope read,publish` on the CLI.
 - Basic auth (`user:token`) and `?auth=` query param accepted for ntfy-client compatibility.
@@ -1545,7 +1557,11 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   only peers whose rightmost `X-Forwarded-For` hop is taken as the client
   address, and whose `X-Forwarded-Proto` sets the scheme of links built from
   the request when `CLRD_BASE_URL` is unset. Unset, any loopback or
-  private-network peer is trusted.
+  private-network peer is trusted for those two headers.
+  `CLRD_PROXY_AUTH_HEADER` (unset; off): HTTP header name (for example
+  `Remote-User`) accepted from listed `CLRD_TRUSTED_PROXIES` peers to sign in
+  an existing person user on the web inbox and native API (section 4). Requires
+  `CLRD_TRUSTED_PROXIES` to be set.
   `CLRD_HOOK_ALLOW` (`on`; `off` locks the webhook allow list of section 5
   empty, whatever is saved, and no token can change it).
   `CLRD_METRICS` (`off`; `on` turns on `GET /metrics` in Prometheus text

@@ -416,7 +416,7 @@ func (s *Server) RotateToken(ctx context.Context, tok *Token, id string) (string
 	var gone []string
 	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		res, err := tx.ExecContext(ctx, `UPDATE tokens SET hash = ? WHERE id = ? AND config = 0 AND NOT `+anonymousWhere+`
-		  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
+		  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
 		  AND id NOT IN (SELECT token_id FROM users)`, hashToken(raw), id)
 		if err == nil {
 			err = tokenMiss(ctx, tx, res, id, "only a typed-in token is rotated: make a new Gotify or Pushover key, an ntfy password or a CLRD_CONFIG entry instead")
@@ -580,13 +580,65 @@ func (s *Server) Authenticate(r *http.Request) *Token {
 
 func (s *Server) auth(r *http.Request, cookie bool) *Token {
 	raw, fromCookie := rawToken(r, cookie)
-	if raw == "" {
+	if raw != "" {
+		if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
+			return nil
+		}
+		if tok := s.lookupToken(r.Context(), raw); tok != nil || !fromCookie {
+			return tok
+		}
+	}
+	if cookie && authHeader(r) == "" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
+			return nil
+		}
+		return s.proxyAuth(r)
+	}
+	return nil
+}
+
+// proxyAuth authenticates a request from an explicitly listed trusted proxy
+// using the configured ProxyAuthHeader (issue #1054). Off when ProxyAuthHeader
+// or TrustedProxies is empty. Matches an existing person user by exact name.
+func (s *Server) proxyAuth(r *http.Request) *Token {
+	if s.opt.ProxyAuthHeader == "" || len(s.opt.TrustedProxies) == 0 {
 		return nil
 	}
-	if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
+	if !isListedProxy(r.RemoteAddr, s.opt.TrustedProxies) {
 		return nil
 	}
-	return s.lookupToken(r.Context(), raw)
+	vals := r.Header.Values(s.opt.ProxyAuthHeader)
+	if len(vals) != 1 {
+		return nil
+	}
+	name := strings.TrimSpace(vals[0])
+	if name == "" {
+		return nil
+	}
+	return s.proxyUserToken(r.Context(), name)
+}
+
+// proxyUserToken returns the per-user proxy token for person name, creating
+// its row in tokens on first use. Its hash is never a valid Bearer/cookie hash,
+// its scopes are read,publish (never admin), approve starts denied, and its
+// topic access follows people.grants on every request via tokenWhere/withUser.
+func (s *Server) proxyUserToken(ctx context.Context, name string) *Token {
+	var uid, uname string
+	err := s.db.QueryRowContext(ctx, `SELECT id, name FROM people WHERE name = ? AND kind = 'person'`, name).Scan(&uid, &uname)
+	if err != nil {
+		return nil
+	}
+	id := "proxy-" + uid
+	if t := s.tokenWhere(ctx, `id = ?`, id); t != nil {
+		return t
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO tokens (id, name, hash, scopes, topics, grants, created_at, approve, user_id)
+	  VALUES (?,?,?,?,?,?,?,?,?)`,
+		id, uname, "proxy:"+uid, ScopeRead+","+ScopePublish, "", "", ms(now()), ApproveDenied, uid); err != nil {
+		s.log.Warn("create proxy token", "user", uname, "err", err)
+		return nil
+	}
+	return s.tokenWhere(ctx, `id = ?`, id)
 }
 
 // sameOrigin: SameSite=Lax already blocks cross-site cookie POSTs; this also
