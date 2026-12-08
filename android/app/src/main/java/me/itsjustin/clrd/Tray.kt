@@ -267,6 +267,26 @@ class Tray(private val ctx: Context, private val acct: Account) {
         summaries()
     }
 
+    /**
+     * Quietly refreshes only the currently displayed notifications and summaries belonging to [topics]
+     * (e.g. after a per-topic status bar icon change, #1056), leaving every other visible notification untouched.
+     */
+    fun refreshTopics(topics: Set<String>, lookup: (String) -> Notif?) {
+        if (topics.isEmpty()) return
+        val active = nm.activeNotifications
+        var changed = false
+        for (sbn in active) {
+            if (sbn.id != 0 || !owns(sbn.tag, tagPrefix)) continue
+            val n = lookup(sbn.tag.removePrefix(tagPrefix)) ?: continue
+            if (n.topic in topics) {
+                post(n, silent = true)
+                changed = true
+            }
+        }
+        val hasSummary = active.any { it.id == SUMMARY_ID && owns(it.tag, group) && it.tag.removePrefix(group) in topics }
+        if (changed || hasSummary) summaries()
+    }
+
     /** Takes every entry of this account out of the tray, for a removed server. Writes nothing: its files are going. */
     fun clear() {
         nm.activeNotifications.filter { (it.id == 0 && owns(it.tag, tagPrefix)) || (it.id == SUMMARY_ID && owns(it.tag, group)) }.forEach { nm.cancel(it.tag, it.id) }

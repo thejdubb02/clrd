@@ -2,27 +2,38 @@ package me.itsjustin.clrd
 
 import android.Manifest
 import android.app.NotificationManager
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 /** #1056: per-topic monochrome status bar icons on Android, synced through settings and settable via API. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class StatusIconsTest {
+    @get:Rule val rule = createComposeRule()
     private val app = ApplicationProvider.getApplicationContext<App>()
     private val nm = app.getSystemService(NotificationManager::class.java)
     private val server = MockWebServer()
@@ -41,8 +52,8 @@ class StatusIconsTest {
     }
 
     private fun <T> onIo(f: () -> T): T = app.io.submit(f).get(30, TimeUnit.SECONDS)
-    private fun row(id: String, topic: String) =
-        Notif(id, topic, "T", "m", 3, "", null, "[]", Notif.ACTIVE, null, null, 1, System.currentTimeMillis(), 1)
+    private fun row(id: String, topic: String, createdAt: Long = 1L) =
+        Notif(id, topic, "T", "m", 3, "", null, "[]", Notif.ACTIVE, null, null, createdAt, System.currentTimeMillis(), 1)
 
     @Test fun everyBuiltInNameHasItsOwnDrawableAndUnknownFallsBack() {
         val drawables = StatusIcons.NAMES.map(StatusIcons::drawable)
@@ -59,8 +70,9 @@ class StatusIconsTest {
         app.stack = true
         val rows = listOf(row("a", "infra"), row("b", "infra"), row("c", "other"))
         onIo { app.db.dao().applyAll(rows, 1) }
+        app.tray.reconcile(rows, emptySet())
         onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{"infra":"server","bad":"nope"}}""")) }
-        // Wait for the reconcile queued by saveSettings to finish.
+        // Wait for the refresh queued by saveSettings to finish.
         onIo {}
 
         assertEquals(mapOf("infra" to "server"), app.topicStatusIcons.value)
@@ -78,6 +90,57 @@ class StatusIconsTest {
         onIo {}
         assertEquals(emptyMap<String, String>(), app.topicStatusIcons.value)
         assertEquals(R.drawable.ic_stat_clrd, shadowOf(nm).getNotification("a", 0).smallIcon.resId)
+    }
+
+    @Test fun iconChangeKeepsUnrelatedVisibleNotificationsPastRebuildCutoff() {
+        app.stack = false
+        val others = (0 until 40).map { i -> row("o$i", "other", createdAt = (i + 1).toLong()) }
+        val infra = row("i1", "infra", createdAt = 100L)
+        val all = others + infra
+        onIo { app.db.dao().applyAll(all, 1) }
+        all.forEach { app.tray.apply(TrayStep.Show(it, silent = true)) }
+        assertEquals(41, nm.activeNotifications.count { it.id == 0 })
+        assertNotNull(shadowOf(nm).getNotification("o0", 0))
+
+        // Settings push changes only "infra": the oldest unrelated notification past the 40-row cap stays visible.
+        onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{"infra":"server"}}""")) }
+        onIo {}
+        assertEquals(R.drawable.ic_stat_server, shadowOf(nm).getNotification("i1", 0).smallIcon.resId)
+        assertEquals(41, nm.activeNotifications.count { it.id == 0 })
+        assertNotNull("oldest unrelated notification must stay visible", shadowOf(nm).getNotification("o0", 0))
+        assertEquals(R.drawable.ic_stat_clrd, shadowOf(nm).getNotification("o0", 0).smallIcon.resId)
+
+        // Local picker save also refreshes only "infra" without cancelling unrelated rows.
+        server.enqueue(MockResponse().setBody("""{"topic":"infra","status_icon":"alert"}"""))
+        assertNull(onIo { app.saveTopicStatusIcon("infra", "alert") })
+        assertEquals(R.drawable.ic_stat_alert, shadowOf(nm).getNotification("i1", 0).smallIcon.resId)
+        assertEquals(41, nm.activeNotifications.count { it.id == 0 })
+        assertNotNull("oldest unrelated notification must stay visible after picker save", shadowOf(nm).getNotification("o0", 0))
+    }
+
+    @Test fun serverTopicWithNoLocalRowsCanBePickedInSettings() {
+        val puts = CopyOnWriteArrayList<Pair<String, String>>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "GET" && request.bare == "/api/v1/topics" ->
+                    MockResponse().setBody("""{"topics":[{"topic":"backups","open":0,"icon":""}]}""")
+                request.method == "PUT" && request.bare == "/api/v1/topics/backups" -> {
+                    puts += request.bare to request.body.readUtf8()
+                    MockResponse().setBody("""{"topic":"backups","status_icon":"mail"}""")
+                }
+                else -> MockResponse().setBody("{}")
+            }
+        }
+        rule.setContent { SettingsScreen(app, null, 0) {} }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("backups").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("backups").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Mail").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Mail").performScrollTo().performClick()
+        rule.waitUntil(5_000) { puts.isNotEmpty() }
+        onIo {}
+        assertEquals("/api/v1/topics/backups", puts.single().first)
+        assertEquals("""{"status_icon":"mail"}""", puts.single().second)
+        assertEquals(mapOf("backups" to "mail"), app.topicStatusIcons.value)
     }
 
     @Test fun saveTopicStatusIconPutsAndRollsBackOnError() {

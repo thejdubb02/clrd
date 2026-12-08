@@ -310,7 +310,7 @@ class Account(private val ctx: Context, val id: Int) {
                 topicStatusIcons.value = nextMap(topicStatusIcons.value)
                 settingsRev.value
             }
-            RoomStore(app, this).reconcile()
+            RoomStore(app, this).refreshTopics(setOf(topic))
             api.put("/api/v1/topics/${android.net.Uri.encode(topic)}", JSONObject().put("status_icon", pick).toString())
             synchronized(configLock) {
                 if (settingsRev.value == rev) {
@@ -324,7 +324,7 @@ class Account(private val ctx: Context, val id: Int) {
             null
         } catch (e: Exception) {
             synchronized(configLock) { topicStatusIcons.value = savedMap() }
-            RoomStore(app, this).reconcile()
+            RoomStore(app, this).refreshTopics(setOf(topic))
             (e as? HttpError)?.message ?: app.getString(R.string.sound_no_connection)
         }
     }
@@ -414,11 +414,12 @@ class Account(private val ctx: Context, val id: Int) {
         }
         if (o.has("topic_status_icons")) {
             val t = o.optJSONObject("topic_status_icons")
+            val prev = topicStatusIcons.value
             val next = StatusIcons.parse(t)
-            val changed = next != topicStatusIcons.value
+            val changed = (prev.keys + next.keys).filterTo(HashSet()) { prev[it] != next[it] }
             prefs.edit().apply { if (t == null) remove("topic_status_icons") else putString("topic_status_icons", t.toString()) }.apply()
             topicStatusIcons.value = next
-            if (changed) app.io.execute { RoomStore(app, this).reconcile() }
+            if (changed.isNotEmpty()) app.io.execute { RoomStore(app, this).refreshTopics(changed) }
         }
         // Every settings message is the whole view, so no subscriptions object means a server without them (#617).
         val sub = o.optJSONObject("subscriptions")

@@ -524,6 +524,12 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
         acct.tray.reconcile(dao.openNow().filter { it.id !in waiting }, acct.muted)
     }
 
+    /** Quietly refreshes only currently displayed tray rows and summaries for [topics], without touching other topics. */
+    fun refreshTopics(topics: Set<String>) = ifMine {
+        val waiting = waiting()
+        acct.tray.refreshTopics(topics) { id -> if (id in waiting) null else dao.get(id) }
+    }
+
     /** A row's last queued action that has not reached the server yet wins over what the server last said; same rule as [Dao.inbox] (#993). */
     private fun waiting() = dao.pending().associateBy { it.notifId }.filterValues { it.action == "dismiss" || it.action == "snooze" }.keys
 }

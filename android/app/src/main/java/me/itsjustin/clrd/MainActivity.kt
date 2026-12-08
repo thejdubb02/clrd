@@ -2175,24 +2175,28 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val status by app.status.collectAsState()
     // Only a full admin may list senders; for any other token this stays null and the setting is left out.
     val senders = remember(saved) { mutableStateOf<List<org.json.JSONObject>?>(null) }
+    val serverTopics = remember(saved) { mutableStateOf<List<String>>(emptyList()) }
     // Snooze times and linked devices need a token the server takes for reads; a rejected or publish-only one hides them (#604).
     var reads by remember(saved) { mutableStateOf(false) }
     val rejected = status == SyncClient.Status.AUTH_FAILED
     LaunchedEffect(saved, resumes, rejected) {
-        if (rejected) { senders.value = null; reads = false } // nothing fetched with the old answer stays on screen
+        if (rejected) { senders.value = null; serverTopics.value = emptyList(); reads = false } // nothing fetched with the old answer stays on screen
         if (rejected || !app.configured) return@LaunchedEffect
         val a = app.shown.value
         app.io.execute {
             val api = a.api() // read here, behind a certificate pick already queued, so it never gets the retired client (#887)
             runCatching { api.get("/api/v1/settings") }.onSuccess { reads = true }.onFailure { if ((it as? HttpError)?.isAuth == true) reads = false }
             senders.value = runCatching { objects(org.json.JSONObject(api.get("/api/v1/senders")), "senders") }.getOrNull()
+            runCatching {
+                objects(org.json.JSONObject(api.get("/api/v1/topics")), "topics").mapNotNull { it.optString("topic").takeIf(String::isNotEmpty) }
+            }.getOrNull()?.let { serverTopics.value = it }
         }
     }
     // A live stream needs scope read too, so it proves the same after an offline start; a late probe answer never beats a rejection.
     val canRead = !rejected && (reads || status == SyncClient.Status.CONNECTED)
     val subs by app.subs.collectAsState()
     val statusIcons by a.topicStatusIcons.collectAsState()
-    val iconTopics = remember(topics, statusIcons) { (topics + statusIcons.keys).distinct().sorted() }
+    val iconTopics = remember(topics, serverTopics.value, statusIcons) { (topics + serverTopics.value + statusIcons.keys).distinct().sorted() }
     var subsGone by remember(saved) { mutableStateOf(false) }
     val open = mapOf(
         "subscriptions" to (app.configured && subs != null && !subsGone),
