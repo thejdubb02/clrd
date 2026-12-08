@@ -170,6 +170,7 @@ func (s *Server) ntfyRoutes() {
 	for _, f := range []string{"json", "sse", "raw", "ws"} {
 		route("GET /{topics}/"+f, s.ntfySubscribe(f))
 	}
+	route("GET /{topic}/atom", s.ntfyAtom)
 	route("GET /{topics}/auth", func(w http.ResponseWriter, r *http.Request) error {
 		tok := s.ntfyAuth(r)
 		if err := tok.need(ScopeRead, ""); err != nil {

@@ -4951,6 +4951,49 @@
     ]
    }
   },
+  "/{topic}/atom": {
+   "get": {
+    "summary": "Topic Atom feed (read-only)",
+    "tags": [
+     "ntfy"
+    ],
+    "responses": {
+     "200": {
+      "description": "Atom 1.0 feed (RFC 4287) of recent notifications for the requested topic.",
+      "content": {
+       "application/atom+xml": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "429": {"$ref": "#/components/responses/NtfyRateLimited"},
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "parameters": [
+     {
+      "name": "topic",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Topic name."
+     },
+     {"name": "token", "in": "query", "description": "Read-only or topic-scoped API token in the URL for feed readers that cannot set Authorization headers. Header auth and ?auth= also work.", "schema": {"type": "string"}},
+     {"name": "limit", "in": "query", "description": "Maximum number of entries to return (default 50, max 500).", "schema": {"type": "integer"}}
+    ]
+   }
+  },
   "/{topics}/auth": {
    "get": {
     "summary": "ntfy auth check",

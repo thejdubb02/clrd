@@ -1319,6 +1319,17 @@ and `initialize` reports `version` as `serverInfo.version`.
   requests with no Origin (phones, scripts) and clrd's own pages always pass
   (#374). Allowed cross-origin clients may read `Retry-After` when a
   time-based rate limit returns 429.
+- `GET /{topic}/atom` serves a read-only Atom 1.0 feed (`application/atom+xml`,
+  RFC 4287) of recent delivered notifications for a single topic, ordered by
+  update time newest first (with ID tie-breaker), so feed readers and dashboards
+  can follow a topic. Pending delayed or snoozed notifications are omitted until
+  delivered. Accepts `Authorization` (Bearer or Basic), ntfy's `?auth=`,
+  anonymous access when configured, or `?token=<token>` in the URL (use a
+  read-only token scoped to the topic). A wrong `?token=` is always 401 and
+  never falls back to anonymous. Optional query parameter: `limit` (default 50,
+  max 500). Responses set `Cache-Control: private, no-store` and
+  `Referrer-Policy: no-referrer`, and never include query credentials in feed
+  links or IDs.
 - The bundled `clrd publish`, `clrd poll` and `clrd subscribe` commands
   use these routes. Poll and subscribe print newline-delimited JSON.
   See [command examples](self-host.md#publish-and-subscribe-from-the-command-line).
