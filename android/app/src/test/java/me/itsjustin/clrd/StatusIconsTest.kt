@@ -2,6 +2,7 @@ package me.itsjustin.clrd
 
 import android.Manifest
 import android.app.NotificationManager
+import android.graphics.Bitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +13,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,7 +29,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** #1056: per-topic monochrome status bar icons on Android, synced through settings and settable via API. */
@@ -53,6 +57,18 @@ class StatusIconsTest {
     }
 
     private fun <T> onIo(f: () -> T): T = app.io.submit(f).get(30, TimeUnit.SECONDS)
+
+    /** Drains both workers of [Images.pool], then [App.io], so any async prefetch + redraw would finish before assertions. */
+    private fun drainImagesAndIo() {
+        val gate = CountDownLatch(2)
+        val tasks = List(2) { app.images.pool.submit { gate.countDown(); gate.await(10, TimeUnit.SECONDS) } }
+        tasks.forEach { it.get(30, TimeUnit.SECONDS) }
+        onIo {}
+    }
+
+    private fun onePxPng(): ByteArray = ByteArrayOutputStream().apply {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, this)
+    }.toByteArray()
     private fun row(id: String, topic: String, createdAt: Long = 1L) =
         Notif(id, topic, "T", "m", 3, "", null, "[]", Notif.ACTIVE, null, null, createdAt, System.currentTimeMillis(), 1)
 
@@ -101,12 +117,13 @@ class StatusIconsTest {
 
     @Test fun iconChangeKeepsUnrelatedVisibleNotificationsPastRebuildCutoff() {
         app.stack = false
+        val png = onePxPng()
         val iconFetches = CopyOnWriteArrayList<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
                 request.bare == "/icon.png" -> {
                     iconFetches += request.bare
-                    MockResponse().setResponseCode(200)
+                    MockResponse().setResponseCode(200).addHeader("Content-Type", "image/png").setBody(Buffer().write(png))
                 }
                 request.method == "PUT" && request.bare == "/api/v1/topics/infra" ->
                     MockResponse().setBody("""{"topic":"infra","status_icon":"alert"}""")
@@ -125,6 +142,7 @@ class StatusIconsTest {
         // Settings push changes only "infra": even with a cache miss on its large icon, no refetch/redraw happens and all 41 stay visible.
         onIo { app.saveSettings(JSONObject("""{"topic_status_icons":{"infra":"server"}}""")) }
         onIo {}
+        drainImagesAndIo()
         assertEquals(R.drawable.ic_stat_server, shadowOf(nm).getNotification("i1", 0).smallIcon.resId)
         assertEquals(emptyList<String>(), iconFetches)
         assertEquals(41, nm.activeNotifications.count { it.id == 0 })
@@ -133,7 +151,7 @@ class StatusIconsTest {
 
         // Local picker save also updates the small icon in place without fetching images or cancelling unrelated rows.
         assertNull(onIo { app.saveTopicStatusIcon("infra", "alert") })
-        onIo {}
+        drainImagesAndIo()
         assertEquals(R.drawable.ic_stat_alert, shadowOf(nm).getNotification("i1", 0).smallIcon.resId)
         assertEquals(emptyList<String>(), iconFetches)
         assertEquals(41, nm.activeNotifications.count { it.id == 0 })
