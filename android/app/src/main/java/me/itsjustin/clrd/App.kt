@@ -219,10 +219,12 @@ class App : Application() {
     val autolink get() = cur.autolink
     val linkPreviews get() = cur.linkPreviews
     val topicPreviews get() = cur.topicPreviews
+    val topicStatusIcons get() = cur.topicStatusIcons
     val swipesLocked get() = cur.swipesLocked
     val settingsRev get() = cur.settingsRev
     fun saveSwipes(next: Swipes, api: Api = api()) = cur.saveSwipes(next, api)
     fun saveDisplay(key: String, on: Boolean, api: Api = api()) = cur.saveDisplay(key, on, api)
+    fun saveTopicStatusIcon(topic: String, icon: String, api: Api = api()) = cur.saveTopicStatusIcon(topic, icon, api)
     internal val subs get() = cur.subs
     internal fun loadSubs(api: Api = api()) = cur.loadSubs(api)
     internal fun putSubs(body: JSONObject, api: Api = api()) = cur.putSubs(body, api)

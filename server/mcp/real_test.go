@@ -133,6 +133,7 @@ func TestSetupToolsAgainstRealServer(t *testing.T) {
 	}
 
 	ok("set_topic", map[string]any{"topic": "backups", "checkin": "25h"}, `"checkin":"25h"`)
+	ok("set_topic", map[string]any{"topic": "backups", "status_icon": "server"}, `"status_icon":"server"`)
 	ok("set_topic", map[string]any{"topic": "home", "device_actions": true}, `"device_actions":true`) // #401
 	ok("send", map[string]any{"topic": "home", "message": "lights", "actions": []any{map[string]any{"label": "Off",
 		"http": map[string]any{"url": "https://example.com/off"}}}}, `"method":"POST"`)

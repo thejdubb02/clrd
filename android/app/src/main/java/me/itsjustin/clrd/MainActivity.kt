@@ -2191,10 +2191,13 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     // A live stream needs scope read too, so it proves the same after an offline start; a late probe answer never beats a rejection.
     val canRead = !rejected && (reads || status == SyncClient.Status.CONNECTED)
     val subs by app.subs.collectAsState()
+    val statusIcons by a.topicStatusIcons.collectAsState()
+    val iconTopics = remember(topics, statusIcons) { (topics + statusIcons.keys).distinct().sorted() }
     var subsGone by remember(saved) { mutableStateOf(false) }
     val open = mapOf(
         "subscriptions" to (app.configured && subs != null && !subsGone),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
+        "status-icons" to (app.configured && iconTopics.isNotEmpty()),
         "swipe" to app.configured, "formatting" to app.configured, "snooze" to (app.configured && canRead), "devices" to (app.configured && (canRead || rejected)), // rejected: a publish-only phone may still unlink itself (#643)
         "senders" to (app.configured && !rejected && senders.value != null),
     )
@@ -2320,6 +2323,56 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                             app.io.execute { RoomStore(app, a).reconcile() }
                         })
                     }
+                }
+            }
+            "status-icons" -> {
+                Title(R.string.status_icons)
+                Explain(R.string.status_icons_explain)
+                var picking by remember(saved) { mutableStateOf<String?>(null) }
+                var iconErr by remember(saved) { mutableStateOf<String?>(null) }
+                iconTopics.forEach { t ->
+                    val cur = StatusIcons.known(statusIcons[t])
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { picking = t }.padding(vertical = 8.dp),
+                    ) {
+                        Icon(androidx.compose.ui.res.painterResource(StatusIcons.drawable(cur)), contentDescription = null, tint = b.ink, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(t, color = b.ink, modifier = Modifier.weight(1f))
+                        Text(stringResource(StatusIcons.label(cur)), style = Mono, color = b.slate)
+                    }
+                }
+                iconErr?.let { Text(it, color = b.signal, fontSize = 13.sp) }
+                picking?.let { t ->
+                    val cur = StatusIcons.known(statusIcons[t])
+                    AlertDialog(
+                        onDismissRequest = { picking = null },
+                        title = { Text(stringResource(R.string.status_icon_pick, t)) },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                StatusIcons.ALL.forEach { name ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            picking = null
+                                            iconErr = null
+                                            app.io.execute {
+                                                val err = a.saveTopicStatusIcon(t, name)
+                                                android.os.Handler(app.mainLooper).post { iconErr = err }
+                                            }
+                                        }.padding(vertical = 8.dp),
+                                    ) {
+                                        RadioButton(selected = name == cur, onClick = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Icon(androidx.compose.ui.res.painterResource(StatusIcons.drawable(name)), contentDescription = null, tint = b.ink, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(stringResource(StatusIcons.label(name)), color = b.ink)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { picking = null }) { Text(stringResource(R.string.subs_close)) } },
+                    )
                 }
             }
             "stack" -> Toggle(R.string.stack, R.string.stack_explain, stack) { on ->

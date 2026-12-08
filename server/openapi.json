@@ -1633,6 +1633,10 @@
           "type": "string",
           "description": "http(s) image URL, at most 2048 characters, or \"\" to remove the topic icon."
          },
+         "status_icon": {
+          "type": "string",
+          "description": "Built-in monochrome Android status bar icon (alert, bell, bolt, calendar, chat, check, code, home, mail, money, server, shield), or \"\" for the default clrd mark."
+         },
          "checkin": {
           "type": "string",
           "description": "Expected interval between messages, a Go duration from 1m to 8784h such as \"25h\", or \"\" to turn it off. The timer starts when set."
@@ -1659,6 +1663,9 @@
            "type": "string"
           },
           "icon": {
+           "type": "string"
+          },
+          "status_icon": {
            "type": "string"
           },
           "checkin": {"type": "string"},
@@ -7202,6 +7209,7 @@
      "snooze_intervals": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string"}, "default": ["1h", "4h"]},
      "snooze_default": {"type": "string", "default": "1h"},
      "topic_keep_cleared_days": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "Per-topic retention overrides for cleared notifications."},
+     "topic_status_icons": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Per-topic built-in monochrome Android status bar icon names. A token limited to some topics only sees its own."},
      "swipe_start": {
       "$ref": "#/components/schemas/SwipeButtons",
       "description": "Buttons a swipe toward the start of the line (to the left) reveals, first nearest the edge. Default [\"clear\", \"snooze\"]."

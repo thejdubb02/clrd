@@ -300,7 +300,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
                 .putExtra(EXTRA_IDS, ids)
                 .putExtra(EXTRA_SERVER, server)
             val b = NotificationCompat.Builder(ctx, rows.maxOf { it.notification.channelId })
-                .setSmallIcon(R.drawable.ic_stat_clrd)
+                .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[topic]))
                 .setContentTitle(topic)
                 .setContentText(ctx.resources.getQuantityString(R.plurals.tray_stack, rows.size, rows.size))
                 .setSubText(sub(topic))
@@ -325,7 +325,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
         }
         val text = Md.tray(n.message, n.isMarkdown && acct.formatting.value)
         val b = NotificationCompat.Builder(ctx, Sounds.channel(n.priority, acct.sound))
-            .setSmallIcon(R.drawable.ic_stat_clrd)
+            .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[n.topic]))
             .setContentTitle(n.title.ifEmpty { n.topic })
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
