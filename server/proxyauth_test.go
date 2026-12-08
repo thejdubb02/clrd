@@ -327,3 +327,114 @@ func TestProxyAuthConfigDropUser(t *testing.T) {
 		t.Fatalf("people count for alice = %d (%v), want 0", count, err)
 	}
 }
+
+func TestProxyAuthOverridesCookieAndBlocksCredentialsAndPush(t *testing.T) {
+	s, err := New(Options{
+		DB:              filepath.Join(t.TempDir(), "clrd.db"),
+		BaseURL:         "https://clrd.example.com",
+		ProxyAuthHeader: "Remote-User",
+		TrustedProxies:  []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	admin := mkToken(t, s, "admin", []string{ScopeAdmin}, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	// Seed two topics and create alice with read-only access to "home".
+	call(t, srv, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "home", "message": "door open"})
+	call(t, srv, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "secret", "message": "vault"})
+	call(t, srv, "POST", "/api/v1/users", admin, map[string]any{
+		"name":   "alice",
+		"grants": []Grant{{Topic: "home", Scopes: []string{ScopeRead}}},
+	})
+
+	// Sign a browser in as admin to obtain a valid clrd_session cookie.
+	signReq, _ := http.NewRequest("POST", srv.URL+"/api/v1/session", bytes.NewBufferString(`{"token":"`+admin+`"}`))
+	signReq.Header.Set("Content-Type", "application/json")
+	signReq.Header.Set("Origin", "https://clrd.example.com")
+	signResp, err := http.DefaultClient.Do(signReq)
+	if err != nil || signResp.StatusCode != 200 {
+		t.Fatalf("admin session sign-in: %v %v", signResp, err)
+	}
+	var adminCookie *http.Cookie
+	for _, c := range signResp.Cookies() {
+		if c.Name == sessionCookie {
+			adminCookie = c
+		}
+	}
+	signResp.Body.Close()
+	if adminCookie == nil {
+		t.Fatal("missing admin session cookie")
+	}
+
+	send := func(method, path string, headers http.Header, cookie *http.Cookie, body string) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, bytes.NewBufferString(body))
+		for k, vs := range headers {
+			for _, v := range vs {
+				req.Header.Add(k, v)
+			}
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if body != "" && req.Header.Get("Content-Type") == "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	// 1. Trusted proxy header takes precedence over an existing admin clrd_session cookie.
+	code, out := send("GET", "/api/v1/notifications", http.Header{"Remote-User": {"alice"}}, adminCookie, "")
+	if code != 200 {
+		t.Fatalf("proxy alice with admin cookie: %d %v", code, out)
+	}
+	items := out["notifications"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["topic"] != "home" {
+		t.Fatalf("proxy alice with admin cookie saw %v, want only home", items)
+	}
+	if code, _ := send("GET", "/api/v1/tokens", http.Header{"Remote-User": {"alice"}}, adminCookie, ""); code != 403 {
+		t.Fatalf("proxy alice with admin cookie on admin route: got %d, want 403", code)
+	}
+
+	// Unknown or duplicate proxy header from a listed proxy fails closed instead of falling back to the admin cookie.
+	if code, _ := send("GET", "/api/v1/tokens", http.Header{"Remote-User": {"nobody"}}, adminCookie, ""); code != 401 {
+		t.Fatalf("unknown proxy user with admin cookie: got %d, want 401", code)
+	}
+	if code, _ := send("GET", "/api/v1/tokens", http.Header{"Remote-User": {"alice", "bob"}}, adminCookie, ""); code != 401 {
+		t.Fatalf("duplicate proxy header with admin cookie: got %d, want 401", code)
+	}
+
+	// Without the proxy header, the admin cookie still works.
+	if code, _ := send("GET", "/api/v1/tokens", nil, adminCookie, ""); code != 200 {
+		t.Fatalf("admin cookie without proxy header: got %d, want 200", code)
+	}
+
+	// 2. Proxy-authenticated user cannot issue persistent credentials (link a phone or approve a browser pairing).
+	proxyPostHeaders := http.Header{"Remote-User": {"alice"}, "Origin": {"https://clrd.example.com"}}
+	if code, _ := send("POST", "/api/v1/link", proxyPostHeaders, nil, ""); code != 403 {
+		t.Fatalf("POST /api/v1/link via proxy auth: got %d, want 403", code)
+	}
+	pairCode, pairOut := send("POST", "/api/v1/pair", http.Header{"Origin": {"https://clrd.example.com"}}, nil, "")
+	if pairCode != 201 {
+		t.Fatalf("POST /api/v1/pair: %d %v", pairCode, pairOut)
+	}
+	if code, _ := send("POST", "/api/v1/pair/"+pairOut["code"].(string)+"/approve", proxyPostHeaders, nil, ""); code != 403 {
+		t.Fatalf("POST /api/v1/pair/{code}/approve via proxy auth: got %d, want 403", code)
+	}
+
+	// 3. Proxy-authenticated user cannot register a Web Push subscription.
+	if code, _ := send("PUT", "/api/v1/push", proxyPostHeaders, nil, `{"endpoint":"https://push.example/sub","keys":{"p256dh":"a","auth":"b"}}`); code != 403 {
+		t.Fatalf("PUT /api/v1/push via proxy auth: got %d, want 403", code)
+	}
+}

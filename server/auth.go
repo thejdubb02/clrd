@@ -77,6 +77,9 @@ func (t *Token) limited() bool { return len(t.Topics) > 0 || len(t.Grants) > 0 |
 // Limited is limited for the web pages: such a token cannot change server-wide settings.
 func (t *Token) Limited() bool { return t.limited() }
 
+// IsProxy reports whether the token represents a trusted-proxy sign-in (#1054).
+func (t *Token) IsProxy() bool { return t != nil && strings.HasPrefix(t.ID, "proxy-") }
+
 // may reports whether the token may use scope on topic. Topic "" asks only
 // about the scope. Every topic check goes through here.
 func (t *Token) may(scope, topic string) bool {
@@ -579,35 +582,31 @@ func (s *Server) Authenticate(r *http.Request) *Token {
 }
 
 func (s *Server) auth(r *http.Request, cookie bool) *Token {
-	raw, fromCookie := rawToken(r, cookie)
-	if raw != "" {
-		if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
-			return nil
-		}
-		if tok := s.lookupToken(r.Context(), raw); tok != nil || !fromCookie {
-			return tok
+	if authHeader(r) != "" {
+		raw, _ := rawToken(r, false)
+		return s.lookupToken(r.Context(), raw)
+	}
+	if !cookie {
+		return nil
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
+		return nil
+	}
+	if s.opt.ProxyAuthHeader != "" && isListedProxy(r.RemoteAddr, s.opt.TrustedProxies) {
+		if vals := r.Header.Values(s.opt.ProxyAuthHeader); len(vals) > 0 {
+			return s.proxyAuthValues(r.Context(), vals)
 		}
 	}
-	if cookie && authHeader(r) == "" {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
-			return nil
-		}
-		return s.proxyAuth(r)
+	if raw, fromCookie := rawToken(r, true); fromCookie && raw != "" {
+		return s.lookupToken(r.Context(), raw)
 	}
 	return nil
 }
 
-// proxyAuth authenticates a request from an explicitly listed trusted proxy
-// using the configured ProxyAuthHeader (issue #1054). Off when ProxyAuthHeader
-// or TrustedProxies is empty. Matches an existing person user by exact name.
-func (s *Server) proxyAuth(r *http.Request) *Token {
-	if s.opt.ProxyAuthHeader == "" || len(s.opt.TrustedProxies) == 0 {
-		return nil
-	}
-	if !isListedProxy(r.RemoteAddr, s.opt.TrustedProxies) {
-		return nil
-	}
-	vals := r.Header.Values(s.opt.ProxyAuthHeader)
+// proxyAuthValues resolves the single username from a trusted proxy's
+// configured ProxyAuthHeader (issue #1054). Duplicate or empty values fail
+// closed and never fall back to a session cookie.
+func (s *Server) proxyAuthValues(ctx context.Context, vals []string) *Token {
 	if len(vals) != 1 {
 		return nil
 	}
@@ -615,7 +614,7 @@ func (s *Server) proxyAuth(r *http.Request) *Token {
 	if name == "" {
 		return nil
 	}
-	return s.proxyUserToken(r.Context(), name)
+	return s.proxyUserToken(ctx, name)
 }
 
 // proxyUserToken returns the per-user proxy token for person name, creating

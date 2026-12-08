@@ -770,9 +770,13 @@ scheme.
   and appears once. The value matches a `person` user in `people` by exact name
   (never an `agent`), minting or reusing a `proxy-<user_id>` token with `read`
   and `publish` scopes, `approve` starting `denied`, and access governed by the
-  user's grants on every request (never `admin`). Explicit `Authorization`
-  headers take precedence (an invalid one never falls back), cross-origin
-  writes are blocked by `sameOrigin`, and ntfy routes never accept the header.
+  user's grants on every request (never `admin`). When a listed proxy sends the
+  configured header, it takes precedence over any `clrd_session` cookie (and an
+  unknown or duplicate value fails closed instead of falling back to the
+  cookie). Explicit `Authorization` headers still take precedence (an invalid
+  one never falls back), cross-origin writes are blocked by `sameOrigin`, ntfy
+  routes never accept the header, and proxy-authenticated sessions cannot link
+  a phone, approve browser pairings, or register Web Push subscriptions.
 - Bootstrap: first start with no users prints a one-time admin setup URL to the log.
   `clrd token create --name pixel-9 --scope read,publish` on the CLI.
 - Basic auth (`user:token`) and `?auth=` query param accepted for ntfy-client compatibility.

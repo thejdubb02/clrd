@@ -1200,4 +1200,12 @@ func TestWebProxyAuth(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"state":"dismissed"`) || !strings.Contains(body, `"state_by":"alice"`) {
 		t.Fatalf("dismiss via proxy header: %d %s", code, body)
 	}
+
+	// Settings hides Web Push and Link a phone controls for proxy-authenticated sessions.
+	req, _ = http.NewRequest("GET", ts.URL+"/app/settings", nil)
+	req.Header.Set("Remote-User", "alice")
+	code, body, _ = send(t, http.DefaultClient, req)
+	if code != 200 || strings.Contains(body, `data-push`) || strings.Contains(body, `id="link-phone"`) {
+		t.Fatalf("/app/settings for proxy user: got %d, want 200 without Web Push or Link a phone controls", code)
+	}
 }

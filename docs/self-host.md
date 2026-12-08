@@ -288,37 +288,48 @@ The header value must match an existing clrd user's exact name (create users
 with `POST /api/v1/users` or in `CLRD_CONFIG`). Unknown names and agent users
 are ignored. The signed-in browser gets `read` and `publish` scoped to that
 user's grants (never `admin`), so updating the user's grants takes effect on
-the next request. Requests that send an `Authorization` header (phones,
-scripts, ntfy clients) keep using their own token, and ntfy routes never accept
-the proxy header.
+the next request. Proxy-authenticated sessions are for the web inbox: they
+cannot link a phone, approve browser pairings, or register Web Push
+subscriptions. Requests that send an `Authorization` header (phones, scripts,
+ntfy clients) keep using their own token, and ntfy routes never accept the
+proxy header.
 
-Make sure your reverse proxy strips any incoming `Remote-User` header from the
-client before forwarding, and bypass forward-auth for API or ntfy clients if
-they authenticate with clrd tokens directly.
+Use an ordered `route` block in your reverse proxy so `Remote-User` is stripped
+before `forward_auth` and before any bypass branch for token-authenticated API
+or ntfy clients. Never trust an entire Docker bridge subnet; list only the
+exact reverse proxy address that performs authentication.
 
-Authelia with Caddy (`clrd` running with `CLRD_PROXY_AUTH_HEADER=Remote-User`
-and `CLRD_TRUSTED_PROXIES=127.0.0.1`):
+Authelia with Caddy on the same host (`clrd` bound to `127.0.0.1:8080` with
+`CLRD_PROXY_AUTH_HEADER=Remote-User` and `CLRD_TRUSTED_PROXIES=127.0.0.1`):
 
 ```
 clrd.example.com {
-	forward_auth authelia:9091 {
-		uri /api/authz/forward-auth
-		copy_headers Remote-User
+	route {
+		request_header -Remote-User
+		forward_auth authelia:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User
+		}
+		reverse_proxy 127.0.0.1:8080
 	}
-	reverse_proxy 127.0.0.1:8080
 }
 ```
 
-Tinyauth with Caddy (`clrd` running with `CLRD_PROXY_AUTH_HEADER=Remote-User`
-and `CLRD_TRUSTED_PROXIES=172.16.0.0/12`, matching the Docker network):
+Tinyauth with Caddy on a dedicated Docker backend network where only Caddy has
+`172.28.0.2` and `clrd` does not publish port `8080` to the host (`clrd`
+running with `CLRD_PROXY_AUTH_HEADER=Remote-User` and
+`CLRD_TRUSTED_PROXIES=172.28.0.2`):
 
 ```
 clrd.example.com {
-	forward_auth tinyauth:3000 {
-		uri /api/auth/caddy
-		copy_headers Remote-User
+	route {
+		request_header -Remote-User
+		forward_auth tinyauth:3000 {
+			uri /api/auth/caddy
+			copy_headers Remote-User
+		}
+		reverse_proxy clrd:8080
 	}
-	reverse_proxy clrd:8080
 }
 ```
 
