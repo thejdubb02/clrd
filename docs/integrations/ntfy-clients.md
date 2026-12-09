@@ -69,6 +69,21 @@ Clients that hit the request rate get HTTP 429 and a `Retry-After` header.
 If a new live subscription gets HTTP 429 without that header, a slot frees
 when an existing stream disconnects. A poll uses the request budget only.
 
+## Atom feed
+
+Every topic also exposes a read-only Atom 1.0 feed at `GET /{topic}/atom` for
+feed readers and dashboards:
+
+```sh
+clrd token create --name rss --scope read --topics infra
+curl "https://clrd.example.com/infra/atom?token=clrd_..."
+```
+
+You can authenticate with `?token=clrd_...`, `?auth=...` (base64 Authorization
+header), `Authorization: Bearer` or Basic auth, or anonymous read access if
+enabled. Optional query parameter: `limit` (default 50, max 500). Pending
+delayed messages appear once delivered.
+
 ## Auto-resolve
 
 ntfy has no resolved state. Send with clrd's `X-Id` header, then resolve by key:
