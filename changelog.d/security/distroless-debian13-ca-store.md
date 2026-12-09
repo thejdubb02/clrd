@@ -1,0 +1,1 @@
+- The Docker image now runs on the Debian 13 distroless base. The Debian 12 base still trusts the emSign ECC Root CA - G3, whose intermediate keys were exposed (CVE-2026-144304); the Debian 13 certificate store no longer includes it, so outbound TLS from the server no longer accepts certificates chained to it.
