@@ -144,7 +144,7 @@ that phone, even with Swipe clears everywhere enabled. The server pin and
 other devices stay unchanged.
 
 **Full-screen alerts (#1055):** Android can show new priority 5 alerts over
-the lock screen for topics selected under Settings, Full-screen alerts.
+the lock screen for topics selected under Settings, Priority 5 alerts over the lock screen.
 No topics are selected by default. The selection belongs to this phone
 and server. Android 14 and later require the phone's full-screen alert
 access. Without it the app posts its regular high-priority notification.
@@ -1821,7 +1821,7 @@ JavaScript off the web page shows every section and no search box.
 | Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic | both |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
-| Notifications | `full-screen-alerts` | Full-screen alerts | urgent, priority, alarm, lock screen | Android, per topic and phone |
+| Notifications | `full-screen-alerts` | Priority 5 alerts over the lock screen | urgent, full-screen, alarm | Android, per topic and phone |
 | Notifications | `muted-topics` | Muted topics | mute, topic, pop up, quiet | Android |
 | Notifications | `status-icons` | Status bar icons | status, icon, status bar, topic, small icon | Android |
 | Notifications | `battery` | Battery | battery, background, delayed, killed, optimization | Android |

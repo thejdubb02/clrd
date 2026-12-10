@@ -2161,37 +2161,6 @@ internal fun AppearancePicker(app: App) {
     }
 }
 
-@Composable
-private fun FullScreenSettings(account: Account, topics: List<String>, resumes: Int) {
-    val ctx = LocalContext.current
-    val b = LocalBrand.current
-    val manager = ctx.getSystemService(android.app.NotificationManager::class.java)
-    val allowed = remember(resumes) { Tray.fullScreenAllowed(manager) }
-    var selected by remember(account.configGen) { mutableStateOf(account.fullScreenTopics) }
-
-    Text(stringResource(R.string.full_screen_alerts), color = b.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-    Text(stringResource(R.string.full_screen_explain), color = b.slate, fontSize = 13.sp)
-    if (Build.VERSION.SDK_INT >= 34 && !allowed) {
-        Text(stringResource(R.string.full_screen_no_access), color = b.slate, fontSize = 13.sp)
-        TextButton(onClick = {
-            try {
-                ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${ctx.packageName}")))
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(ctx, R.string.full_screen_no_access, Toast.LENGTH_LONG).show()
-            }
-        }) { Text(stringResource(R.string.full_screen_access), color = b.ink) }
-    }
-    topics.forEach { topic ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(topic, color = b.ink, modifier = Modifier.weight(1f))
-            Switch(checked = topic in selected, onCheckedChange = { on ->
-                selected = if (on) selected + topic else selected - topic
-                account.fullScreenTopics = selected
-            })
-        }
-    }
-}
-
 /** Settings in the sections of docs/SPEC.md section 9.1, with search at the top (#575). */
 @Composable
 internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -> Unit) {
@@ -2369,7 +2338,22 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                 Explain(R.string.subs_explain)
                 SubscriptionSettings(app, resumes) { subsGone = true }
             }
-            "full-screen-alerts" -> FullScreenSettings(a, alertTopics, resumes)
+            "full-screen-alerts" -> {
+                var selected by remember(a.configGen) { mutableStateOf(a.fullScreenTopics) }
+                Title(R.string.full_screen_alerts)
+                if (!remember(resumes) { Tray.fullScreenAllowed(ctx.getSystemService(android.app.NotificationManager::class.java)) }) TextButton(onClick = {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${ctx.packageName}"))) }
+                }) { Text(stringResource(R.string.sound_open_settings), color = b.ink) }
+                alertTopics.forEach { t ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(t, color = b.ink, modifier = Modifier.weight(1f))
+                        Switch(checked = t in selected, onCheckedChange = { on ->
+                            selected = if (on) selected + t else selected - t
+                            a.fullScreenTopics = selected
+                        })
+                    }
+                }
+            }
             "muted-topics" -> {
                 Title(R.string.topics)
                 Explain(R.string.topics_explain)

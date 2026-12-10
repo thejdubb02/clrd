@@ -48,7 +48,7 @@ These builds are signed with the project's own key, not a debug key and not F-Dr
 
 ### Full-screen alerts and pins
 
-In Settings, open **Full-screen alerts** and enable the topics you want to
+In Settings, open **Priority 5 alerts over the lock screen** and enable the topics you want to
 wake the phone for. Only new priority 5 alerts use this option. Muted topics
 and silenced alerts never open full screen. On Android 14 and newer, use
 **Open Android full-screen settings** to grant access. Without access, urgent

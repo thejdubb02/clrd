@@ -9,7 +9,7 @@ internal class Setting(val section: Int, val id: String, val label: Int, val des
 internal val SETTINGS = listOf(
     Setting(R.string.section_notifications, "sound", R.string.sound, R.string.sound_explain, listOf("sound", "chime", "ring", "audio", "volume")),
     Setting(R.string.section_notifications, "subscriptions", R.string.subs_title, R.string.subs_explain, listOf("subscribe", "unsubscribe", "topic", "follow", "new topics")),
-    Setting(R.string.section_notifications, "full-screen-alerts", R.string.full_screen_alerts, R.string.full_screen_explain, listOf("urgent", "priority", "alarm", "lock screen")),
+    Setting(R.string.section_notifications, "full-screen-alerts", R.string.full_screen_alerts, null, listOf("urgent", "full-screen", "alarm")),
     Setting(R.string.section_notifications, "muted-topics", R.string.topics, R.string.topics_explain, listOf("mute", "topic", "pop up", "quiet")),
     Setting(R.string.section_notifications, "status-icons", R.string.status_icons, R.string.status_icons_explain, listOf("status", "icon", "status bar", "topic", "small icon")),
     Setting(R.string.section_notifications, "shade-clears", R.string.shade_clears, R.string.shade_clears_explain, listOf("swipe", "shade", "tray", "clear everywhere", "dismiss")),
