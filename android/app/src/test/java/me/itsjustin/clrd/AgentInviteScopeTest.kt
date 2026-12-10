@@ -1,5 +1,7 @@
 package me.itsjustin.clrd
 
+import android.os.Looper
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.test.core.app.ApplicationProvider
@@ -10,6 +12,7 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,5 +37,9 @@ class AgentInviteScopeTest {
         assertFalse(agentInviteState(owner, first).open.value)
         assertNull(agentInviteState(owner, first).made.value)
         owner.viewModelStore.clear()
+        // Apply the state writes above and run what they post, or Robolectric drops it at teardown and every later
+        // Compose test in the JVM never goes idle (#161, #1069).
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }
