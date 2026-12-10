@@ -1763,32 +1763,43 @@ moves it to another section. Each setting has a plain label, a one-line
 description and the keywords below. Its id is the anchor on web
 (`/app/settings#sound`) and the key Android uses to scroll to it.
 
+On web a side list of the sections sits beside the settings on a wide
+screen and above them as a row of links on a phone. One section shows at a
+time. A link to a setting id (`#sound`, `#devices`) or a heading inside one
+opens its section, so old links keep working. Each setting shows one short
+sentence; anything longer sits under "Learn more". Settings save as they
+change and say "Saved." where the form was; a typed box saves on Enter or
+when focus leaves its setting. Forms that work without JavaScript still post
+as before.
+
 Search sits at the top. It matches when the typed text, trimmed and ignoring
-case, appears in the label, the description or a keyword. Matching settings
-show under their section name; a section with no match hides. Nothing
-matching shows "No settings match" with the typed text and a way to clear it.
-Search only ever lists what this device can open: a setting the signed-in
-token may not use is left out of the page, not greyed in the results. With
-JavaScript off the web page shows every section and no search box.
+case, appears in the label, the description, the Learn more text or a
+keyword, in any section. Matching settings show under their section name; a
+section with no match hides. Clearing the search goes back to the section
+that was open. Nothing matching shows "No settings match" with the typed
+text and a way to clear it. Search only ever lists what this device can
+open: a setting the signed-in token may not use is left out of the page, not
+greyed in the results. With JavaScript off the web page shows every section
+and no search box.
 
 | Section | Id | Label | Keywords | Where |
 |---|---|---|---|---|
 | Notifications | `sound` | Sound | sound, chime, ring, audio, volume | both |
 | Notifications | `push` | Browser notifications | push, system notification, pop up, desktop, alert | web |
-| Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic | both |
+| Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar | both. Web: one table, a row per topic, with Subscribed, Keep cleared, Previews and Icon columns |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
 | Notifications | `muted-topics` | Muted topics | mute, topic, pop up, quiet | Android |
 | Notifications | `battery` | Battery | battery, background, delayed, killed, optimization | Android |
 | Inbox | `stack` | Stack by topic | group, fold, bundle, collapse | both |
-| Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, commands, accessibility | web |
+| Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, keyboard, commands, accessibility | web |
 | Inbox | `swipe` | Swipe buttons | swipe, gesture, slide, buttons | both |
 | Inbox | `full-swipe` | Full swipe acts | swipe, fast, gesture, one move | Android |
 | Inbox | `snooze` | Snooze times | later, remind, postpone, default time | both |
 | Inbox | `keep-cleared` | Cleared messages | delete, keep, retention, history, days | web |
 | Inbox | `drop-cleared` | Remove cleared items | hide, cleared tab, remove | Android |
 | Display | `formatting` | Message text | markdown, formatting, links, preview, site icons | web |
-| Display | `topic-icons` | Topic icons | icon, image, avatar, picture | web |
+| Notifications | `topic-icons` | Topic icons | icon, image, avatar, picture | web: the Icon column of the Topics table |
 | Display | `format` | Message format check | format, markdown check, broken, warning | web, only with findings |
 | Display | `appearance` | Appearance | theme, dark mode, light mode, colors, system | both: System, Light or Dark, kept per device |
 | Display | `color-rules` | Color rules | color, colour, highlight, severity, priority, tint, bar, gradient | web, only where the token may change them |
@@ -1800,8 +1811,8 @@ JavaScript off the web page shows every section and no search box.
 | Devices | `add-agent` | Add an agent | agent, ai, bot, invite, mcp, token | web, admin only |
 | Integrations | `senders` | Senders | sender, rules, bot, agent, allow | both, only where the token may manage senders |
 | Integrations | `test-send` | Send a test notification | test, curl, publish, try, api | web |
-| Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration | web, admin only |
-| Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web |
+| Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration, discord, slack, github | web, admin only. Adding one sits behind "Add a webhook" |
+| Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web. Adding one sits behind "Add a template" |
 | About | `about` | Version | version, what's new, changelog, release, update, build | both. Web: the running version, What's new, and the per-browser switch for the after-update note (section 5.2). Android: this app's version and the shown server's side by side with a plain line when one is newer, What's new from the server or, when it cannot be reached, the released versions built into the app, and the phone's switch for its after-update note |
 
 The Android version line stays at the foot of the page, outside the sections.

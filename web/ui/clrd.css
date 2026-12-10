@@ -50,6 +50,19 @@
   .signin-form { @apply bg-card grid gap-5 rounded-xl border p-5; }
   .side-link { @apply text-body hover:bg-accent hover:text-foreground flex h-8 shrink-0 items-center gap-2.5 rounded-md px-2 text-sm whitespace-nowrap [&_svg]:text-muted-foreground; }
   .side-link[aria-current] { @apply bg-card text-foreground ring-border font-medium ring-1 [&_svg]:text-foreground; }
+  /* Settings: one short line per section, the rest behind Learn more. */
+  .more { @apply text-body text-sm/relaxed; }
+  .more > summary { @apply text-muted-foreground w-fit cursor-pointer underline-offset-4 hover:underline; }
+  .more > :not(summary) { @apply mt-2; }
+  /* Settings topic table: a row per topic on a wide screen, a small card per
+     topic on a phone, each control with its own visible label. */
+  .topic-table { @apply max-md:block; }
+  .topic-table :is(tbody, tr) { @apply max-md:block; }
+  .topic-table thead { @apply max-md:hidden; }
+  .topic-table tr { @apply max-md:flex max-md:flex-wrap max-md:items-end max-md:gap-x-4 max-md:gap-y-2 max-md:p-2; }
+  .topic-table td { @apply max-md:block max-md:p-0; }
+  .topic-table td:first-child { @apply max-md:basis-full; }
+  .topic-table .cell-label { @apply md:sr-only max-md:mb-1 max-md:block; }
   /* Pairing QR codes (sign-in page, Settings): crisp pixels on white so phone cameras read them in dark mode. */
   .pair-qr { @apply block rounded-xl bg-white; image-rendering: pixelated; }
   .count { @apply text-muted-foreground ms-auto ps-2 font-mono text-xs; font-variant-numeric: tabular-nums; }

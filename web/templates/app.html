@@ -219,12 +219,21 @@
   <h1 class="me-auto text-xl font-semibold tracking-tight">Settings</h1>
   <button type="button" class="btn js-only" data-variant="outline" data-palette aria-label="Commands" title="Commands">{{template "i-command"}}<kbd class="kbd max-md:hidden" data-mod>Ctrl K</kbd></button>
 </header>
-<div class="js-only mb-8 grid max-w-2xl gap-1.5" role="search">
-  <label class="label" for="settings-q">Search settings</label>
-  <input id="settings-q" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="Try sound, swipe or webhook" aria-describedby="settings-n" data-settings-q>
-  <p id="settings-n" class="meta" role="status" data-settings-n></p>
-</div>
-<div class="grid max-w-2xl gap-12">
+<div class="md:grid md:grid-cols-[9rem_minmax(0,1fr)] md:gap-10">
+<nav class="mb-6 flex gap-1 overflow-x-auto md:sticky md:top-4 md:mb-0 md:flex-col md:self-start" aria-label="Settings sections" data-settings-nav>
+  <a class="side-link" href="#g-notifications">Notifications</a>
+  <a class="side-link" href="#g-inbox">Inbox</a>
+  <a class="side-link" href="#g-display">Display</a>
+  <a class="side-link" href="#g-devices">Devices</a>
+  <a class="side-link" href="#g-integrations">Integrations</a>
+  {{if about}}<a class="side-link" href="#g-about">About</a>{{end}}
+</nav>
+<div class="grid max-w-2xl min-w-0 content-start gap-12">
+  <div class="js-only grid gap-1.5" role="search">
+    <label class="label" for="settings-q">Search settings</label>
+    <input id="settings-q" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="Try sound, swipe or webhook" aria-describedby="settings-n" data-settings-q>
+    <p id="settings-n" class="meta" role="status" data-settings-n></p>
+  </div>
   <div class="grid gap-3" data-settings-none hidden>
     <p class="text-body text-sm">No settings match "<b data-settings-term></b>".</p>
     <div><button type="button" class="btn" data-variant="outline" data-settings-clear>Clear search</button></div>
@@ -233,7 +242,8 @@
     <h2 id="g-notifications" class="border-b pb-2 text-lg font-semibold tracking-tight">Notifications</h2>
     <section id="sound" data-setting data-keywords="sound, chime, ring, audio, volume" class="js-only grid gap-3">
       <h3 id="sound-h" class="text-base font-semibold">Sound</h3>
-      <p class="text-body text-sm/relaxed">Plays when a new notification arrives while clrd is open in this browser. Silenced notifications make no sound. Each browser and phone has its own sound.</p>
+      <p class="text-body text-sm/relaxed">Plays when a notification arrives while clrd is open in this browser.</p>
+      <details class="more"><summary>Learn more</summary><p>Silenced notifications make no sound. Each browser and phone has its own sound.</p></details>
       <div class="flex flex-wrap items-center gap-2"><label for="sound-pick" class="label">Sound</label>
         <select id="sound-pick" class="input w-auto" data-sound-setting><option value="default">Default (Chime)</option><option value="none">None</option><option value="chime">Chime</option><option value="ding">Ding</option><option value="pop">Pop</option><option value="bell">Bell</option><option value="alert">Alert</option><option value="soft">Soft</option></select>
         <button type="button" class="btn" data-variant="outline" data-sound-play>Play</button></div>
@@ -241,38 +251,49 @@
     </section>
     <section id="push" data-setting data-keywords="push, system notification, pop up, desktop, alert" class="js-only grid gap-3">
       <h3 id="push-h" class="text-base font-semibold">Browser notifications</h3>
-      <p class="text-body text-sm/relaxed">Shows a system notification on this device when a new one arrives, even with clrd closed. Off until you turn it on here. Closing the system notification clears nothing; clear it in the inbox.</p>
-      <p class="text-body text-sm/relaxed">On iPhone or iPad (16.4 or later), use Safari's Share menu to Add to Home Screen, then open clrd from its icon. <a class="underline" href="{{base}}/docs/web-app">Install clrd</a></p>
+      <p class="text-body text-sm/relaxed">Shows a system notification on this device, even with clrd closed.</p>
+      <details class="more"><summary>Learn more</summary><p>Off until you turn it on here. Closing the system notification clears nothing; clear it in the inbox. On iPhone or iPad (16.4 or later), use Safari's Share menu to Add to Home Screen, then open clrd from its icon. <a class="underline" href="{{base}}/docs/web-app">Install clrd</a></p></details>
       <div><button type="button" class="btn" data-variant="outline" data-push disabled>Turn on notifications</button></div>
       <p class="text-muted-foreground text-sm" role="status" data-push-hint></p>
     </section>
-    <section id="topics" data-setting data-keywords="subscribe, unsubscribe, follow, hide, topic" class="grid gap-3">
+    {{$f := .Snap.Filtered}}{{$rows := .Snap.TopicRows}}<section id="topics" data-setting data-keywords="subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar" class="grid gap-3">
       <h3 id="topics-set-h" class="text-base font-semibold">Topics</h3>
-      {{if .Snap.Filtered}}<p class="text-body text-sm/relaxed">Turn a topic off to keep it out of your inbox, counts and devices. Nothing is cleared, and you can still open it from a link. This list is yours and applies on every device you sign in to.</p>
-      <form class="grid max-w-xl gap-3" method="post" action="{{base}}/app/subscriptions" data-subs-form>
-        <input type="hidden" name="new_topics_was" value="{{if .Snap.NewTopics}}1{{else}}0{{end}}">
-        <label class="label"><input type="checkbox" role="switch" class="input" name="new_topics" value="1"{{if .Snap.NewTopics}} checked{{end}}> Subscribe to new topics</label>
-        {{if gt (len .Snap.SubTopics) 8}}<label class="sr-only" for="subs-q">Find a topic</label><input id="subs-q" class="input js-only max-w-60" type="search" placeholder="Find a topic" autocomplete="off" data-subs-q>{{end}}
-        {{if .Snap.SubTopics}}<div class="bg-card rounded-xl border">
-          <table class="table">
-            <thead><tr><th scope="col">Topic</th><th scope="col">Last</th><th scope="col"><span class="sr-only">Subscribed</span></th></tr></thead>
-            <tbody>
-              {{range .Snap.SubTopics}}<tr data-sub="{{.Topic}}"><td class="whitespace-normal [overflow-wrap:anywhere]"><a class="underline-offset-2 hover:underline" href="{{base}}/app?topic={{.Topic}}">{{.Topic}}</a>{{with .Open}} <span class="meta">{{.}} open</span>{{end}}
-                {{if or .Approvals (eq .Topic approvalTopic)}}<div class="meta" data-approval-warn>Agents ask for approval here. Off, those requests stop reaching you.</div>{{end}}</td>
-                <td class="meta">{{with .LastAt}}<time class="whitespace-nowrap" datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time>{{end}}</td>
-                <td class="text-right"><input type="hidden" name="was" value="{{if .Subscribed}}1{{else}}0{{end}}:{{.Topic}}"><label class="label justify-end"><input type="checkbox" role="switch" class="input" name="on" value="{{.Topic}}"{{if .Subscribed}} checked{{end}}{{if or .Approvals (eq .Topic approvalTopic)}} data-approvals{{end}}><span class="sr-only">Subscribed to {{.Topic}}</span></label></td></tr>
+      <p class="text-body text-sm/relaxed">Each topic's settings in one row. Changes save as you make them.</p>
+      <details class="more"><summary>Learn more</summary><div class="grid gap-2">
+        {{if $f}}<p>Turn a topic off to keep it out of your inbox, counts and devices. Nothing is cleared, and you can still open it from a link. Your list applies on every device you sign in to.</p>
+        {{else}}<p>Subscribing is not available here: this browser signed in with a token that has no user, so it sees every topic.</p>{{end}}
+        {{if .Snap.CanKeep}}<p>Keep cleared sets how long a topic's dismissed and resolved messages stay. Default follows <a href="#keep-cleared">Cleared messages</a>. Changing it needs an admin sign-in.</p>{{end}}
+        <p>Previews: Default follows Show link previews under <a href="#formatting">Message text</a>. An icon is an image link shown on new notifications in the topic when the sender gives none.</p></div></details>
+      {{if $rows}}<form class="{{if not $f}}js-only {{end}}grid gap-3"{{if $f}} method="post" action="{{base}}/app/subscriptions" data-subs-form{{end}} data-topic-table>
+        {{if $f}}<input type="hidden" name="new_topics_was" value="{{if .Snap.NewTopics}}1{{else}}0{{end}}">
+        <label class="label"><input type="checkbox" role="switch" class="input" name="new_topics" value="1"{{if .Snap.NewTopics}} checked{{end}}> Subscribe to new topics</label>{{end}}
+        {{if gt (len $rows) 8}}<label class="sr-only" for="subs-q">Find a topic</label><input id="subs-q" class="input js-only max-w-60" type="search" placeholder="Find a topic" autocomplete="off" data-subs-q>{{end}}
+        <div class="bg-card rounded-xl border max-md:divide-y">
+          <table class="table topic-table">
+            <thead><tr><th scope="col">Topic</th>{{if $f}}<th scope="col">Subscribed</th>{{end}}{{if .Snap.CanKeep}}<th scope="col" class="js-only">Keep cleared</th>{{end}}{{if .Snap.Topics}}<th scope="col" class="js-only">Previews</th><th scope="col" class="js-only" id="ticon-h"><span id="topic-icons">Icon</span></th>{{end}}</tr></thead>
+            <tbody class="max-md:divide-y">
+              {{range $rows}}{{$s := .Sub}}{{$n := .Name}}<tr data-sub="{{$n}}"><td class="whitespace-normal [overflow-wrap:anywhere]"><a class="underline-offset-2 hover:underline" href="{{base}}/app?topic={{$n}}">{{$n}}</a>{{with $s}}{{with .Open}} <span class="meta">{{.}} open</span>{{end}}
+                {{with .LastAt}}<div class="meta">Last <time class="whitespace-nowrap" datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time></div>{{end}}
+                {{if or .Approvals (eq .Topic approvalTopic)}}<div class="meta whitespace-normal" data-approval-warn>Agents ask for approval here. Off, those requests stop reaching you.</div>{{end}}{{end}}</td>
+                {{if $f}}<td>{{with $s}}<input type="hidden" name="was" value="{{if .Subscribed}}1{{else}}0{{end}}:{{.Topic}}"><label class="label"><input type="checkbox" role="switch" class="input" name="on" value="{{.Topic}}"{{if .Subscribed}} checked{{end}}{{if or .Approvals (eq .Topic approvalTopic)}} data-approvals{{end}}><span class="md:sr-only">Subscribed</span><span class="sr-only"> to {{.Topic}}</span></label>{{end}}</td>{{end}}
+                {{if $.Snap.CanKeep}}<td class="js-only">{{if .Keep}}{{$v := $.Snap.TopicKeep $n}}<label class="cell-label meta" for="tk-{{$n}}">Keep cleared<span class="sr-only"> for {{$n}}</span></label>
+                  <select id="tk-{{$n}}" class="input w-auto" data-topic="{{$n}}" data-keep-days><option value=""{{if eq $v -1}} selected{{end}}>Default</option><option value="1"{{if eq $v 1}} selected{{end}}>1 day</option><option value="5"{{if eq $v 5}} selected{{end}}>5 days</option><option value="7"{{if eq $v 7}} selected{{end}}>7 days</option><option value="30"{{if eq $v 30}} selected{{end}}>30 days</option><option value="90"{{if eq $v 90}} selected{{end}}>90 days</option><option value="0"{{if eq $v 0}} selected{{end}}>Forever</option>{{if not (eq $v -1 0 1 5 7 30 90)}}<option value="{{$v}}" selected>{{$v}} days</option>{{end}}</select>{{end}}</td>{{end}}
+                {{if $.Snap.Topics}}<td class="js-only">{{if .Topic}}{{$p := $.Snap.TopicPreview $n}}<label class="cell-label meta" for="tp-{{$n}}">Previews<span class="sr-only"> for {{$n}}</span></label>
+                  <select id="tp-{{$n}}" class="input w-auto" data-topic="{{$n}}" data-tpreview><option value=""{{if eq $p ""}} selected{{end}}>Default</option><option value="on"{{if eq $p "on"}} selected{{end}}>On</option><option value="off"{{if eq $p "off"}} selected{{end}}>Off</option></select>{{end}}</td>
+                <td class="js-only max-md:min-w-0 max-md:flex-1">{{with .Topic}}<label class="cell-label meta" for="ti-{{$n}}">Icon<span class="sr-only"> for {{$n}}</span></label>
+                  <input id="ti-{{$n}}" class="input w-full min-w-0 md:w-40" type="url" placeholder="https://" value="{{.Icon}}" data-topic="{{$n}}" data-ticon autocomplete="off" spellcheck="false">{{end}}</td>{{end}}</tr>
               {{end}}
             </tbody>
           </table>
-        </div>{{else}}<p class="text-body text-sm">No topics yet.</p>{{end}}
-        <div><button class="btn" data-variant="outline" data-subs-save>Save</button></div>
-      </form>
-      <p class="text-muted-foreground text-sm" role="status" data-subs-hint></p>
-      {{else}}<p class="text-body text-sm/relaxed">Not available here: this browser signed in with a token that has no user, so it sees every topic.</p>{{end}}
+        </div>
+        {{if $f}}<div><button class="btn" data-variant="outline" data-subs-save>Save</button></div>{{end}}
+        <p class="meta" role="status" data-topic-status></p>
+      </form>{{else}}<p class="text-body text-sm">No topics yet.</p>{{end}}
     </section>
     <section id="silences" data-setting data-keywords="mute, quiet, quiet hours, do not disturb, pause" class="grid gap-3">
       <h3 id="sil-h" class="text-base font-semibold">Silences</h3>
-      <p class="text-body text-sm/relaxed">Mute a topic, a tag, or a tag in one topic for a while. Notifications still arrive and show on every device, but this inbox and ntfy apps play no sound for them. The clrd Android app does not read silences yet and still alerts.</p>
+      <p class="text-body text-sm/relaxed">Mute a topic, a tag, or a tag in one topic for a while.</p>
+      <details class="more"><summary>Learn more</summary><p>Notifications still arrive and show on every device, but this inbox and ntfy apps play no sound for them. The clrd Android app does not read silences yet and still alerts.</p></details>
       {{if .Snap.Silences}}<div class="bg-card rounded-xl border">
         <table class="table">
           <thead><tr><th scope="col">Muted</th><th scope="col">Ends</th><th scope="col"><span class="sr-only">End now</span></th></tr></thead>
@@ -307,7 +328,7 @@
     <noscript><p class="meta">These settings need JavaScript.</p></noscript>
     <section id="stack" data-setting data-keywords="group, fold, bundle, collapse" class="js-only grid gap-3">
       <h3 id="inbox-h" class="text-base font-semibold">Stack by topic</h3>
-      <p class="text-body text-sm/relaxed">With stacking on, two or more notifications from one topic show as one card in the inbox. This setting is for this browser only.</p>
+      <p class="text-body text-sm/relaxed">Shows two or more notifications from one topic as one card. This browser only.</p>
       <label class="label"><input type="checkbox" role="switch" class="input" data-stack-setting> Stack by topic</label>
     </section>
     <section id="keyboard-shortcuts" data-setting data-keywords="keys, keyboard, commands, accessibility" class="js-only grid gap-3">
@@ -318,70 +339,57 @@
     </section>
     <section id="swipe" data-setting data-keywords="swipe, gesture, slide, buttons" class="js-only grid gap-3">
       <h3 id="swp-h" class="text-base font-semibold">Swipe buttons</h3>
-      <p class="text-body text-sm/relaxed">On a touch screen, swipe a card part way to show these buttons. Nothing changes until you tap one; swipe back to hide them. The first button sits nearest the edge. These settings apply to every device, and Resolve shows only in the app.</p>
+      <p class="text-body text-sm/relaxed">The buttons a part way swipe shows on a card, on every device.</p>
+      <details class="more"><summary>Learn more</summary><p>Nothing changes until you tap a button; swipe back to hide them. The first button sits nearest the edge. Resolve shows only in the app.</p></details>
       <form class="grid max-w-md gap-3" data-swipe-settings>
         <fieldset><legend class="label mb-1.5">Swipe left</legend><div class="flex gap-2" data-side="start"></div></fieldset>
         <fieldset><legend class="label mb-1.5">Swipe right</legend><div class="flex gap-2" data-side="end"></div></fieldset>
-        <div class="flex items-center gap-3"><button class="btn" data-variant="outline">Save</button><span class="meta" role="status" data-swipe-status></span></div>
+        <p class="meta" role="status" data-swipe-status></p>
       </form>
     </section>
     <section id="snooze" data-setting data-keywords="later, remind, postpone, default time" class="js-only grid gap-3">
       <h3 id="snz-h" class="text-base font-semibold">Snooze times</h3>
-      <p class="text-body text-sm/relaxed">Snooze on a card uses the default time. Long press it, or use the arrow next to it, for the other times. These settings apply to every device.</p>
+      <p class="text-body text-sm/relaxed">The times Snooze offers on a card, on every device.</p>
+      <details class="more"><summary>Learn more</summary><p>Snooze on a card uses the default time. Long press it, or use the arrow next to it, for the other times.</p></details>
       <form class="grid max-w-md gap-3" data-snooze-settings>
         <div class="grid gap-1.5"><label class="label" for="snz-times">Times</label>
           <input id="snz-times" class="input" name="times" value="{{range $i, $v := .Snap.SnoozeIntervals}}{{if $i}}, {{end}}{{$v}}{{end}}" aria-describedby="snz-hint" autocomplete="off" spellcheck="false">
           <p id="snz-hint" class="meta">Up to 8, separated by commas. Use m, h or d: 15m, 1h, 2d.</p></div>
         <div class="grid gap-1.5"><label class="label" for="snz-default">Default</label>
           <select id="snz-default" class="input" name="default">{{range .Snap.SnoozeIntervals}}<option value="{{.}}"{{if eq . $.Snap.SnoozeDefault}} selected{{end}}>{{snoozeLabel .}}</option>{{end}}</select></div>
-        <div class="flex items-center gap-3"><button class="btn" data-variant="outline">Save</button><span class="meta" role="status" data-snooze-status></span></div>
+        <p class="meta" role="status" data-snooze-status></p>
       </form>
     </section>
     {{if .Snap.CanKeep}}<section id="keep-cleared" data-setting data-keywords="delete, keep, retention, history, days" class="js-only grid gap-3">
       <h3 id="keep-h" class="text-base font-semibold">Cleared messages</h3>
-      <p class="text-body text-sm/relaxed">Dismissed and resolved messages are deleted this long after they were cleared. Open and snoozed messages are never deleted. This applies to every device, and a topic can have its own period below; changing either needs an admin sign-in.</p>
+      <p class="text-body text-sm/relaxed">How long dismissed and resolved messages stay before they are deleted.</p>
+      <details class="more"><summary>Learn more</summary><p>Open and snoozed messages are never deleted. This applies to every device. A topic can have its own period under <a href="#topics">Topics</a>. Changing either needs an admin sign-in.</p></details>
       {{$k := .Snap.KeepClearedDays}}{{$preset := eq $k 0 1 5 7 30 90}}<form class="grid max-w-md gap-3" data-keep-settings>
         <div class="grid gap-1.5"><label class="label" for="keep-days">Keep cleared messages for</label>
           <select id="keep-days" class="input" name="days"><option value="1"{{if eq $k 1}} selected{{end}}>1 day</option><option value="5"{{if eq $k 5}} selected{{end}}>5 days</option><option value="7"{{if eq $k 7}} selected{{end}}>7 days</option><option value="30"{{if eq $k 30}} selected{{end}}>30 days</option><option value="90"{{if eq $k 90}} selected{{end}}>90 days</option><option value="0"{{if eq $k 0}} selected{{end}}>Forever</option><option value="custom"{{if not $preset}} selected{{end}}>Custom</option></select></div>
         <div class="grid gap-1.5"{{if $preset}} hidden{{end}} data-keep-custom><label class="label" for="keep-custom">Days</label>
           <input id="keep-custom" class="input" type="number" min="1" max="36500" name="custom" value="{{if not $preset}}{{$k}}{{end}}"></div>
-        <div class="flex items-center gap-3"><button class="btn" data-variant="outline">Save</button><span class="meta" role="status" data-keep-status></span></div>
+        <p class="meta" role="status" data-keep-status></p>
       </form>
-      {{if .Snap.KeepTopics}}<form class="grid max-w-md gap-2" data-topic-keep><fieldset class="grid gap-2"><legend class="label mb-2">By topic</legend>
-        {{range .Snap.KeepTopics}}{{$v := $.Snap.TopicKeep .}}<div class="flex items-center gap-3"><label class="meta min-w-0 flex-1 [overflow-wrap:anywhere]" for="tk-{{.}}">{{.}}</label>
-          <select id="tk-{{.}}" class="input w-auto" data-topic="{{.}}"><option value=""{{if eq $v -1}} selected{{end}}>Default</option><option value="1"{{if eq $v 1}} selected{{end}}>1 day</option><option value="5"{{if eq $v 5}} selected{{end}}>5 days</option><option value="7"{{if eq $v 7}} selected{{end}}>7 days</option><option value="30"{{if eq $v 30}} selected{{end}}>30 days</option><option value="90"{{if eq $v 90}} selected{{end}}>90 days</option><option value="0"{{if eq $v 0}} selected{{end}}>Forever</option>{{if not (eq $v -1 0 1 5 7 30 90)}}<option value="{{$v}}" selected>{{$v}} days</option>{{end}}</select></div>
-        {{end}}</fieldset><span class="meta" role="status" data-topic-keep-status></span></form>{{end}}
     </section>{{end}}
   </section>
   <section class="grid gap-8" aria-labelledby="g-display" data-settings-group>
     <h2 id="g-display" class="border-b pb-2 text-lg font-semibold tracking-tight">Display</h2>
     <section id="formatting" data-setting data-keywords="markdown, formatting, links, preview, site icons" class="js-only grid gap-3">
       <h3 id="msg-h" class="text-base font-semibold">Message text</h3>
-      <p class="text-body text-sm/relaxed">How message text shows. These settings apply to every device.</p>
+      <p class="text-body text-sm/relaxed">How message text shows, on every device. A topic can set its own previews under <a href="#topics">Topics</a>.</p>
       <form class="grid gap-3" data-display-settings>
         <label class="label"><input type="checkbox" role="switch" class="input" name="render_formatting"{{if .Snap.Formatting}} checked{{end}}> Show Markdown formatting</label>
         <label class="label"><input type="checkbox" role="switch" class="input" name="autolink"{{if .Snap.Autolink}} checked{{end}}> Turn web addresses into links</label>
         <label class="label"><input type="checkbox" role="switch" class="input" name="favicons"{{if .Snap.Favicons}} checked{{end}}> Show site icons next to links</label>
         <label class="label"><input type="checkbox" role="switch" class="input" name="link_previews"{{if .Snap.LinkPreviews}} checked{{end}}> Show link previews</label>
-        {{if .Snap.Topics}}<fieldset class="grid gap-2"><legend class="label mb-2">Link previews by topic</legend>
-          {{range .Snap.Topics}}<div class="flex items-center gap-3"><label class="meta min-w-0 flex-1 [overflow-wrap:anywhere]" for="tp-{{.Name}}">{{.Name}}</label>
-            <select id="tp-{{.Name}}" class="input w-auto" data-topic="{{.Name}}">{{$v := $.Snap.TopicPreview .Name}}<option value=""{{if eq $v ""}} selected{{end}}>Default</option><option value="on"{{if eq $v "on"}} selected{{end}}>On</option><option value="off"{{if eq $v "off"}} selected{{end}}>Off</option></select></div>
-          {{end}}</fieldset>{{end}}
         <span class="meta" role="status" data-display-status></span>
       </form>
     </section>
-    {{if .Snap.Topics}}<section id="topic-icons" data-setting data-keywords="icon, image, avatar, picture" class="js-only grid gap-3">
-      <h3 id="ticon-h" class="text-base font-semibold">Topic icons</h3>
-      <p class="text-body text-sm/relaxed">An image link shown on new notifications in the topic when the sender gives none. Leave it empty for no icon. Saved when you leave the box.</p>
-      <form class="grid gap-2" data-topic-icons>
-        {{range .Snap.Topics}}<div class="flex items-center gap-3"><label class="meta min-w-0 flex-1 [overflow-wrap:anywhere]" for="ti-{{.Name}}">{{.Name}}</label>
-          <input id="ti-{{.Name}}" class="input min-w-0 flex-1" type="url" placeholder="https://" value="{{.Icon}}" data-topic="{{.Name}}" autocomplete="off" spellcheck="false"></div>
-        {{end}}<span class="meta" role="status" data-topic-icon-status></span>
-      </form>
-    </section>{{end}}
     {{if or .Snap.Format .Snap.FormatOff .Snap.FormatDismissed}}<section id="format" data-setting data-keywords="format, markdown check, broken, warning" class="grid gap-3" data-format-check>
       <h3 id="fmt-h" class="text-base font-semibold">Message format check</h3>
-      {{with .Snap.FormatCards}}{{$open := le (len .) 3}}<p class="text-body text-sm/relaxed">Senders whose messages are hard to read. Nothing here is urgent. Copy the fix prompt into the agent or script that sends them, or dismiss what you are happy with.</p>
+      {{with .Snap.FormatCards}}{{$open := le (len .) 3}}<p class="text-body text-sm/relaxed">Senders whose messages are hard to read. Nothing here is urgent.</p>
+      <details class="more"><summary>Learn more</summary><p>Copy the fix prompt into the agent or script that sends them, or dismiss what you are happy with.</p></details>
       {{range .}}<details class="group bg-card rounded-xl border" data-format-card="{{.Topic}}"{{if $open}} open{{end}}>
         <summary class="flex cursor-pointer items-center gap-2 px-4 py-3"><span class="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{{.Topic}}</span><span class="badge" data-variant="secondary">{{.Findings}} {{if eq .Findings 1}}finding{{else}}findings{{end}}</span><span class="text-muted-foreground transition-transform group-open:rotate-180">{{template "i-chevron-down"}}</span></summary>
         {{range .Groups}}{{$g := .}}<div class="grid gap-2 border-t px-4 py-3" data-format-topic="{{.Topic}}/{{.Sender}}">
@@ -410,12 +418,12 @@
     </section>{{end}}
     <section id="appearance" data-setting data-keywords="theme, dark mode, light mode, colors, system" class="grid gap-3">
       <h3 id="look-h" class="text-base font-semibold">Appearance</h3>
-      <p class="text-body text-sm/relaxed">System follows this device's light or dark setting. Each browser and phone keeps its own choice.</p>
+      <p class="text-body text-sm/relaxed">Light or dark, and the colors clrd uses.</p>
+      <details class="more"><summary>Learn more</summary><p>System follows this device's light or dark setting, and each browser and phone keeps its own choice. Your color theme follows you to other signed-in browsers. Custom colors decide their own light or dark mode.</p></details>
       <div class="js-only flex flex-wrap items-center gap-2"><label for="theme-pick" class="label">Light or dark</label>
         <select id="theme-pick" class="input w-auto" data-theme-setting><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
         <span class="meta" role="status" data-appearance-status></span></div>
       <form class="js-only grid gap-3" data-palette-form>
-        <p class="text-body text-sm/relaxed">Your color theme follows you to other signed-in browsers. Custom colors decide their own light or dark mode.</p>
         <fieldset class="grid gap-3">
           <div class="flex flex-wrap items-center gap-2">
             <label for="palette-pick" class="label">Color theme</label>
@@ -459,7 +467,8 @@
     </section>
     {{if .Snap.CanColorRules}}<section id="color-rules" data-setting data-keywords="color, colour, highlight, severity, priority, tint, bar, gradient" class="grid gap-3">
       <h3 id="cr-h" class="text-base font-semibold">Color rules</h3>
-      <p class="text-body text-sm/relaxed">Color cards by topic, tag, priority or title text. The first rule that matches a card wins, and it beats a sender's own color. Empty fields match anything. Rules apply in every browser you sign in to; the Android app does not show them yet.</p>
+      <p class="text-body text-sm/relaxed">Color cards by topic, tag, priority or title text.</p>
+      <details class="more"><summary>Learn more</summary><p>The first rule that matches a card wins, and it beats a sender's own color. Empty fields match anything. Rules apply in every browser you sign in to; the Android app does not show them yet.</p></details>
       <form class="grid gap-3" data-color-rules>
         <p class="text-body text-sm"{{if .Snap.ColorRules}} hidden{{end}} data-color-none>No color rules. Cards keep their usual look.</p>
         <ol class="grid list-decimal gap-3 ps-5">{{range .Snap.ColorRules}}{{template "color-rule" .}}{{end}}</ol>
@@ -476,9 +485,11 @@
     <h2 id="g-devices" class="border-b pb-2 text-lg font-semibold tracking-tight">Devices</h2>
     <section id="devices" data-setting data-keywords="phone, browser, unlink, sign out, approve, may approve, activity" class="grid gap-3">
       <h3 id="dev-h" class="text-base font-semibold">Linked devices</h3>
-      <p class="text-body text-sm/relaxed">Every token, browser and phone that can read this inbox. Unlink a browser or phone and it is signed out at once. Unlinking a phone also signs out the browsers it approved.</p>
-      <p class="text-body text-sm/relaxed">May approve says who can tap a reply button such as Approve. Ask sends the tap to an allowed device to confirm first. New tokens start at Denied. A device can lower its own setting, never raise it.</p>
-      <p class="text-body text-sm/relaxed">Clears everywhere is on for every device at first. Turn it off and clearing a notification on that device hides it there only; your other devices keep it, and Undo brings it back.</p>
+      <p class="text-body text-sm/relaxed">Every token, browser and phone that can read this inbox.</p>
+      <details class="more"><summary>Learn more</summary><div class="grid gap-2">
+        <p>Unlink a browser or phone and it is signed out at once. Unlinking a phone also signs out the browsers it approved.</p>
+        <p>May approve says who can tap a reply button such as Approve. Ask sends the tap to an allowed device to confirm first. New tokens start at Denied. A device can lower its own setting, never raise it.</p>
+        <p>Clears everywhere is on for every device at first. Turn it off and clearing a notification on that device hides it there only; your other devices keep it, and Undo brings it back.</p></div></details>
       <div data-live="linked">{{if .Snap.Linked}}<div class="bg-card rounded-xl border">
         <table class="table">
           <thead><tr><th scope="col">Device</th><th scope="col" class="max-sm:hidden">Linked</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Unlink</span></th></tr></thead>
@@ -505,7 +516,8 @@
     </section>
     <section id="link-phone" data-setting data-keywords="qr, scan, pair, code, add phone" class="grid gap-3" data-link hidden>
       <h3 id="link-h" class="text-base font-semibold">Link a phone</h3>
-      <p class="text-body text-sm/relaxed">Open the clrd app on your phone, tap Scan QR code and scan the code. You approve the phone here before it connects, and it gets the same access as this browser.</p>
+      <p class="text-body text-sm/relaxed">In the clrd app on your phone, tap Scan QR code and scan the code here.</p>
+      <details class="more"><summary>Learn more</summary><p>You approve the phone here before it connects, and it gets the same access as this browser.</p></details>
       <div><button class="btn" data-variant="primary" type="button" data-pair-start>Link a phone</button></div>
       <img class="pair-qr" data-pair-qr alt="QR code to link a phone" width="232" height="232" hidden>
       <p class="text-muted-foreground text-sm" data-pair-msg role="status"></p>
@@ -519,7 +531,8 @@
     </section>
     {{if .Snap.CanInvite}}<section id="add-agent" data-setting data-keywords="agent, ai, bot, invite, mcp, token" class="grid gap-3" data-agent hidden>
       <h3 id="agent-h" class="text-base font-semibold">Add an agent</h3>
-      <p class="text-body text-sm/relaxed">Give an AI agent or a bot its own sign-in for the topics you pick, without copying a token. It may read and send there as far as you may, never more. It cannot tap reply buttons such as Approve. It shows in Linked devices, where you can unlink it.</p>
+      <p class="text-body text-sm/relaxed">Give an AI agent or a bot its own sign-in for the topics you pick.</p>
+      <details class="more"><summary>Learn more</summary><p>No token to copy. It may read and send there as far as you may, never more. It cannot tap reply buttons such as Approve. It shows in Linked devices, where you can unlink it.</p></details>
       <div class="flex flex-wrap items-center gap-3"><button class="btn" data-variant="outline" type="button" data-agent-start>Add agent</button><span class="meta" role="status" data-agent-gone></span></div>
       <form class="grid max-w-md gap-3" data-agent-form hidden>
         <div class="grid gap-1.5"><label class="label" for="agent-name">Agent name</label>
@@ -551,14 +564,15 @@
     </section>{{end}}
     <section id="test-send" data-setting data-keywords="test, curl, publish, try, api" class="grid gap-3">
       <h3 id="send-h" class="text-base font-semibold">Send a test notification</h3>
-      <p class="text-body text-sm/relaxed">Run this with a token that has the publish scope. It should appear on every device within a second.</p>
+      <p class="text-body text-sm/relaxed">Run this with a token that can publish. It should appear on every device within a second.</p>
   <pre tabindex="0"><code>curl -H "Authorization: Bearer $CLRD_TOKEN" \
     -d '{"topic":"test","message":"Hello from clrd"}' \
     {{.Base}}/api/v1/notifications</code></pre>
     </section>
     {{if .Snap.CanHooks}}<section id="webhooks" data-setting data-keywords="webhook, outgoing, callback, post, integration, discord, slack, github" class="grid gap-3" data-hooks>
       <h3 id="hooks-h" class="text-base font-semibold">Webhooks</h3>
-      <p class="text-body text-sm/relaxed">Send a topic's answers to another app as they happen: each dismiss, acknowledge, resolve, snooze or action tap is posted to your URL as JSON. <a class="underline" href="{{base}}/docs/integrations/webhooks-out">How webhooks work</a></p>
+      <p class="text-body text-sm/relaxed">Send a topic's answers to another app as they happen.</p>
+      <details class="more"><summary>Learn more</summary><p>Each dismiss, acknowledge, resolve, snooze or action tap is posted to your URL as JSON. <a class="underline" href="{{base}}/docs/integrations/webhooks-out">How webhooks work</a></p></details>
       {{range .Snap.Hooks}}<div class="bg-card grid gap-3 rounded-xl border p-4" data-hook="{{.Topic}}/{{.Name}}">
         <div class="grid gap-1">
           <h4 class="text-sm font-semibold [overflow-wrap:anywhere]">{{.Name}} <span class="meta font-normal">on {{.Topic}}</span></h4>
@@ -594,8 +608,8 @@
           <button class="btn" data-variant="outline" data-size="sm" name="delete" value="1">Delete</button>
         </form>
       </div>{{else}}<p class="text-body text-sm">No webhooks yet.</p>{{end}}
-      <form class="grid max-w-md gap-3" method="post" action="{{base}}/app/hooks" data-hook-add>
-        <h4 class="text-sm font-semibold">Add a webhook</h4>
+      <details><summary class="btn w-fit" data-variant="outline">Add a webhook {{template "i-chevron-down"}}</summary>
+      <form class="mt-3 grid max-w-md gap-3" method="post" action="{{base}}/app/hooks" data-hook-add>
         <div class="grid gap-1.5"><label class="label" for="hk-topic">Topic</label>
           <input id="hk-topic" class="input" name="topic" list="hk-topics" required autocomplete="off" spellcheck="false">
           <datalist id="hk-topics">{{range .Snap.Topics}}<option value="{{.Name}}"></option>{{end}}</datalist></div>
@@ -604,11 +618,12 @@
           <p id="hk-name-hint" class="meta">Letters, digits, _ and -. Saving a name that exists replaces it.</p></div>
         {{template "hook-fields" newHook}}
         <div><button class="btn" data-variant="outline">Add webhook</button></div>
-      </form>
+      </form></details>
     </section>{{end}}
     <section id="templates" data-setting data-keywords="incoming, template, github, grafana, json" class="grid gap-3" data-templates>
       <h3 id="tpl-h" class="text-base font-semibold">Webhook templates</h3>
-      <p class="text-body text-sm/relaxed">Turn another service's own webhook JSON into notifications: the service posts to a topic with <code>?template=</code> and a template name. The built-ins work with no setup; save one here to add a secret, change a field or make your own. <a class="underline" href="{{base}}/docs/integrations/custom-webhooks">How templates work</a></p>
+      <p class="text-body text-sm/relaxed">Turn another service's own webhook JSON into notifications.</p>
+      <details class="more"><summary>Learn more</summary><p>The service posts to a topic with <code>?template=</code> and a template name. The built-ins work with no setup; save one here to add a secret, change a field or make your own. <a class="underline" href="{{base}}/docs/integrations/custom-webhooks">How templates work</a></p></details>
       {{if .Snap.CanTemplates}}
       {{range .Snap.Templates}}<div class="bg-card grid gap-3 rounded-xl border p-4" data-template="{{.Topic}}/{{.Name}}">
         <div class="grid gap-1">
@@ -628,8 +643,8 @@
           <button class="btn" data-variant="outline" data-size="sm" name="delete" value="1">Delete</button>
         </form>
       </div>{{else}}<p class="text-body text-sm">No saved templates yet.</p>{{end}}
-      <form class="grid max-w-md gap-3" method="post" action="{{base}}/app/templates" data-template-form data-template-add>
-        <h4 class="text-sm font-semibold">Add a template</h4>
+      <details><summary class="btn w-fit" data-variant="outline">Add a template {{template "i-chevron-down"}}</summary>
+      <form class="mt-3 grid max-w-md gap-3" method="post" action="{{base}}/app/templates" data-template-form data-template-add>
         <div class="grid gap-1.5"><label class="label" for="tpl-topic">Topic</label>
           <input id="tpl-topic" class="input" name="topic" list="tpl-topics" required autocomplete="off" spellcheck="false">
           <datalist id="tpl-topics">{{range .Snap.Topics}}<option value="{{.Name}}"></option>{{end}}</datalist></div>
@@ -639,7 +654,7 @@
           <p id="tpl-name-hint" class="meta">Letters, digits, _ and -. A built-in's name keeps the built-in and changes only the fields you fill in. Saving a name that exists replaces it.</p></div>
         {{template "tpl-fields" newTemplate}}
         <div><button class="btn" data-variant="outline">Add template</button></div>
-      </form>
+      </form></details>
       {{else}}<p class="meta">This device cannot save templates: its token cannot publish.</p>{{end}}
     </section>
   </section>
@@ -662,6 +677,7 @@
     </section>
   </section>{{end}}
   <p class="meta flex gap-4" data-repo-links><a class="hover:text-foreground" href="https://github.com/thejdubb02/clrd">Source code</a><a class="hover:text-foreground" href="https://github.com/thejdubb02/clrd/issues">Report a problem</a></p>
+</div>
 </div>
 {{end}}
 
