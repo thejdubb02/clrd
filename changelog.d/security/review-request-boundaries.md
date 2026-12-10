@@ -1,3 +1,6 @@
-Restricted ignored ntfy option counts and bulk clears to the appropriate scopes, made linked-device creation atomic, rechecked pending agent invitations, and limited public pairing requests per address. Hardened webhook template checks and delivery notices, scoped IPv6 fetches, trusted proxy chains, and SDK request handling. Browser CI now uses locked dependencies and isolated container networks.
-
-Token rotation and revocation cut old streams before broadcasting later events. Topic-limited tokens cannot rename devices.
+- Tightened ntfy diagnostics, bulk clear and device rename permissions. Made
+  linked-device creation atomic, checked agent invites when claimed, limited
+  pending browser pairing codes per address, and cut revoked streams before
+  broadcasting writes. Hardened webhook validation and notices, IPv6 fetches,
+  trusted proxy chains, and SDK requests. Browser CI uses locked dependencies
+  and isolated container networks.

@@ -136,7 +136,7 @@ func TestHooksOut(t *testing.T) {
 	if hk := list["hooks"].([]any)[0].(map[string]any); hk["enabled"] != false {
 		t.Fatalf("hook still on: %v", hk)
 	}
-	if off := hookNotice(t, s, "alerts", "gh"); !strings.Contains(off.Message, "127.0.0.1") || !strings.Contains(off.Message, "HTTP 500") {
+	if off := hookNotice(t, s, "alerts", "gh"); !strings.Contains(off.Message, "is now off") || strings.Contains(off.Message, "127.0.0.1") || strings.Contains(off.Message, "HTTP 500") {
 		t.Fatalf("notice: %q", off.Message)
 	}
 	// Off means nothing is queued or sent; saving again turns it back on.
