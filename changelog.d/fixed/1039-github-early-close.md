@@ -1,0 +1,1 @@
+- A GitHub hook no longer drops a close that arrives before clrd has saved the new issue's number: clrd holds it for up to an hour and resolves the notification once the number is saved.

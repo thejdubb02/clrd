@@ -5454,6 +5454,10 @@
           "id": {
            "type": "string"
           },
+          "held": {
+           "type": "boolean",
+           "description": "A close that came before clrd saved the issue number: held up to an hour and applied when that number is saved (#1039)."
+          },
           "reason": {
            "type": "string"
           }

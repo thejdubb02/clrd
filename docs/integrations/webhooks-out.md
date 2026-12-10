@@ -253,6 +253,12 @@ ping, an edit) gets a 200 saying why nothing changed. A close that clrd made
 itself finds the notification already cleared and stops there, and the resolve
 is not sent back to the same hook as a comment.
 
+An automation can close the issue before GitHub's reply to the create reaches
+clrd, so clrd does not know the issue number yet. clrd holds that close (the
+answer says `"held": true`) for up to an hour and applies it once it saves the
+number, but only when the numbers match. A reopen in that time drops the held
+close. A restart forgets held closes.
+
 Reopening the issue brings the notification back, with the same checks, but
 only when a close on GitHub cleared it and nothing changed it since. A
 notification someone dismissed or resolved in clrd stays cleared, and so does

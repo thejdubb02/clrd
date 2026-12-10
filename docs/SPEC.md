@@ -1447,7 +1447,10 @@ and `initialize` reports `version` as `serverInfo.version`.
   `X-Hub-Signature-256` in constant time (401 when it fails), and on action
   `closed` reads the mark, checks topic, hook, the repo and that this hook
   opened that issue number, then resolves with via `github` and state_by
-  `LOGIN on GitHub`. Action `reopened`, with the same checks, makes it active
+  `LOGIN on GitHub`. A close that comes before clrd has saved the issue
+  number (the create reply is still on its way) is held in memory for up to
+  an hour (`{"resolved":false,"held":true}`) and applied when that same number
+  is saved; a reopen of it drops it (#1039). Action `reopened`, with the same checks, makes it active
   again (`{"reopened":true}`), but only if a GitHub close through this hook
   resolved it and nothing changed it since (#1034); a person's dismiss or
   resolve stays final. Every other signed event is a 200 with
