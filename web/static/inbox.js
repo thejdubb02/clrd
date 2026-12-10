@@ -354,17 +354,23 @@
     }
   }
 
-  // Settings search (#575): match the typed text in a setting's label, its
-  // description or its keywords; hide the rest. Enter goes to the first match.
+  // Settings: one group at a time, picked in the side list; the URL hash names
+  // it, so an old link to a setting (#devices, #sound) opens its group. Search
+  // (#575) matches a setting's label, description, Learn more text and
+  // keywords across every group; Enter goes to the first match. Without
+  // JavaScript every group shows.
   const sq = $('[data-settings-q]');
   if (sq) {
-    const sets = [...document.querySelectorAll('[data-setting]')].map(s => [s, `${s.querySelector('h3').textContent} ${[...s.querySelectorAll(':scope > p')].map(p => p.textContent).join(' ')} ${s.dataset.keywords}`.toLowerCase()]);
+    const sets = [...document.querySelectorAll('[data-setting]')].map(s => [s, `${s.querySelector('h3').textContent} ${[...s.querySelectorAll(':scope > p, :scope > details.more')].map(p => p.textContent).join(' ')} ${s.dataset.keywords}`.toLowerCase()]);
+    const groups = [...document.querySelectorAll('[data-settings-group]')], links = [...document.querySelectorAll('[data-settings-nav] a')];
     const none = $('[data-settings-none]'), said = $('[data-settings-n]');
     const shown = s => s.style.display !== 'none' && !s.hidden; // hidden: not on this device
+    let group = groups[0];
     const filter = () => {
       const t = sq.value.trim().toLowerCase();
       for (const [s, text] of sets) s.style.display = text.includes(t) ? '' : 'none';
-      for (const g of document.querySelectorAll('[data-settings-group]')) g.style.display = !t || sets.some(([s]) => g.contains(s) && shown(s)) ? '' : 'none';
+      for (const g of groups) g.style.display = (t ? sets.some(([s]) => g.contains(s) && shown(s)) : g === group) ? '' : 'none';
+      for (const a of links) t || a.hash.slice(1) !== group.getAttribute('aria-labelledby') ? a.removeAttribute('aria-current') : a.setAttribute('aria-current', 'true');
       const n = sets.filter(([s]) => shown(s)).length;
       none.hidden = !t || n > 0;
       $('[data-settings-term]').textContent = sq.value.trim();
@@ -380,11 +386,24 @@
       const hit = sets.find(([s]) => shown(s))?.[0];
       if (!hit) return;
       history.replaceState(null, '', '#' + hit.id);
+      group = hit.closest('[data-settings-group]'); // clearing the search stays here
       hit.tabIndex = -1;
       hit.focus();
     });
     $('[data-settings-clear]').addEventListener('click', () => { sq.value = ''; filter(); sq.focus(); });
-    addEventListener('hashchange', () => { if (sq.value) { sq.value = ''; filter(); } }); // a link to a setting the search hid
+    // The browser cannot scroll to a target in a hidden group, so it scrolls once the group shows.
+    const go = () => {
+      let el = null;
+      try { if (location.hash) el = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch {}
+      group = el?.closest('[data-settings-group]') || groups[0];
+      sq.value = '';
+      filter();
+      el?.scrollIntoView();
+    };
+    addEventListener('hashchange', go);
+    // A refused webhook add comes back at /app/hooks: open the group that shows its error.
+    if (document.querySelector('[data-hook-error]')) history.replaceState(null, '', B + '/app/settings#webhooks');
+    go();
   }
 
   // Sound for a new notification while the page is open (#282, SPEC 2.2).
@@ -919,38 +938,89 @@
     if (r && r.status === 401) return location.reload();
     say(await subsWhy(r));
   });
-  const subsForm = $('[data-subs-form]');
+  // Settings: the per-topic table. Every control saves as it changes, in
+  // place; without JavaScript only the subscribe switches show, with a Save button.
+  const ttab = $('[data-topic-table]'), tstatus = $('[data-topic-status]');
+  const settingsPut = body => fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  const firstPick = sel => { sel.value = [...sel.options].find(o => o.defaultSelected).value; };
+  // A save that reloads the page reloads it on the saved setting (not the group
+  // a search or an old hash would open); the status it names says Saved once it is back.
+  // With an unsaved edit elsewhere it saves in place instead, so the edit survives.
+  const saved = (status, form) => {
+    for (const e of form.elements) if (asLoaded.has(e)) asLoaded.set(e, fieldNow(e));
+    if (edited().size) { lock(false); status.textContent = 'Saved.'; return; }
+    store('clrd-saved', status.getAttributeNames().find(a => a.startsWith('data-')));
+    history.replaceState(null, '', '#' + status.closest('[data-setting]').id);
+    location.reload();
+  };
+  try {
+    const k = sessionStorage.getItem('clrd-saved');
+    store('clrd-saved', null);
+    if (k) document.querySelector(`[${k}]`).textContent = 'Saved.';
+  } catch { /* storage off, or the setting is gone */ }
   let subsSaves = 0, subsReload = false, subsSignedOut = false;
-  if (subsForm) {
-    $('[data-subs-save]').hidden = true; // each switch saves as it changes
-    subsForm.addEventListener('change', async e => {
-      const c = e.target;
-      if (c.type !== 'checkbox') return;
-      if (c.name === 'on' && !c.checked && 'approvals' in c.dataset && !approvalsOff(c.value)) { c.checked = true; return; }
-      const body = c.name === 'new_topics' ? { new_topics: c.checked } : { topics: { [c.value]: c.checked } };
-      c.disabled = true;
-      subsSaves++;
-      const r = await subsPut(body);
-      if (r?.ok) {
-        c.disabled = false;
-        rememberSaved(c);
-        subsReload = true;
-      } else if (r?.status === 401) {
-        subsSignedOut = subsReload = true;
-      } else {
-        c.disabled = false;
-        c.checked = !c.checked;
-        $('[data-subs-hint]').textContent = await subsWhy(r);
-      }
-      if (--subsSaves === 0 && subsReload) {
-        subsReload = false;
-        if (subsSignedOut || (!edited().size && !sq?.value)) location.reload();
-        else refresh();
+  if (ttab) {
+    $('[data-subs-save]')?.setAttribute('hidden', '');
+    ttab.addEventListener('submit', e => e.preventDefault());
+    // Enter in an icon box saves it (change fires on blur) instead of submitting.
+    ttab.addEventListener('keydown', e => { if (e.key === 'Enter' && 'ticon' in e.target.dataset) { e.preventDefault(); e.target.blur(); } });
+    ttab.addEventListener('change', async e => {
+      const c = e.target, t = c.dataset.topic;
+      if (c.type === 'checkbox') {
+        if (c.name === 'on' && !c.checked && 'approvals' in c.dataset && !approvalsOff(c.value)) { c.checked = true; return; }
+        const body = c.name === 'new_topics' ? { new_topics: c.checked } : { topics: { [c.value]: c.checked } };
+        c.disabled = true;
+        subsSaves++;
+        const r = await subsPut(body);
+        if (r?.ok) {
+          c.disabled = false;
+          rememberSaved(c);
+          subsReload = true;
+        } else if (r?.status === 401) {
+          subsSignedOut = subsReload = true;
+        } else {
+          c.disabled = false;
+          c.checked = !c.checked;
+          tstatus.textContent = await subsWhy(r);
+        }
+        if (--subsSaves === 0 && subsReload) {
+          subsReload = false;
+          if (subsSignedOut || (!edited().size && !sq?.value)) location.reload();
+          else refresh();
+        }
+      } else if ('ticon' in c.dataset) {
+        const r = await fetch(`/api/v1/topics/${encodeURIComponent(t)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon: c.value.trim() }) }).catch(() => null);
+        if (r && r.ok) {
+          c.defaultValue = c.value;
+          asLoaded.set(c, fieldNow(c));
+          tstatus.textContent = `Saved the icon for ${t}.`;
+          return;
+        }
+        tstatus.textContent = await subsWhy(r);
+      } else if ('tpreview' in c.dataset) {
+        lock(true);
+        const r = await settingsPut({ topic_previews: { [t]: c.value ? c.value === 'on' : null } }); // null: back to the default
+        if (r?.ok) return finishSettingsField(r, c, tstatus);
+        firstPick(c);
+        lock(false);
+        tstatus.textContent = await subsWhy(r);
+      } else if ('keepDays' in c.dataset) {
+        // A topic's own keep (#323). Default drops it, so the topic follows
+        // Cleared messages; that can delete too, so it is checked the same way.
+        const days = c.value === '' ? null : Number(c.value);
+        const undo = msg => { firstPick(c); lock(false); tstatus.textContent = msg; };
+        lock(true);
+        const n = await clearedGone(days ?? 'default', t);
+        if (n == null) return undo('Not saved: could not check how many messages this deletes.'); // never delete without the count
+        if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} in ${t} within the hour. Save?`)) return undo('');
+        const r = await settingsPut({ topic_keep_cleared_days: { [t]: days } });
+        if (r?.ok) return finishSettingsField(r, c, tstatus);
+        undo(await subsWhy(r));
       }
     });
     $('[data-subs-q]')?.addEventListener('input', e => {
       const q = e.target.value.trim().toLowerCase();
-      subsForm.querySelectorAll('tr[data-sub]').forEach(tr => { tr.hidden = !tr.dataset.sub.toLowerCase().includes(q); });
+      ttab.querySelectorAll('tr[data-sub]').forEach(tr => { tr.hidden = !tr.dataset.sub.toLowerCase().includes(q); });
     });
   }
 
@@ -960,11 +1030,28 @@
   const disp = $('[data-display-settings]');
   const keep = $('[data-keep-settings]');
   const sil = $('[data-silence-form]');
-  const tkeep = $('[data-topic-keep]');
   const swp = $('[data-swipe-settings]');
   const crf = $('[data-color-rules]');
-  const forms = [snz, disp, keep, sil, tkeep, crf, swp];
+  const forms = [snz, disp, keep, sil, ttab, crf, swp];
   const lock = on => forms.forEach(f => f && [...f.elements].forEach(c => { c.disabled = on; }));
+  // A form that is locked takes no second submit (Enter and change can both fire).
+  document.addEventListener('submit', e => { if (forms.includes(e.target) && e.target.elements[0]?.disabled) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  // Swipe, snooze and cleared messages save as they change, with no Save
+  // button. A menu saves when picked (Custom days waits for the number); a
+  // typed box saves on Enter or when focus leaves the form, so moving from
+  // Times to Default does not reload the page mid-edit. A swipe action picked
+  // in one place leaves any other place it held, as the server allows it once.
+  const typed = f => [...f.querySelectorAll('input')].some(i => !i.closest('[hidden]') && i.value !== i.defaultValue);
+  for (const f of [swp, snz, keep]) {
+    if (!f) continue;
+    f.addEventListener('change', e => {
+      const v = e.target.value;
+      if (e.target.tagName !== 'SELECT' || v === 'custom') return;
+      if (f === swp && v) f.querySelectorAll('select').forEach(s => { if (s !== e.target && s.value === v) s.value = ''; });
+      f.requestSubmit();
+    });
+    f.addEventListener('focusout', e => { if (!f.contains(e.relatedTarget) && typed(f)) f.requestSubmit(); });
+  }
   const rememberSaved = field => {
     if (field.type === 'checkbox') field.defaultChecked = field.checked;
     else if (field.options) [...field.options].forEach(option => { option.defaultSelected = option.selected; });
@@ -997,11 +1084,11 @@
     const pick = side => [...swp.querySelectorAll(`select[name=${side}]`)].map(s => s.value).filter(Boolean);
     const status = $('[data-swipe-status]');
     lock(true);
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ swipe_start: pick('start'), swipe_end: pick('end') }) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    const r = await settingsPut({ swipe_start: pick('start'), swipe_end: pick('end') });
+    if (r && r.ok) return saved(status, swp);
     if (r && r.status === 403) forms.pop(); // swp is last: lock(false) leaves it disabled
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
+    status.textContent = await subsWhy(r);
   });
   snz && snz.addEventListener('submit', async e => {
     e.preventDefault();
@@ -1010,10 +1097,10 @@
     if (times.includes(snz.default.value)) body.snooze_default = snz.default.value; // otherwise the server keeps or picks the first
     const status = $('[data-snooze-status]');
     lock(true);
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    const r = await settingsPut(body);
+    if (r && r.ok) return saved(status, snz);
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
+    status.textContent = await subsWhy(r);
   });
 
   // Settings: color rules (#165). The list is edited here and saved whole;
@@ -1066,38 +1153,29 @@
   }
 
   // Settings: how long cleared messages are kept (#250). Before a save that
-  // deletes anything, say how many go and ask.
-  keep && keep.days.addEventListener('change', () => { $('[data-keep-custom]').hidden = keep.days.value !== 'custom'; });
+  // deletes anything, say how many go and ask. No count, no save.
+  async function clearedGone(days, topic) {
+    const q = new URLSearchParams({ keep_cleared_days: days });
+    if (topic) q.set('topic', topic);
+    const c = await fetch(`/api/v1/counts?${q}`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
+    return c && (c.would_remove || 0);
+  }
+  const keepCustom = () => { $('[data-keep-custom]').hidden = keep.days.value !== 'custom'; };
+  keep && keep.days.addEventListener('change', keepCustom);
   keep && keep.addEventListener('submit', async e => {
     e.preventDefault();
     const custom = keep.days.value === 'custom', days = Number(custom ? keep.custom.value : keep.days.value);
     const status = $('[data-keep-status]');
     if (!Number.isInteger(days) || days < (custom ? 1 : 0) || days > 36500) { status.textContent = 'Enter a whole number of days, 1 to 36500.'; return; }
+    const undo = msg => { firstPick(keep.days); keep.custom.value = keep.custom.defaultValue; keepCustom(); lock(false); status.textContent = msg; };
     lock(true);
-    const c = await fetch(`/api/v1/counts?keep_cleared_days=${days}`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
-    if (!c) { lock(false); status.textContent = 'Not saved: could not check how many messages this deletes.'; return; } // never delete without the count
-    const n = c.would_remove || 0;
-    if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} within the hour. Keep cleared messages for ${days} day${days === 1 ? '' : 's'}?`)) { lock(false); return; }
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keep_cleared_days: days }) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    const n = await clearedGone(days);
+    if (n == null) return undo('Not saved: could not check how many messages this deletes.');
+    if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} within the hour. Keep cleared messages for ${days} day${days === 1 ? '' : 's'}?`)) return undo('');
+    const r = await settingsPut({ keep_cleared_days: days });
+    if (r && r.ok) return saved(status, keep);
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
-  });
-
-  // Settings: a topic's own keep (#323), saved on change. Default drops it, so
-  // the topic follows the period above; that can delete too, so it is checked the same way.
-  tkeep && tkeep.addEventListener('change', async e => {
-    const sel = e.target, t = sel.dataset.topic, status = $('[data-topic-keep-status]');
-    const days = sel.value === '' ? null : Number(sel.value);
-    const undo = msg => { sel.value = [...sel.options].find(o => o.defaultSelected).value; lock(false); status.textContent = msg; };
-    lock(true);
-    const c = await fetch(`/api/v1/counts?keep_cleared_days=${days ?? 'default'}&topic=${encodeURIComponent(t)}`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
-    if (!c) return undo('Not saved: could not check how many messages this deletes.'); // never delete without the count
-    const n = c.would_remove || 0;
-    if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} in ${t} within the hour. Save?`)) return undo('');
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic_keep_cleared_days: { [t]: days } }) }).catch(() => null);
-    if (r?.ok) return finishSettingsField(r, sel, status);
-    undo(r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.');
+    status.textContent = await subsWhy(r);
   });
 
   // Settings: silences (docs/silences.md). Start one, or end one early.
@@ -1175,32 +1253,13 @@
 
   // Settings: message display switches, each saved on its own.
   disp && disp.addEventListener('change', async e => {
-    const sw = e.target, status = $('[data-display-status]'), t = sw.dataset.topic;
-    const body = t ? { topic_previews: { [t]: sw.value ? sw.value === 'on' : null } } : { [sw.name]: sw.checked }; // null: back to the default
+    const sw = e.target, status = $('[data-display-status]');
     lock(true);
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    const r = await settingsPut({ [sw.name]: sw.checked });
     if (r?.ok) return finishSettingsField(r, sw, status);
-    if (t) sw.value = [...sw.options].find(o => o.defaultSelected).value; else sw.checked = !sw.checked;
+    sw.checked = !sw.checked;
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
-  });
-
-  // Settings: a topic's icon (#199), saved when the box loses focus or on Enter.
-  const ticons = $('[data-topic-icons]');
-  // Enter is caught on keydown: with several URL boxes and no submit button the
-  // browser does not submit the form.
-  ticons && ticons.addEventListener('submit', e => e.preventDefault());
-  ticons && ticons.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
-  ticons && ticons.addEventListener('change', async e => {
-    const box = e.target, status = $('[data-topic-icon-status]');
-    const r = await fetch(`/api/v1/topics/${encodeURIComponent(box.dataset.topic)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon: box.value.trim() }) }).catch(() => null);
-    if (r && r.ok) {
-      box.defaultValue = box.value;
-      asLoaded.set(box, fieldNow(box));
-      status.textContent = `Saved the icon for ${box.dataset.topic}.`;
-      return;
-    }
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
+    status.textContent = await subsWhy(r);
   });
 
   // An icon that fails to load (gone, host down) is hidden, not shown broken (#199), so no gap is left (#309).
@@ -1269,7 +1328,6 @@
   // Settings, webhook body template (#495): show what a delivery would send.
   // The server renders it against a sample event and sends nothing (#241).
   const hookError = $('[data-hook-error]');
-  if (hookError) history.replaceState(null, '', B + '/app/settings#webhooks');
   $('[data-hooks]')?.addEventListener('change', e => {
     const kind = e.target;
     if (!kind.matches('select[name=kind]')) return;

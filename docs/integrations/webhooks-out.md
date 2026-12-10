@@ -9,7 +9,8 @@ service with no WebSocket client still learns what happened.
 
 Webhooks are managed with an admin token, because a webhook sends a topic's
 answers to any URL you give it. In the web inbox, signed in with an admin
-token, Settings > Webhooks adds, edits and deletes them and shows each one's
+token, Settings > Integrations > Webhooks adds (under Add a webhook), edits
+and deletes them and shows each one's
 last 10 deliveries. There, leaving Secret empty on Edit keeps the saved one.
 
 An agent with an admin token uses the MCP tools `hooks`, `set_hook`,
