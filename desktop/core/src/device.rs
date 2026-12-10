@@ -7,16 +7,17 @@
 use crate::client::{Error, Server};
 use crate::keychain::{Keychain, Linked};
 use crate::link::{self, Claim, Link};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often a waiting link asks the server whether it was approved.
 const POLL: Duration = Duration::from_secs(2);
 
 struct Pending {
-    link: Link,
+    link: Arc<Link>,
     base: String,
     asked: Option<Instant>,
+    polling: bool,
 }
 
 #[derive(Default)]
@@ -65,6 +66,7 @@ pub struct Device {
     keys: Result<Keychain, String>,
     name: String,
     inner: Mutex<Inner>,
+    starting: Mutex<()>,
     /// Held for the whole of `session` and `unlink`, server calls included,
     /// so no session is made while an unlink runs (#636). Taken before
     /// `inner`, never while holding it.
@@ -79,6 +81,7 @@ impl Device {
             keys,
             name: name.to_string(),
             inner: Mutex::default(),
+            starting: Mutex::default(),
             one: Mutex::default(),
         };
         device.reload();
@@ -174,6 +177,9 @@ impl Device {
     /// (`plain_ok`) first. `install` is this computer's id from
     /// [`link::install_id`].
     pub fn start(&self, text: &str, plain_ok: bool, install: &str) -> Result<bool, String> {
+        let Ok(starting) = self.starting.try_lock() else {
+            return Err("A link is already starting.".into());
+        };
         let done = |r: Result<bool, String>| {
             let mut i = self.inner.lock().unwrap();
             i.error = r.clone().err().unwrap_or_default();
@@ -183,6 +189,9 @@ impl Device {
             return done(Err(
                 "This computer is already linked. Unlink it first.".into()
             ));
+        }
+        if self.inner.lock().unwrap().pending.is_some() {
+            return Ok(true); // keep the existing claim and its check number
         }
         let Some(target) = link::parse(text) else {
             return done(Err(
@@ -203,10 +212,12 @@ impl Device {
             Err(e) => return done(Err(e.to_string())),
         };
         self.inner.lock().unwrap().pending = Some(Pending {
-            link,
+            link: Arc::new(link),
             base: target.base,
             asked: None,
+            polling: false,
         });
+        drop(starting);
         // The first ask binds this app to the code, so the browser can show
         // the number.
         self.poll();
@@ -228,16 +239,33 @@ impl Device {
     /// screen calls this as it refreshes. `Some` the moment this computer
     /// becomes linked: the token is in the keychain by then.
     pub fn poll(&self) -> Option<Linked> {
+        let (link, base) = {
+            let mut i = self.inner.lock().unwrap();
+            let p = i.pending.as_mut()?;
+            if p.polling || p.asked.is_some_and(|t| t.elapsed() < POLL) {
+                return None;
+            }
+            p.polling = true;
+            p.asked = Some(Instant::now());
+            (Arc::clone(&p.link), p.base.clone())
+        };
+        let outcome = link.claim();
         let mut i = self.inner.lock().unwrap();
-        let p = i.pending.as_mut()?;
-        if p.asked.is_some_and(|t| t.elapsed() < POLL) {
+        let Some(p) = i.pending.as_mut().filter(|p| Arc::ptr_eq(&p.link, &link)) else {
+            drop(i);
+            // Cancelled or replaced during the poll. A token obtained in
+            // that window must not be kept or left linked.
+            if let Ok(Claim::Approved(token)) = outcome {
+                let _ = Server::new(&base, &token).unlink();
+            }
             return None;
-        }
-        p.asked = Some(Instant::now());
-        // ponytail: the lock is held for the call (30 s at most on a server
-        // that hangs), so the screen waits with it. Only this screen asks.
-        let token = match p.link.claim() {
-            Ok(Claim::Waiting) => return None,
+        };
+        p.polling = false;
+        let token = match outcome {
+            Ok(Claim::Waiting) => {
+                i.error.clear();
+                return None;
+            }
             // Offline for a moment: keep waiting, say why.
             Err(e @ Error::Retry(..)) => {
                 i.error = e.to_string();
@@ -258,8 +286,9 @@ impl Device {
         };
         if let Err(e) = self.keys().and_then(|k| k.save(&linked)) {
             // Not kept, so not left valid either.
-            let _ = Server::new(&linked.base, &linked.token).unlink();
             i.error = e;
+            drop(i);
+            let _ = Server::new(&linked.base, &linked.token).unlink();
             return None;
         }
         i.error.clear();
@@ -361,5 +390,60 @@ mod tests {
         ] {
             assert!(!super::local(base), "{base}");
         }
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    #[test]
+    fn waiting_claim_stays_visible_and_cannot_be_replaced_while_polling() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = format!(
+            "clrd://link?server=http%3A%2F%2F{}&code=ABCDEFGHIJKLMNOPQRSTUV",
+            listener.local_addr().unwrap()
+        );
+        let parsed = link::parse(&target).unwrap();
+        let link = Link::start(&parsed, "test", "").unwrap();
+        let check = link.check().to_string();
+        let device = Arc::new(Device::new(Err("test keychain disabled".into()), "test"));
+        device.inner.lock().unwrap().pending = Some(Pending {
+            link: link.into(),
+            base: parsed.base,
+            asked: None,
+            polling: false,
+        });
+        let (asked, arrived) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let peer = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let _ = tcp.read(&mut [0; 2048]);
+            asked.send(()).unwrap();
+            released.recv_timeout(Duration::from_secs(10)).unwrap();
+            tcp.write_all(
+                b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        });
+        let poll = {
+            let d = device.clone();
+            std::thread::spawn(move || d.poll())
+        };
+        arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (tx, seen) = mpsc::channel();
+        let read =
+            std::thread::spawn(move || tx.send((device.view(), device.start(&target, true, ""))));
+        let observed = seen.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        peer.join().unwrap();
+        assert!(poll.join().unwrap().is_none());
+        let _ = read.join().unwrap();
+        let (view, second) = observed.expect("reading the pending claim must not wait for HTTP");
+        assert_eq!(view.check, check);
+        assert_eq!(second, Ok(true), "a second start keeps the existing claim");
     }
 }

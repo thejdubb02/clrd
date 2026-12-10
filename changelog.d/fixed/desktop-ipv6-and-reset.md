@@ -1,1 +1,1 @@
-- Desktop sync can connect to plain HTTP servers at IPv6 literal addresses and backs off between repeated stream resets.
+- Desktop sync can connect to plain HTTP servers at IPv6 literal addresses, backs off between repeated stream resets, and keeps a waiting device link and its check number while the server is slow.
