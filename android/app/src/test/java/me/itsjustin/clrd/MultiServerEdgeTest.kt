@@ -44,6 +44,37 @@ class MultiServerEdgeTest {
         app.acts.submit {}.get(10, TimeUnit.SECONDS)
     }
 
+    @Test fun addingAnotherAddressKeepsSignedOutServer() {
+        val added = bg { app.saveTo("https://b.example", "") }
+        assertTrue(added.id != 0)
+        assertEquals("https://a.example", app.account.serverUrl)
+        assertEquals("https://b.example", added.serverUrl)
+    }
+
+    @Test fun hiddenRowsDoNotFillTheTrayLimit() {
+        val rows = (1..41).map { row("n$it").copy(createdAt = it.toLong()) }
+        app.account.hide(rows.drop(1).map { it.id }, app.account.configGen)
+        app.tray.reconcile(rows, emptySet())
+        assertNotNull(shadowOf(nm).getNotification("n1", 0))
+    }
+
+    @Test fun removingAccountZeroKeepsOtherRemovalMarkers() {
+        app.prefs.edit().putString("removing", "17").commit()
+        app.removeAccount(0)
+        drain()
+        assertEquals("17", app.prefs.getString("removing", null))
+    }
+
+    @Test fun sharedOldChannelStillReportsLostDndBypass() {
+        val other = app.addAccount("https://b.example", "")
+        val old = Sounds.channel(5, app.account.sound)
+        nm.getNotificationChannel(old).setBypassDnd(true)
+        assertTrue(bg { app.account.saveSound("chime") })
+        assertTrue(nm.getNotificationChannel(old).canBypassDnd())
+        assertTrue(app.tray.dndLost())
+        other.db.close()
+    }
+
     /** Server B is between making its new channels and saving its new sound when account 0 redoes its own channels. */
     @Test fun twoServersChangingSoundKeepEachOthersChannels() {
         val a = app.account

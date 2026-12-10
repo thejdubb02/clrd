@@ -1,0 +1,1 @@
+- Android keeps signed-out servers when adding another server, keeps visible notifications in the tray after swipes, reports lost Do Not Disturb bypass on shared sound channels, and retries unreadable approval prompts.

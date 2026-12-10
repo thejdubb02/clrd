@@ -124,7 +124,14 @@ class SyncClient(
         // Set here, not on the thread, so nothing queued after this call can send. The lock waits
         // out a save already past its check, so none lands after a new client has started.
         synchronized(saveLock) { stopped = true; readyLocalApi = null }
-        runCatching { exec.execute { gen++; ws?.close(1000, null); ws = null } }
+        runCatching {
+            exec.execute {
+                gen++
+                ws?.close(1000, null)
+                ws = null
+                exec.shutdownNow() // drop delayed reconnects and replay timers after closing on the owning thread
+            }
+        }
         exec.shutdown()
         sender.shutdown()
     }
@@ -387,7 +394,10 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
             val prompt = p.action == "reply" && runCatching { JSONObject(body).optString("id") }.getOrNull().orEmpty().let { it.isNotEmpty() && it != p.notifId }
             if (!prompt) body else {
                 // Prompt and message first: a failed fetch below resends the tap, and the server answers it with the same prompt.
-                store.apply(listOf(Notif.fromJson(JSONObject(body))), 0, quiet = true)
+                val row = try { Notif.fromJson(JSONObject(body)) }
+                catch (e: org.json.JSONException) { throw IOException("bad approval prompt", e) }
+                catch (e: java.time.format.DateTimeParseException) { throw IOException("bad approval prompt", e) }
+                store.apply(listOf(row), 0, quiet = true)
                 if (!p.told) store.replyOutcome(p, "confirm")
                 changed = false // the question waits for the confirm, so the row fetched below is not our change
                 try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }

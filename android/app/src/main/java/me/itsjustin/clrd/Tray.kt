@@ -162,7 +162,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
         gone.forEach(nm::deleteNotificationChannel)
         // Android never lets an app change a channel's badge setting after creation, so the old channel is replaced.
         nm.deleteNotificationChannel("service")
-        val had = ours.any { it.id in gone && it.id[1] == '5' && it.canBypassDnd() }
+        val oldUrgent = Sounds.channel(5, acct.sound)
+        val newUrgent = Sounds.channel(5, sound)
+        val had = ours.any {
+            it.id[1] == '5' && (it.id in gone || (it.id == oldUrgent && oldUrgent != newUrgent)) && it.canBypassDnd()
+        }
         // A notice still up went with its old channel above; it comes back on the new one while the pass is still off.
         return dndLost(sound, had) && (had || noticeUp)
     }
@@ -257,10 +261,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
         val open = rows.map { it.id }.toSet()
         acct.keepHidden { it in open } // closed rows need no hiding
         dndLost() // a pass turned back on in Android's settings takes the #380 notice with it on the next sync or launch
-        val want = rows.map { TrayStep.plan(it, muted) }.filterIsInstance<TrayStep.Show>()
-            .sortedByDescending { it.n.createdAt }.take(if (App.of(ctx).stack) 32 else 40)
         val hidden = acct.trayHidden // a sync can repost a row just before its swipe is saved: the next pass takes it out (#994)
-        val wantIds = want.filter { it.n.id !in hidden }.map { tag(it.n.id) }.toSet()
+        val want = rows.asSequence().filter { it.id !in hidden }
+            .map { TrayStep.plan(it, muted) }.filterIsInstance<TrayStep.Show>()
+            .sortedByDescending { it.n.createdAt }.take(if (App.of(ctx).stack) 32 else 40).toList()
+        val wantIds = want.map { tag(it.n.id) }.toSet()
         val showing = nm.activeNotifications.filter { it.id == 0 && owns(it.tag, tagPrefix) }.map { it.tag }.toSet()
         showing.filter { it !in wantIds }.forEach { nm.cancel(it, 0) }
         want.forEach { post(it.n, silent = true) } // reposting a showing one updates it (state, buttons) without a sound

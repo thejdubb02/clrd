@@ -59,7 +59,7 @@ class App : Application() {
      * replacing one. Call on [io].
      */
     fun saveTo(url: String, token: String): Account {
-        val a = accountAt(url) ?: account.takeIf { !it.configured }
+        val a = accountAt(url) ?: account.takeIf { it.serverUrl.isEmpty() }
         if (a != null) a.saveServer(url, token)
         val got = a ?: addAccount(url, token).also { redrawTrays() } // the entries already up now name their server
         show(got.id)
@@ -394,7 +394,7 @@ class App : Application() {
         /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "dnd_lost" is account 0's since #860, kept as before; "config_gen" is kept so a sign-in number never comes back. */
         val APPEARANCES = setOf("system", "light", "dark")
         const val UNSENT = "appearance_unsent" // per server, in its own file
-        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "dnd_lost", "install_seed", "servers", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
+        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "dnd_lost", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
 

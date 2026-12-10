@@ -92,6 +92,7 @@ class SyncClientTest {
                         else if (path.contains("noact")) MockResponse().setResponseCode(403).setBody("""{"error":"token lacks the act scope","code":"forbidden"}""")
                         else if (path.contains("denied")) MockResponse().setResponseCode(403).setBody("""{"error":"no","code":"approve_denied"}""")
                         else if (path.contains("badtext")) MockResponse().setResponseCode(400).setBody("""{"error":"text over 1000 characters","code":"bad_request"}""")
+                        else if (path.contains("asked-invalid") && posts.count { it == path } == 1) MockResponse().setResponseCode(202).setBody("""{"id":"prompt","created_at":"invalid"}""")
                         else if (path.contains("asked")) MockResponse().setResponseCode(202).setBody(notifJson("prompt", "active", 7))
                         else MockResponse().setBody(answer(path))
                     }
@@ -218,6 +219,24 @@ class SyncClientTest {
         assertTrue(exec.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals("dismissed", store.rows["a"]!!.state)
         assertEquals(9L, store.lastSeq())
+    }
+
+    @Test fun stopDiscardsScheduledReplayAndRetryWork() {
+        val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        onConnect = { _, ws -> ws.send(ev(1, "waiting", "active")) }
+        start(replayQuietMs = 3_600_000, exec = exec)
+        await { serverSockets.isNotEmpty() }
+        client!!.stop()
+        assertTrue(exec.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test fun invalidApprovalPromptIsRetried() {
+        store.queue += Pending(1, "asked-invalid", "reply", """{"reply":"yes","seq":4}""")
+        current = { notifJson(it, "active", 4) }
+        start()
+        await { store.queue.isEmpty() }
+        assertEquals(2, posts.size)
+        assertEquals(listOf("confirm"), store.outcomes)
     }
 
     @Test fun replayIsCoalescedAndSeqSaved() {
