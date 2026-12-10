@@ -152,7 +152,7 @@ impl Updater {
         }
         let key = PublicKey::decode(&text(&self.pubkey)?).map_err(|e| e.to_string())?;
         // No release yet: GitHub has no newest release to point at.
-        let Some(feed) = get(&self.url, FEED_MAX)? else {
+        let Some(feed) = self.get(&self.url, FEED_MAX)? else {
             return Ok(None);
         };
         let feed: Feed = serde_json::from_slice(&feed)
@@ -176,7 +176,9 @@ impl Updater {
         if signed != Some(feed.version.as_str()) {
             return Err("the update is signed as another version".into());
         }
-        let bytes = get(&package.url, PACKAGE_MAX)?.ok_or("the update server answered 404")?;
+        let bytes = self
+            .get(&package.url, PACKAGE_MAX)?
+            .ok_or("the update server answered 404")?;
         // Checks the file and the comment read above, both against the key.
         key.verify(&bytes, &signature, false)
             .map_err(|_| "the update's signature does not match")?;
@@ -186,6 +188,33 @@ impl Updater {
             version: feed.version,
             file,
         }))
+    }
+
+    /// Nothing for a 404.
+    fn get(&self, url: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
+        let mut answer = crate::client::agent(Duration::from_secs(120))
+            .get(url)
+            .config()
+            // Downloads are often handed on to a file host.
+            .max_redirects(5)
+            // An HTTPS feed requires HTTPS for both requests and all redirects.
+            .https_only(is_https(&self.url) || is_https(url))
+            .build()
+            .call()
+            .map_err(|e| format!("the update server could not be reached: {e}"))?;
+        if answer.status() == 404 {
+            return Ok(None);
+        }
+        if answer.status() != 200 {
+            return Err(format!("the update server answered {}", answer.status()));
+        }
+        answer
+            .body_mut()
+            .with_config()
+            .limit(max)
+            .read_to_vec()
+            .map(Some)
+            .map_err(|e| format!("the update could not be read: {e}"))
     }
 
     /// Starts the verified installer: no questions (`/P`), as an update
@@ -218,32 +247,9 @@ fn text(base64: &str) -> Result<String, String> {
         .ok_or_else(|| "the update's key or signature is not readable".into())
 }
 
-/// Nothing for a 404.
-fn get(url: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
-    let mut answer = crate::client::agent(Duration::from_secs(120))
-        .get(url)
-        .config()
-        // Downloads are often handed on to a file host.
-        .max_redirects(5)
-        // An https address is never handed on to plain http, where someone
-        // on the network could answer "nothing new" for ever.
-        .https_only(url.starts_with("https://"))
-        .build()
-        .call()
-        .map_err(|e| format!("the update server could not be reached: {e}"))?;
-    if answer.status() == 404 {
-        return Ok(None);
-    }
-    if answer.status() != 200 {
-        return Err(format!("the update server answered {}", answer.status()));
-    }
-    answer
-        .body_mut()
-        .with_config()
-        .limit(max)
-        .read_to_vec()
-        .map(Some)
-        .map_err(|e| format!("the update could not be read: {e}"))
+fn is_https(url: &str) -> bool {
+    url.get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
 }
 
 /// Plain dotted numbers only. Anything else is never newer.
@@ -268,5 +274,33 @@ mod tests {
         assert!(!newer("0.1.0", "0.2.0"));
         assert!(!newer("9.9.9-beta", "0.1.0"));
         assert!(!newer("", "0.1.0"));
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn an_https_feed_cannot_download_an_http_package() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let package = format!("http://{}/package", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let _ = conn.read(&mut [0; 2048]);
+            let _ = conn.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        });
+        let updater = Updater {
+            url: "https://example.org/feed".into(),
+            pubkey: String::new(),
+            running: String::new(),
+            target: String::new(),
+            dir: PathBuf::new(),
+            policy: None,
+        };
+        assert!(updater.get(&package, PACKAGE_MAX).is_err());
     }
 }
