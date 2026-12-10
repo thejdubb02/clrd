@@ -101,7 +101,7 @@ try {
     assert.equal(await name.inputValue(), 'unfinished service');
 
     // Saving a theme in place does not leave the Settings form dirty.
-    await draft.goto(base + '/app/settings');
+    await draft.goto(base + '/app/settings#appearance');
     await draft.route('**/api/v1/settings', route => route.fulfill({ json: { theme: 'high-contrast' } }));
     await draft.locator('#palette-pick').selectOption('high-contrast');
     await draft.getByRole('button', { name: 'Save theme' }).click();
