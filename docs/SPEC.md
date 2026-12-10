@@ -783,6 +783,22 @@ scheme.
   while it is still starting is never missed.
   A device whose user cannot be read is refused (401), never let through.
   These are separate from the ntfy password users below.
+- **Trusted proxy header (#1054):** off by default. Set
+  `CLRD_PROXY_AUTH_HEADER` (for example `Remote-User`) together with
+  `CLRD_TRUSTED_PROXIES` so a login proxy (Authelia, Authentik, Tinyauth) can
+  sign a browser into the web inbox and native API without a second login. The
+  header is ignored unless the peer matches an explicitly listed entry in
+  `CLRD_TRUSTED_PROXIES` (an empty list never trusts loopback or private peers)
+  and appears once. The value matches a `person` user in `people` by exact name
+  (never an `agent`), minting or reusing a `proxy-<user_id>` token with `read`
+  and `publish` scopes, `approve` starting `denied`, and access governed by the
+  user's grants on every request (never `admin`). When a listed proxy sends the
+  configured header, it takes precedence over any `clrd_session` cookie (and an
+  unknown or duplicate value fails closed instead of falling back to the
+  cookie). Explicit `Authorization` headers still take precedence (an invalid
+  one never falls back), cross-origin writes are blocked by `sameOrigin`, ntfy
+  routes never accept the header, and proxy-authenticated sessions cannot link
+  a phone, approve browser pairings, or register Web Push subscriptions.
 - Bootstrap: first start with no users prints a one-time admin setup URL to the log.
   `clrd token create --name pixel-9 --scope read,publish` on the CLI.
 - Basic auth (`user:token`) and `?auth=` query param accepted for ntfy-client compatibility.
@@ -1047,11 +1063,11 @@ resolved`), `ntfy_import` and `cache-expiry` (the cache retention prune).
 | Method | Path | Does |
 |---|---|---|
 | GET | `/api/v1/counts` | Exact counts of what the token can read: `{"active":3,"acknowledged":1,"snoozed":2,"dismissed":640,"resolved":12,"inbox":4,"cleared":652}`. `inbox` is active plus acknowledged, `cleared` is dismissed plus resolved. |
-| GET | `/api/v1/topics` | Topics with open counts and icon: `{"topics":[{"topic":"infra","open":2,"icon":"","approvals":false}]}`. `approvals` marks a topic that has carried a message waiting for an answer (section 2.3). |
+| GET | `/api/v1/topics` | Topics with open counts, icon and optional `status_icon`: `{"topics":[{"topic":"infra","open":2,"icon":"","status_icon":"server","approvals":false}]}`. `approvals` marks a topic that has carried a message waiting for an answer (section 2.3). |
 | GET/PUT | `/api/v1/subscriptions` | Which topics reach this owner's devices (section 2.3). GET lists every readable topic with `subscribed`, `open` and `last_at`, plus `filtered` and `new_topics`; PUT takes `{"new_topics"?,"topics"?:{"chat":false}}`. Scope read; `?for=` is full admin only. |
 | GET | `/api/v1/format-check?topic=&by=` | Format check (#308), advice only. Plain string rules over the newest 500 notifications the token can read (in `topic` when given): `markdown_as_text` (format `text` with a `**bold**` pair, `](http`, a code fence or a `# ` heading), `unknown_shortcode` (a `:name:` with a letter that is not in the emoji table, outside code; `12:30:45` never counts), `no_title`, `long_body` (over 2000 characters), `json_dump` (the whole message is a valid JSON object or array). `by=sender` (#320) groups by topic and sending token (the top of its token tree, as kept for #187), adding `sender_id` (`"unknown"` for messages with no known sending token, #391) and `sender` (the token name) to each group and naming the token in the prompt; only a full admin, or the token the sender belongs to (as in Linked devices, #245), gets `sender` and the prompt, anyone else gets both blank (#406); the default `by=topic` leaves both out. Returns `{"checked":N,"problems":N,"topics":[{"topic","sender_id"?,"sender"?,"checked","problems","findings":[{"rule","count","example_id","example","fix"}],"prompt"}],"off":["topic"],"dismissed":[{"topic","rule","sender_id"}]}`, only groups with findings, in topic then sender_id order; topics in `off` are not checked or counted, and a dismissed rule does not count for that topic and sender (`sender_id` "" means every sender); `problems` counts messages with at least one finding; `example` is the newest hit's title and first 200 characters, with anything that looks like a secret (a value after `password=`, `token:`, `Bearer` and the like, the password in `user:pass@host`, a run of 20+ letters and digits) shown as `[hidden]`; `prompt` is text for the user's agent to fix the sender and holds `$CLRD_TOKEN`, never a token. |
 | POST | `/api/v1/format-check/dismiss` | Body `{"topic","rule","sender_id"?,"dismissed"?}` (#320): stop `rule` counting in `topic` for that sending token (`"unknown"` for the group with no known sender), or every sender without `sender_id`. `"dismissed":false` undoes it. Unknown rule is a 400. Scope publish on the topic. Nothing is dismissed until set. |
-| PUT | `/api/v1/topics/{topic}` | Body `{"icon":"https://..."}` sets the topic's icon; `""` removes it. `{"checkin":"25h"}` makes the topic expect a message at least that often (1m to 8784h, `""` for off): when one is late the server publishes an urgent notification with external_id `clrd-checkin`, and the next message to the topic resolves it. `{"format_check":false}` leaves the topic out of the format check, `true` (the default) puts it back (#320). `{"device_actions":true}` lets senders add `http` and `broadcast` actions (section 2, #401), `false` (the default) refuses them; this key needs scope admin on the topic, and a body with it and a token without admin changes nothing. A body with none of these keys is a 400. Scope publish on the topic. |
+| PUT | `/api/v1/topics/{topic}` | Body `{"icon":"https://..."}` sets the topic's icon; `""` removes it. `{"status_icon":"server"}` sets the built-in monochrome Android status bar icon (`alert`, `bell`, `bolt`, `calendar`, `chat`, `check`, `code`, `home`, `mail`, `money`, `server`, `shield`, or `""` for the default clrd mark; synced to connected devices in `settings.topic_status_icons`, #1056). `{"checkin":"25h"}` makes the topic expect a message at least that often (1m to 8784h, `""` for off): when one is late the server publishes an urgent notification with external_id `clrd-checkin`, and the next message to the topic resolves it. `{"format_check":false}` leaves the topic out of the format check, `true` (the default) puts it back (#320). `{"device_actions":true}` lets senders add `http` and `broadcast` actions (section 2, #401), `false` (the default) refuses them; this key needs scope admin on the topic, and a body with it and a token without admin changes nothing. A body with none of these keys is a 400. Scope publish on the topic. |
 | GET | `/api/v1/topics/{topic}/templates` | The topic's saved webhook templates (secret hidden, `has_secret` shown) and the built-in names. Scope publish on the topic. |
 | PUT | `/api/v1/topics/{topic}/templates/{name}` | Save a webhook template (section 5). Replaces the whole template; under a built-in name it overrides only the fields given. Scope publish on the topic. |
 | DELETE | `/api/v1/topics/{topic}/templates/{name}` | Remove a saved template. Scope publish on the topic. |
@@ -1520,7 +1536,7 @@ from section 5. Setup tools, each one REST call: path arguments go in the URL,
 the rest is the body of a POST or PUT, and state changes add `via: "mcp"`: `dismiss(id)`, `reopen(id)`, `clear(topic | ids)`,
 `device_clears(id, everywhere)` (`PUT /api/v1/devices/{id}/clears`), `silences()`,
 `silence(topic?, tag?, for | until, comment?)`, `end_silence(id)`,
-`set_topic(topic, icon?, checkin?, format_check?, device_actions?)`, `templates(topic)`,
+`set_topic(topic, icon?, status_icon?, checkin?, format_check?, device_actions?)`, `templates(topic)`,
 `set_template(topic, name, ...)`, `delete_template(topic, name)`,
 `preview_template(topic, name, payload, headers?, template?)`, and, admin
 only, `hooks(topic)`, `set_hook(topic, name, url, events?, secret?, body?)`,
@@ -1578,7 +1594,11 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   only peers whose rightmost `X-Forwarded-For` hop is taken as the client
   address, and whose `X-Forwarded-Proto` sets the scheme of links built from
   the request when `CLRD_BASE_URL` is unset. Unset, any loopback or
-  private-network peer is trusted.
+  private-network peer is trusted for those two headers.
+  `CLRD_PROXY_AUTH_HEADER` (unset; off): HTTP header name (for example
+  `Remote-User`) accepted from listed `CLRD_TRUSTED_PROXIES` peers to sign in
+  an existing person user on the web inbox and native API (section 4). Requires
+  `CLRD_TRUSTED_PROXIES` to be set.
   `CLRD_HOOK_ALLOW` (`on`; `off` locks the webhook allow list of section 5
   empty, whatever is saved, and no token can change it).
   `CLRD_METRICS` (`off`; `on` turns on `GET /metrics` in Prometheus text
@@ -1803,6 +1823,7 @@ JavaScript off the web page shows every section and no search box.
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
 | Notifications | `full-screen-alerts` | Full-screen alerts | urgent, priority, alarm, lock screen | Android, per topic and phone |
 | Notifications | `muted-topics` | Muted topics | mute, topic, pop up, quiet | Android |
+| Notifications | `status-icons` | Status bar icons | status, icon, status bar, topic, small icon | Android |
 | Notifications | `battery` | Battery | battery, background, delayed, killed, optimization | Android |
 | Inbox | `stack` | Stack by topic | group, fold, bundle, collapse | both |
 | Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, commands, accessibility | web |

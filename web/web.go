@@ -648,6 +648,7 @@ type Snapshot struct {
 	Templates                         []Template // saved webhook templates (#129), Settings only
 	CanTemplates                      bool       // the token may publish, so it may save templates
 	CanInvite                         bool       // the token may make an agent invite (#456): a person's session or a full admin
+	ProxyAuth                         bool       // signed in via trusted proxy header (#1054): hides per-device Web Push and Link a phone
 	BuiltinTemplates                  []string   // names of the built-in webhook templates
 	CanSenders                        bool       // a full admin: the Senders page is theirs (#119)
 	Senders                           []Sender   // the Senders page only

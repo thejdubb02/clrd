@@ -110,6 +110,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -125,6 +126,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -2206,28 +2209,35 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val status by app.status.collectAsState()
     // Only a full admin may list senders; for any other token this stays null and the setting is left out.
     val senders = remember(saved) { mutableStateOf<List<org.json.JSONObject>?>(null) }
+    val serverTopics = remember(saved) { mutableStateOf<List<String>>(emptyList()) }
     // Snooze times and linked devices need a token the server takes for reads; a rejected or publish-only one hides them (#604).
     var reads by remember(saved) { mutableStateOf(false) }
     val rejected = status == SyncClient.Status.AUTH_FAILED
     LaunchedEffect(saved, resumes, rejected) {
-        if (rejected) { senders.value = null; reads = false } // nothing fetched with the old answer stays on screen
+        if (rejected) { senders.value = null; serverTopics.value = emptyList(); reads = false } // nothing fetched with the old answer stays on screen
         if (rejected || !app.configured) return@LaunchedEffect
         val a = app.shown.value
         app.io.execute {
             val api = a.api() // read here, behind a certificate pick already queued, so it never gets the retired client (#887)
             runCatching { api.get("/api/v1/settings") }.onSuccess { reads = true }.onFailure { if ((it as? HttpError)?.isAuth == true) reads = false }
             senders.value = runCatching { objects(org.json.JSONObject(api.get("/api/v1/senders")), "senders") }.getOrNull()
+            runCatching {
+                objects(org.json.JSONObject(api.get("/api/v1/topics")), "topics").mapNotNull { it.optString("topic").takeIf(String::isNotEmpty) }
+            }.getOrNull()?.let { serverTopics.value = it }
         }
     }
     // A live stream needs scope read too, so it proves the same after an offline start; a late probe answer never beats a rejection.
     val canRead = !rejected && (reads || status == SyncClient.Status.CONNECTED)
     val subs by app.subs.collectAsState()
+    val statusIcons by a.topicStatusIcons.collectAsState()
+    val iconTopics = remember(topics, serverTopics.value, statusIcons) { (topics + serverTopics.value + statusIcons.keys).distinct().sorted() }
     var subsGone by remember(saved) { mutableStateOf(false) }
     val alertTopics = (topics + subs?.topics?.keys.orEmpty() + a.fullScreenTopics).distinct().sorted()
     val open = mapOf(
         "full-screen-alerts" to (app.configured && alertTopics.isNotEmpty()),
         "subscriptions" to (app.configured && subs != null && !subsGone),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
+        "status-icons" to (app.configured && iconTopics.isNotEmpty()),
         "swipe" to app.configured, "formatting" to app.configured, "snooze" to (app.configured && canRead), "devices" to (app.configured && (canRead || rejected)), // rejected: a publish-only phone may still unlink itself (#643)
         "senders" to (app.configured && !rejected && senders.value != null),
     )
@@ -2356,6 +2366,56 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                     }
                 }
             }
+            "status-icons" -> {
+                Title(R.string.status_icons)
+                Explain(R.string.status_icons_explain)
+                var picking by remember(saved) { mutableStateOf<String?>(null) }
+                var iconErr by remember(saved) { mutableStateOf<String?>(null) }
+                iconTopics.forEach { t ->
+                    val cur = StatusIcons.known(statusIcons[t])
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { picking = t }.padding(vertical = 8.dp),
+                    ) {
+                        StatusIconGlyph(cur, b.ink)
+                        Spacer(Modifier.width(12.dp))
+                        Text(t, color = b.ink, modifier = Modifier.weight(1f))
+                        Text(stringResource(StatusIcons.label(cur)), style = Mono, color = b.slate)
+                    }
+                }
+                iconErr?.let { Text(it, color = b.signal, fontSize = 13.sp) }
+                picking?.let { t ->
+                    val cur = StatusIcons.known(statusIcons[t])
+                    AlertDialog(
+                        onDismissRequest = { picking = null },
+                        title = { Text(stringResource(R.string.status_icon_pick, t)) },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                StatusIcons.ALL.forEach { name ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            picking = null
+                                            iconErr = null
+                                            app.io.execute {
+                                                val err = a.saveTopicStatusIcon(t, name)
+                                                android.os.Handler(app.mainLooper).post { iconErr = err }
+                                            }
+                                        }.padding(vertical = 8.dp),
+                                    ) {
+                                        RadioButton(selected = name == cur, onClick = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        StatusIconGlyph(name, b.ink)
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(stringResource(StatusIcons.label(name)), color = b.ink)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { picking = null }) { Text(stringResource(R.string.subs_close)) } },
+                    )
+                }
+            }
             "stack" -> Toggle(R.string.stack, R.string.stack_explain, stack) { on ->
                 stack = on
                 app.stack = on
@@ -2438,6 +2498,21 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
         TextButton(onClick = { runCatching { uri.openUri("$REPO/issues") } }) { Text(stringResource(R.string.report_problem), color = b.ink) }
         Text(stringResource(R.string.about, BuildConfig.VERSION_NAME), style = Mono, color = b.slate)
     }
+}
+
+/** Draws a monochrome status icon drawable via the framework VectorDrawable, avoiding Compose's XML vector parser in the APK. */
+@Composable
+private fun StatusIconGlyph(name: String?, tint: Color, modifier: Modifier = Modifier.size(20.dp)) {
+    val ctx = LocalContext.current
+    val id = StatusIcons.drawable(name)
+    val argb = tint.toArgb()
+    val drawable = remember(ctx, id, argb) { ctx.getDrawable(id)?.mutate()?.apply { setTint(argb) } }
+    Box(modifier.drawBehind {
+        drawable?.let {
+            it.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+            it.draw(drawContext.canvas.nativeCanvas)
+        }
+    })
 }
 
 internal const val REPO = "https://github.com/thejdubb02/clrd"

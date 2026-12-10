@@ -11,6 +11,7 @@ internal val SETTINGS = listOf(
     Setting(R.string.section_notifications, "subscriptions", R.string.subs_title, R.string.subs_explain, listOf("subscribe", "unsubscribe", "topic", "follow", "new topics")),
     Setting(R.string.section_notifications, "full-screen-alerts", R.string.full_screen_alerts, R.string.full_screen_explain, listOf("urgent", "priority", "alarm", "lock screen")),
     Setting(R.string.section_notifications, "muted-topics", R.string.topics, R.string.topics_explain, listOf("mute", "topic", "pop up", "quiet")),
+    Setting(R.string.section_notifications, "status-icons", R.string.status_icons, R.string.status_icons_explain, listOf("status", "icon", "status bar", "topic", "small icon")),
     Setting(R.string.section_notifications, "shade-clears", R.string.shade_clears, R.string.shade_clears_explain, listOf("swipe", "shade", "tray", "clear everywhere", "dismiss")),
     Setting(R.string.section_notifications, "battery", R.string.battery, R.string.battery_explain, listOf("battery", "background", "delayed", "killed", "optimization")),
     Setting(R.string.section_inbox, "stack", R.string.stack, R.string.stack_explain, listOf("group", "fold", "bundle", "collapse")),

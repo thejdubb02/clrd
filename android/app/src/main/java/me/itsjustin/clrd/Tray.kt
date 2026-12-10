@@ -272,6 +272,39 @@ class Tray(private val ctx: Context, private val acct: Account) {
         summaries()
     }
 
+    /**
+     * Quietly updates the small icon on currently displayed notifications and summaries belonging to [topics]
+     * (e.g. after a per-topic status bar icon change, #1056), without reposting unrelated notifications or
+     * summaries and without re-entering the image-loading or full-reconcile paths.
+     */
+    fun refreshTopics(topics: Set<String>, lookup: (String) -> Notif?) {
+        if (topics.isEmpty()) return
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        for (sbn in nm.activeNotifications) {
+            when {
+                sbn.id == 0 && owns(sbn.tag, tagPrefix) -> {
+                    val n = lookup(sbn.tag.removePrefix(tagPrefix)) ?: continue
+                    if (n.topic !in topics) continue
+                    val updated = android.app.Notification.Builder.recoverBuilder(ctx, sbn.notification)
+                        .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[n.topic]))
+                        .setOnlyAlertOnce(true)
+                        .build()
+                    nm.notify(sbn.tag, 0, updated)
+                }
+                sbn.id == SUMMARY_ID && owns(sbn.tag, group) -> {
+                    val topic = sbn.tag.removePrefix(group)
+                    if (topic !in topics) continue
+                    val updated = android.app.Notification.Builder.recoverBuilder(ctx, sbn.notification)
+                        .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[topic]))
+                        .build()
+                    nm.notify(sbn.tag, SUMMARY_ID, updated)
+                }
+            }
+        }
+    }
+
     /** Takes every entry of this account out of the tray, for a removed server. Writes nothing: its files are going. */
     fun clear() {
         nm.activeNotifications.filter { (it.id == 0 && owns(it.tag, tagPrefix)) || (it.id == SUMMARY_ID && owns(it.tag, group)) }.forEach { nm.cancel(it.tag, it.id) }
@@ -305,7 +338,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
                 .putExtra(EXTRA_IDS, ids)
                 .putExtra(EXTRA_SERVER, server)
             val b = NotificationCompat.Builder(ctx, rows.maxOf { it.notification.channelId })
-                .setSmallIcon(R.drawable.ic_stat_clrd)
+                .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[topic]))
                 .setContentTitle(topic)
                 .setContentText(ctx.resources.getQuantityString(R.plurals.tray_stack, rows.size, rows.size))
                 .setSubText(sub(topic))
@@ -331,7 +364,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
         val text = Md.tray(n.message, n.isMarkdown && acct.formatting.value)
         val channel = Sounds.channel(n.priority, acct.sound)
         val b = NotificationCompat.Builder(ctx, channel)
-            .setSmallIcon(R.drawable.ic_stat_clrd)
+            .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[n.topic]))
             .setContentTitle(n.title.ifEmpty { n.topic })
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
