@@ -351,6 +351,9 @@ func (h *Handler) call(r *http.Request, name string, a map[string]any) (any, err
 		if v, ok := a["tags"]; ok {
 			body["tags"] = v
 		}
+		if v, ok := a["pinned"]; ok {
+			body["pinned"] = v
+		}
 		if v, ok := a["devices"]; ok {
 			body["devices"] = v // anything but a list of strings is the server's 400, never a send to everyone
 		}

@@ -2201,7 +2201,9 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val statusIcons by a.topicStatusIcons.collectAsState()
     val iconTopics = remember(topics, serverTopics.value, statusIcons) { (topics + serverTopics.value + statusIcons.keys).distinct().sorted() }
     var subsGone by remember(saved) { mutableStateOf(false) }
+    val alertTopics = (topics + subs?.topics?.keys.orEmpty() + a.fullScreenTopics).distinct().sorted()
     val open = mapOf(
+        "full-screen-alerts" to (app.configured && alertTopics.isNotEmpty()),
         "subscriptions" to (app.configured && subs != null && !subsGone),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
         "status-icons" to (app.configured && iconTopics.isNotEmpty()),
@@ -2335,6 +2337,22 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                 Title(R.string.subs_title)
                 Explain(R.string.subs_explain)
                 SubscriptionSettings(app, resumes) { subsGone = true }
+            }
+            "full-screen-alerts" -> {
+                var selected by remember(a.configGen) { mutableStateOf(a.fullScreenTopics) }
+                Title(R.string.full_screen_alerts)
+                if (!remember(resumes) { Tray.fullScreenAllowed(ctx.getSystemService(android.app.NotificationManager::class.java)) }) TextButton(onClick = {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${ctx.packageName}"))) }
+                }) { Text(stringResource(R.string.sound_open_settings), color = b.ink) }
+                alertTopics.forEach { t ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(t, color = b.ink, modifier = Modifier.weight(1f))
+                        Switch(checked = t in selected, onCheckedChange = { on ->
+                            selected = if (on) selected + t else selected - t
+                            a.fullScreenTopics = selected
+                        })
+                    }
+                }
             }
             "muted-topics" -> {
                 Title(R.string.topics)

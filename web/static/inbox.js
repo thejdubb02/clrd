@@ -120,8 +120,8 @@
   try { stacking = localStorage.getItem('clrd.stack') === '1'; } catch {}
   const stackOn = () => stacking && !new URLSearchParams(location.search).has('topic');
   const byTopic = cs => { const m = new Map(); for (const c of cs) m.set(c.dataset.topic, [...(m.get(c.dataset.topic) || []), c]); return m; };
-  // Where the cards go with stacking on: each topic's cards together, at its newest one's place.
-  const stackOrder = cs => stackOn() ? [...byTopic(cs).values()].flat() : cs;
+  const isPinned = c => c.hasAttribute('data-pinned');
+  const stackOrder = cs => stackOn() ? [...cs.filter(isPinned), ...byTopic(cs.filter(c => !isPinned(c))).values()].flat() : cs;
   // Focus inside a stack, as the topic and which button, so a rebuild can put it back.
   const stackFocus = () => {
     const el = document.activeElement, s = el && el.closest && el.closest('[data-stack]:not(.is-leaving)');
@@ -143,7 +143,7 @@
   function restack(focus = stackFocus()) {
     if (!list || !stackTpl) return;
     list.querySelectorAll('[data-stack]:not(.is-leaving)').forEach(s => s.remove());
-    const groups = byTopic(cards());
+    const groups = byTopic(cards().filter(c => !isPinned(c)));
     cards().forEach(c => { c.hidden = false; });
     if (!stackOn()) return;
     for (const [t, g] of groups) {
@@ -509,7 +509,7 @@
       c.remove();
       if (!clearing.size) restack();
       else {
-        const t = c.dataset.topic, g = cards().filter(x => x.dataset.topic === t);
+        const t = c.dataset.topic, g = cards().filter(x => !isPinned(x) && x.dataset.topic === t);
         const s = list.querySelector(`[data-stack="${CSS.escape(t)}"]:not(.is-leaving)`);
         if (s && !g.some(x => clearing.has(x.dataset.id))) {
           if (g.length > 1) fill(s, g);
@@ -1311,7 +1311,7 @@
       // A stack sends the ids it holds, not its topic: clearing a topic on the
       // server would also clear that topic's snoozed notifications.
       const s = act === 'clear-stack' && b.closest('[data-stack]');
-      const ids = cards().filter(c => !s || c.dataset.topic === s.dataset.stack).map(c => c.dataset.id);
+      const ids = cards().filter(c => !s || (!isPinned(c) && c.dataset.topic === s.dataset.stack)).map(c => c.dataset.id);
       const unlock = lockCardAction(b); // one tap, one clear
       ids.forEach(id => clearing.add(id)); // two clears at once share it
       const r = ids.length && await post('/api/v1/notifications/clear', { ids, via: 'web_bulk' });

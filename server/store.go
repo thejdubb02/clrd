@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   requested_topic TEXT NOT NULL DEFAULT '',
   muted INTEGER NOT NULL DEFAULT 0,
   cleared_at INTEGER,
-  hook_notice TEXT NOT NULL DEFAULT ''
+  hook_notice TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_open_key ON notifications(topic, external_id)
   WHERE external_id != '' AND state NOT IN ('dismissed', 'resolved');
@@ -318,6 +319,7 @@ type Notification struct {
 
 	// RequestedTopic is the topic the sender named when a route sent it elsewhere (#119).
 	RequestedTopic string `json:"requested_topic,omitempty"`
+	Pinned         bool   `json:"pinned,omitempty"`
 	// Changed is set on the answer to a state change only: false when the row
 	// already had that state, so a retried action is not taken as new (#693).
 	Changed *bool `json:"changed,omitempty"`
@@ -414,7 +416,7 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("hook notice index: %w", err)
 	}
-	for _, add := range []string{`notifications ADD COLUMN muted INTEGER NOT NULL DEFAULT 0`, `senders ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'`,
+	for _, add := range []string{`notifications ADD COLUMN muted INTEGER NOT NULL DEFAULT 0`, `notifications ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`, `senders ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'`,
 		`senders ADD COLUMN last_topic TEXT NOT NULL DEFAULT ''`, `senders ADD COLUMN alarm_from INTEGER NOT NULL DEFAULT 0`,
 		`senders ADD COLUMN alarm_topic TEXT NOT NULL DEFAULT ''`} {
 		if err := addColumn(db, `ALTER TABLE `+add, "alter "+add); err != nil {
@@ -670,7 +672,7 @@ func nullMS(t *time.Time) any {
 
 const notifCols = `id, topic, external_id, title, message, format, priority, tags, click, icon, actions, attachment, file, reply,
   state, state_by, state_by_id, snooze_until, created_at, updated_at, seq, expires_at, silenced, repeat, sender, confirm, marks, devices, reply_text,
-  requested_topic, muted, color, hook_notice`
+  requested_topic, muted, color, hook_notice, pinned`
 
 type scanner interface{ Scan(...any) error }
 
@@ -682,7 +684,7 @@ func scanNotification(r scanner) (*Notification, error) {
 	err := r.Scan(&n.ID, &n.Topic, &n.ExternalID, &n.Title, &n.Message, &n.Format, &n.Priority, &tags, &n.Click,
 		&n.Icon, &actions, &att, &n.file, &n.Reply, &n.State, &n.StateBy, &n.StateByID, &snooze, &created, &updated, &n.Seq, &expires,
 		&n.Silenced, &rep, &n.sender, &n.confirm, &marks, &devs, &n.ReplyText,
-		&n.RequestedTopic, &n.muted, &n.Color, &n.hookNotice)
+		&n.RequestedTopic, &n.muted, &n.Color, &n.hookNotice, &n.Pinned)
 	if err != nil {
 		return nil, err
 	}
@@ -747,16 +749,16 @@ func saveNotification(tx *sql.Tx, n *Notification, typ string) error {
 	} else {
 		n.Devices = []string{} // every event says [] for everyone, never null
 	}
-	_, err := tx.Exec(`INSERT INTO notifications (`+notifCols+`) VALUES (`+placeholders(33)+`)
+	_, err := tx.Exec(`INSERT INTO notifications (`+notifCols+`) VALUES (`+placeholders(34)+`)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, message=excluded.message, format=excluded.format,
 		priority=excluded.priority, tags=excluded.tags, click=excluded.click, icon=excluded.icon, actions=excluded.actions,
 		attachment=excluded.attachment, file=excluded.file,
 		reply=excluded.reply, state=excluded.state, state_by=excluded.state_by, state_by_id=excluded.state_by_id, snooze_until=excluded.snooze_until,
 		updated_at=excluded.updated_at, seq=excluded.seq, expires_at=excluded.expires_at, silenced=excluded.silenced, repeat=excluded.repeat, sender=excluded.sender, confirm=excluded.confirm, marks=excluded.marks, devices=excluded.devices, reply_text=excluded.reply_text,
-		requested_topic=excluded.requested_topic, muted=excluded.muted, color=excluded.color`,
+		requested_topic=excluded.requested_topic, muted=excluded.muted, color=excluded.color, pinned=excluded.pinned`,
 		n.ID, n.Topic, n.ExternalID, n.Title, n.Message, n.Format, n.Priority, string(tags), n.Click, n.Icon, string(actions),
 		att, n.file, n.Reply, n.State, n.StateBy, n.StateByID, nullMS(n.SnoozeUntil), ms(n.CreatedAt), ms(n.UpdatedAt), n.Seq, nullMS(n.ExpiresAt),
-		n.Silenced, rep, n.sender, n.confirm, marks, devs, n.ReplyText, n.RequestedTopic, n.muted, n.Color, n.hookNotice)
+		n.Silenced, rep, n.sender, n.confirm, marks, devs, n.ReplyText, n.RequestedTopic, n.muted, n.Color, n.hookNotice, n.Pinned)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return errf(409, "conflict", "an open notification with external_id %q already exists in %q", n.ExternalID, n.Topic)
 	}
@@ -852,6 +854,9 @@ func appendEvent(tx *sql.Tx, e *Event, t time.Time, keepRow bool) error {
 	if e.Only == "" { // one device's copy keeps the row's seq
 		e.Notification.Seq, e.Notification.UpdatedAt = e.Seq, t
 		if keepRow {
+			if e.Notification.Final() {
+				e.Notification.Pinned = false
+			}
 			if err := saveNotification(tx, e.Notification, e.Type); err != nil {
 				return err
 			}
@@ -931,6 +936,7 @@ type PublishInput struct {
 	// Devices limits who alerts (#82): device names or token ids, each a
 	// device that may read the topic. The rest list it silenced. Empty is everyone.
 	Devices []string `json:"devices,omitempty"`
+	Pinned  bool     `json:"pinned,omitempty"`
 
 	// Set by the sender's rules (#119): the topic it named, before routing.
 	requested        string
@@ -1065,6 +1071,7 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 				n.Title, n.Message, n.Format, n.Priority, n.Tags, n.Click, n.Icon, n.Actions, n.Reply =
 					in.Title, in.Message, format, in.Priority, in.Tags, in.Click, in.Icon, in.Actions, "" // a new question starts unanswered
 				n.ReplyText = ""
+				n.Pinned = n.Pinned || in.Pinned
 				replaced, n.Attachment, n.file, n.ExpiresAt, n.Repeat, n.sender = n.file, in.Attachment, in.file, expires, repeat, sender
 				n.Devices, n.muted, n.RequestedTopic, n.Color = in.Devices, in.muted, in.requested, in.Color
 				if in.Reopen && n.State == Acknowledged {
@@ -1093,7 +1100,7 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 		n := &Notification{ID: s.newID(t), Topic: in.Topic, ExternalID: in.ExternalID, Title: in.Title,
 			Message: in.Message, Format: format, Priority: in.Priority, Tags: in.Tags, Click: in.Click, Icon: in.Icon, Color: in.Color, Actions: in.Actions,
 			Attachment: in.Attachment, file: in.file, State: Active, StateBy: tok.Name, StateByID: tok.ID, CreatedAt: t, ExpiresAt: expires,
-			Repeat: repeat, sender: sender, hookNotice: in.hookNotice, Devices: in.Devices, muted: in.muted, RequestedTopic: in.requested}
+			Repeat: repeat, sender: sender, hookNotice: in.hookNotice, Devices: in.Devices, muted: in.muted, RequestedTopic: in.requested, Pinned: in.Pinned}
 		if in.SnoozeUntil != nil && in.SnoozeUntil.After(t) {
 			u := in.SnoozeUntil.UTC().Truncate(time.Millisecond)
 			n.State, n.SnoozeUntil = Snoozed, &u
@@ -1110,13 +1117,13 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 	if replaced != "" && replaced != in.file {
 		os.Remove(filepath.Join(s.opt.Attachments, replaced))
 	}
-	return senderView(tok, evs[0].Notification, true), nil
+	return senderView(tok, evs[0].Notification, true, in.Pinned), nil
 }
 
 // senderView is what a token that may not read the topic gets back: a
 // publish can land on someone else's notification (same external_id), and
 // resolve acts on one, so only the id and what the sender set come back.
-func senderView(tok *Token, n *Notification, own bool) *Notification {
+func senderView(tok *Token, n *Notification, own, requestedPin bool) *Notification {
 	if n == nil || tok.may(ScopeRead, n.Topic) {
 		return n
 	}
@@ -1124,7 +1131,7 @@ func senderView(tok *Token, n *Notification, own bool) *Notification {
 	if own { // a publish: the content is the sender's own; the state is not
 		v.Title, v.Message, v.Priority, v.Tags, v.Click, v.Icon, v.Actions, v.Attachment, v.ExpiresAt =
 			n.Title, n.Message, n.Priority, n.Tags, n.Click, n.Icon, n.Actions, n.Attachment, n.ExpiresAt
-		v.RequestedTopic = n.RequestedTopic
+		v.RequestedTopic, v.Pinned = n.RequestedTopic, requestedPin
 		v.State = Active
 	}
 	return v
@@ -1275,7 +1282,7 @@ func (s *Server) Edit(ctx context.Context, tok *Token, id, message string) (*Not
 	if err != nil {
 		return nil, err
 	}
-	return senderView(tok, out, false), nil
+	return senderView(tok, out, false, false), nil
 }
 
 // ActByKey applies ack or resolve to the open notification with topic and external_id.
@@ -1331,7 +1338,7 @@ func (s *Server) act(ctx context.Context, tok *Token, action, via string, until 
 	if err != nil {
 		return nil, err
 	}
-	v := *senderView(tok, out, false)
+	v := *senderView(tok, out, false, false)
 	v.Changed = &changed
 	return &v, nil
 }
@@ -1818,13 +1825,14 @@ func queryNotifications(q interface {
 
 // ListQuery filters List. State is open (default), all, or one state.
 type ListQuery struct {
-	Topics []string
-	Skip   []string // topics to leave out (#320)
-	State  string
-	Q      string
-	Before string
-	Limit  int
-	All    bool // subscribed=all: every readable topic, subscribed or not (#617)
+	Topics      []string
+	Skip        []string // topics to leave out (#320)
+	State       string
+	Q           string
+	Before      string
+	Limit       int
+	PinnedFirst bool // web inbox only; API pagination stays in id order
+	All         bool // subscribed=all: every readable topic, subscribed or not (#617)
 }
 
 // List returns notifications newest first, limited to what tok may read.
@@ -1910,7 +1918,11 @@ func (s *Server) List(ctx context.Context, tok *Token, lq ListQuery) ([]*Notific
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, ` AND `)
 	}
-	ns, err := queryNotifications(s.db, q+(` ORDER BY id DESC LIMIT `+strconv.Itoa(lq.Limit)), args...)
+	order := `id DESC`
+	if lq.PinnedFirst {
+		order = `pinned DESC, ` + order
+	}
+	ns, err := queryNotifications(s.db, q+` ORDER BY `+order+` LIMIT `+strconv.Itoa(lq.Limit), args...)
 	forReader(tok, ns...)
 	return ns, err
 }

@@ -276,6 +276,14 @@ func TestSendDevices(t *testing.T) {
 	}
 }
 
+func TestSendPinned(t *testing.T) {
+	f := &fakeAPI{}
+	callTool(t, New(f), "send", map[string]any{"topic": "ci", "message": "m", "pinned": true})
+	if _, b := f.last(); b["pinned"] != true {
+		t.Fatalf("pin missing from publish request: %v", b)
+	}
+}
+
 func TestBigNumberArgs(t *testing.T) {
 	f := &fakeAPI{}
 	h := New(f)

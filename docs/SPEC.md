@@ -41,6 +41,7 @@ A **notification**:
   "title": "Nightly backup failed",
   "message": "restic exited 1 after 4m 12s.",
   "format": "markdown",        // or "text"; section 2.1. Missing in old events = markdown
+  "pinned": true,             // optional, true while the row has a pin
   "priority": 4,               // 1..5, ntfy scale. 5 = urgent (Signal orange)
   "tags": ["backup"],
   "click": "https://...",      // optional
@@ -127,6 +128,27 @@ as emoji but leave the tag emoji out, since ntfy apps add those themselves.
   and clears `reply`. With `"reopen": true` an acknowledged row also goes
   back to `active` in the same write. After it is final, a new publish
   makes a new row.
+
+**Pins (#1055):** publish with `"pinned": true` through the native API
+or MCP `send` to keep a notification pinned until it is cleared or resolved.
+The pin survives updates by external ID and acknowledgment. Snoozing hides
+the alert until it wakes, keeping its pin. Clearing or resolving removes the
+pin, and reopening a cleared row does not bring the pin back. The web inbox
+shows pins above other cards, outside topic stacks. A live-only message
+cannot be pinned.
+
+Android posts pinned shade notifications as ongoing. Android 13 and below
+and the lock screen protect these from swiping. Android 14 and later allow
+swiping them away while unlocked. That swipe only hides the shade entry on
+that phone, even with Swipe clears everywhere enabled. The server pin and
+other devices stay unchanged.
+
+**Full-screen alerts (#1055):** Android can show new priority 5 alerts over
+the lock screen for topics selected under Settings, Priority 5 alerts over the lock screen.
+No topics are selected by default. The selection belongs to this phone
+and server. Android 14 and later require the phone's full-screen alert
+access. Without it the app posts its regular high-priority notification.
+Muted and silenced alerts never launch a full-screen alert.
 
 **Silences:** a silence mutes a topic, a tag, or a tag within a topic until a
 set time (`POST /api/v1/silences`). Notifications still arrive, sync and show;
@@ -1614,7 +1636,8 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   again. The phone's own "Swipe clears everywhere" setting (off by default, #271) makes a lone
   swipe a clear, sent with `via` `tray_swipe`: Android sends the same delete for a swipe, a stack or
   bundle swipe and Clear all, so the app waits one second and clears only when no other row left the
-  shade within one second of it. A stack swipe and Clear all on several rows still only hide. Buttons ACK, SNOOZE (for `snooze_default`), CLEAR are deliberate taps and do sync.
+  shade within one second of it. Pinned notifications always only hide on a shade swipe.
+  A stack swipe and Clear all on several rows still only hide. Buttons ACK, SNOOZE (for `snooze_default`), CLEAR are deliberate taps and do sync.
 - Incoming `dismissed`/`resolved` event -> `NotificationManager.cancel(tag)`. That is the headline feature.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
 - Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
@@ -1798,6 +1821,7 @@ JavaScript off the web page shows every section and no search box.
 | Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic | both |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
+| Notifications | `full-screen-alerts` | Priority 5 alerts over the lock screen | urgent, full-screen, alarm | Android, per topic and phone |
 | Notifications | `muted-topics` | Muted topics | mute, topic, pop up, quiet | Android |
 | Notifications | `status-icons` | Status bar icons | status, icon, status bar, topic, small icon | Android |
 | Notifications | `battery` | Battery | battery, background, delayed, killed, optimization | Android |
