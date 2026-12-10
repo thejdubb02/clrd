@@ -141,7 +141,9 @@ Android posts pinned shade notifications as ongoing. Android 13 and below
 and the lock screen protect these from swiping. Android 14 and later allow
 swiping them away while unlocked. That swipe only hides the shade entry on
 that phone, even with Swipe clears everywhere enabled. The server pin and
-other devices stay unchanged.
+other devices stay unchanged. The server refuses a dismiss with `via`
+`tray_swipe` on an open pinned row with 409 `conflict`, so an older app
+build cannot clear a pin with a swipe (#1067).
 
 **Full-screen alerts (#1055):** Android can show new priority 5 alerts over
 the lock screen for topics selected under Settings, Priority 5 alerts over the lock screen.
@@ -149,6 +151,10 @@ No topics are selected by default. The selection belongs to this phone
 and server. Android 14 and later require the phone's full-screen alert
 access. Without it the app posts its regular high-priority notification.
 Muted and silenced alerts never launch a full-screen alert.
+An alert the phone missed while offline still launches one when it was
+created less than five minutes before the phone caught up. The alert screen
+closes when its notification is acknowledged, cleared or resolved anywhere
+(#1067).
 
 **Silences:** a silence mutes a topic, a tag, or a tag within a topic until a
 set time (`POST /api/v1/silences`). Notifications still arrive, sync and show;

@@ -1319,6 +1319,9 @@ func (s *Server) act(ctx context.Context, tok *Token, action, via string, until 
 			return nil, err
 		}
 		out = n
+		if action == "dismiss" && via == "tray_swipe" && n.Pinned && !n.Final() { // old Android builds still let a pin swipe away (#1067)
+			return nil, errf(409, "conflict", "a pinned notification is not cleared by a tray swipe")
+		}
 		if !byKey { // a clear that stays on this device (#767)
 			if v, evs, err := s.clearLocal(ctx, tx, tok, n, action, via); err != nil || v != nil {
 				out, changed = v, len(evs) > 0

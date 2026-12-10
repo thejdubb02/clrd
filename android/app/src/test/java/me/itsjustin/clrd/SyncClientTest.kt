@@ -747,6 +747,22 @@ class SyncClientTest {
         assertEquals(listOf(false), store.quiet.toList())
     }
 
+    @Test fun aRecentAlertMissedOfflineIsStillANewAlert() { // #1067: so a priority 5 one may still open the full-screen alert
+        val now = java.time.Instant.now()
+        fun at(e: String, t: java.time.Instant) = e.replace("2026-11-19T10:00:00Z", t.toString())
+        onConnect = { n, ws ->
+            if (n == 1) {
+                ws.send(at(ev(1, "new", "active"), now.minusSeconds(30)))
+                ws.send(at(ev(2, "old", "active"), now.minusSeconds(FRESH_ALERT_MS / 1000 + 60))) // long past: only the tray entry
+                ws.send(at(ev(3, "back", "active").replace("\"created\"", "\"state\""), now)) // reopened: not a new alert
+                ws.send("""{"type":"ready","seq":3}""")
+            }
+        }
+        start()
+        await { SyncClient.Status.CONNECTED in statuses }
+        assertEquals(listOf(setOf("new")), store.alerts.toList())
+    }
+
     @Test fun aStandaloneSendRequiresTheSameDatabase() {
         store.epoch = "original"
         store.queue += Pending(1, "a", "dismiss")
@@ -902,10 +918,12 @@ class SyncClientTest {
         val again = CopyOnWriteArrayList<Boolean>()
         val answers = CopyOnWriteArrayList<Boolean>()
         val shown = CopyOnWriteArrayList<Map<String, Long>>()
-        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, liveAlert: Boolean) {
+        val alerts = CopyOnWriteArrayList<Set<String>>()
+        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>) {
             if (failOnce) { failOnce = false; throw IllegalStateException("disk full") }
             applies += notifs
             this.shown += shown
+            this.alerts += alerts
             this.quiet += quiet
             this.again += again
             answers += answer

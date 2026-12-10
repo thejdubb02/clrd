@@ -13,6 +13,9 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
+/** A card created while the phone was offline still counts as a new alert this long after it was sent (#1067). */
+const val FRESH_ALERT_MS = 5 * 60_000L
+
 /** Where synced state lives. Room in the app, a map in tests. */
 interface Store {
     fun lastSeq(): Long
@@ -25,8 +28,10 @@ interface Store {
      * [answer] is the server's row after it took this phone's own queued action (a state change, never a mark).
      * [shown] (#589): cards a replay hid and then showed again, with the seq of the show. A fresh alert, even
      * while showing, unless that show is this phone's own change.
+     * [alerts]: cards that are a new alert and may open the full-screen alert: a live `created`, `repeat` or snooze end,
+     * or a replayed `created` younger than [FRESH_ALERT_MS] (#1067).
      */
-    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), liveAlert: Boolean = false)
+    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), alerts: Set<String> = emptySet())
 
     /**
      * Said just before [apply] for a live event, never for a replay (#598): the inbox may move these cards.
@@ -112,6 +117,7 @@ class SyncClient(
     // #589: cards a buffered event hid, and the seq of the event that showed each one again (a fresh alert on `ready`).
     private val hid = HashSet<String>()
     private val shown = HashMap<String, Long>()
+    private val fresh = HashSet<String>() // #1067: cards created while offline, recently enough to still be an alert
     private var replayEpochOk = false // this socket's database was probed and is ours, so a full buffer may be saved
     private var replayQuiet = false // part of this replay was already saved quietly, so the rest is too
 
@@ -189,6 +195,7 @@ class SyncClient(
         marks.clear()
         hid.clear()
         shown.clear()
+        fresh.clear()
         replayQuiet = false
         replayEpochOk = false
         bufferSeq = 0 // or a silent new socket would save the dropped replay's cursor with none of its rows
@@ -228,6 +235,7 @@ class SyncClient(
                         // Only the event that brings it back is the show: a later edit or repeat carries it forward.
                         n.state == Notif.ACTIVE && n.id in hid && o.optString("type") != "repeat" -> { hid -= n.id; shown[n.id] = seq }
                     }
+                    if (o.optString("type") == "created" && System.currentTimeMillis() - n.createdAt < FRESH_ALERT_MS) fresh += n.id
                     buffer.remove(n.id) // re-insert so order follows the latest event
                     buffer[n.id] = n
                     bufferSeq = maxOf(bufferSeq, seq)
@@ -237,7 +245,7 @@ class SyncClient(
                     saved {
                         val alert = type == "created" || type == "repeat" || o.optString("via") == "snooze_end"
                         store.live(listOf(n), alert)
-                        store.apply(listOf(n), seq, again = type == "repeat", liveAlert = alert) // a missed repeat in a replay does not ring
+                        store.apply(listOf(n), seq, again = type == "repeat", alerts = if (alert) setOf(n.id) else emptySet()) // a missed repeat in a replay does not ring
                     }
                 }
             }
@@ -310,10 +318,11 @@ class SyncClient(
             marks.clear()
         }
         if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
-        store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap())
+        store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap(), alerts = if (quiet) emptySet() else fresh.toSet())
         buffer.clear()
         hid.clear()
         shown.clear()
+        fresh.clear()
     }
 
     /**
