@@ -418,4 +418,11 @@
     <string name="rules_route">%1$s to %2$s</string>
     <string name="rules_any_topic">any other topic</string>
     <string name="rules_nowhere">nowhere</string>
+    <string name="full_screen_alerts">Full-screen alerts</string>
+    <string name="full_screen_explain">Show new priority 5 alerts over the lock screen for selected topics on this phone.</string>
+    <string name="full_screen_no_access">Full-screen access is off. Urgent alerts use regular notifications.</string>
+    <string name="full_screen_access">Open Android full-screen settings</string>
+    <string name="urgent_alert_title">Urgent clrd alert</string>
+    <string name="urgent_alert_body">Open clrd to view the notification.</string>
+    <string name="urgent_alert_open">Open clrd</string>
 </resources>

@@ -1141,3 +1141,27 @@ func TestNotificationLink(t *testing.T) {
 		}
 	}
 }
+
+func TestPinnedWebInbox(t *testing.T) {
+	s, ts, raw := realServer(t)
+	ctx, tok := t.Context(), mustTok(t, s, raw)
+	pin, err := s.Publish(ctx, tok, server.PublishInput{Topic: "home", Message: "older pinned notification", Pinned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(t, ts, raw, "home", "newer regular notification")
+	c := browser()
+	_, page, _ := fetch(t, c, ts.URL+"/app")
+	code, page := submit(t, c, ts.URL, page, raw, "test browser")
+	pinned, regular := strings.Index(page, "older pinned notification"), strings.Index(page, "newer regular notification")
+	if code != 200 || !strings.Contains(page, "data-pinned") || pinned < 0 || regular <= pinned {
+		t.Fatalf("expected the older pin above the newer card, status %d, pin %d, regular %d", code, pinned, regular)
+	}
+	if n := act(t, c, ts.URL, pin.ID, "dismiss"); n.State != server.Dismissed || n.Pinned {
+		t.Fatalf("clear did not remove the pin: %+v", n)
+	}
+	_, page, _ = fetch(t, c, ts.URL+"/app")
+	if strings.Contains(page, "older pinned notification") || !strings.Contains(page, "newer regular notification") {
+		t.Fatal("inbox still shows the cleared pin or lost the regular notification")
+	}
+}

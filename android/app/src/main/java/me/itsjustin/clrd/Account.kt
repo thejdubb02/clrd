@@ -167,6 +167,10 @@ class Account(private val ctx: Context, val id: Int) {
         get() = prefs.getStringSet("muted", emptySet()).orEmpty()
         set(v) = prefs.edit().putStringSet("muted", v).apply()
 
+    var fullScreenTopics: Set<String>
+        get() = prefs.getStringSet("full_screen_topics", emptySet()).orEmpty()
+        set(v) = prefs.edit().putStringSet("full_screen_topics", v).apply()
+
     /**
      * Rows swiped out of the shade (#265). A swipe, a stack swipe or Clear all only hides them on this
      * phone; clearing happens in the app, the web or the API. A new alert for one shows it again.
@@ -421,7 +425,7 @@ class Account(private val ctx: Context, val id: Int) {
                 db.dao().forget()
                 epoch = ""
                 // The old server's snooze times are not the new one's; defaults until its settings message arrives.
-                prefs.edit().remove("snooze").remove("sound_pending").remove("keep").remove("mark_id").remove("swipes").remove("subs").remove("favicons").remove("render_formatting").remove("autolink").remove("link_previews").remove("topic_previews").apply() // a choice the old server refused is not the new one's
+                prefs.edit().remove("snooze").remove("sound_pending").remove("keep").remove("mark_id").remove("swipes").remove("subs").remove("favicons").remove("render_formatting").remove("autolink").remove("link_previews").remove("topic_previews").remove("full_screen_topics").apply() // a choice the old server refused is not the new one's
                 snooze.value = Snooze()
                 swipes.value = Swipes()
                 favicons.value = true
@@ -475,7 +479,8 @@ class Account(private val ctx: Context, val id: Int) {
                         ids.filter { id ->
                             val row = if (action == "dismiss" || expectedSeq != null) dao.get(id) else null
                             (expectedSeq == null || row?.let { it.seq == expectedSeq && !it.isFinal } == true) &&
-                                (action != "dismiss" || row?.state != Notif.DISMISSED)
+                                (action != "dismiss" || row?.state != Notif.DISMISSED) &&
+                                (via != App.VIA_TRAY_SWIPE || row?.pinned != true)
                         }.onEach { id ->
                             if (local != null) app.moving(listOf(id to Moved(0, false, local, null))) // before Room shows it (#598)
                             dao.addPending(Pending(notifId = id, action = action, body = body))

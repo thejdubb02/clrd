@@ -2158,6 +2158,37 @@ internal fun AppearancePicker(app: App) {
     }
 }
 
+@Composable
+private fun FullScreenSettings(account: Account, topics: List<String>, resumes: Int) {
+    val ctx = LocalContext.current
+    val b = LocalBrand.current
+    val manager = ctx.getSystemService(android.app.NotificationManager::class.java)
+    val allowed = remember(resumes) { Tray.fullScreenAllowed(manager) }
+    var selected by remember(account.configGen) { mutableStateOf(account.fullScreenTopics) }
+
+    Text(stringResource(R.string.full_screen_alerts), color = b.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Text(stringResource(R.string.full_screen_explain), color = b.slate, fontSize = 13.sp)
+    if (Build.VERSION.SDK_INT >= 34 && !allowed) {
+        Text(stringResource(R.string.full_screen_no_access), color = b.slate, fontSize = 13.sp)
+        TextButton(onClick = {
+            try {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${ctx.packageName}")))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(ctx, R.string.full_screen_no_access, Toast.LENGTH_LONG).show()
+            }
+        }) { Text(stringResource(R.string.full_screen_access), color = b.ink) }
+    }
+    topics.forEach { topic ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(topic, color = b.ink, modifier = Modifier.weight(1f))
+            Switch(checked = topic in selected, onCheckedChange = { on ->
+                selected = if (on) selected + topic else selected - topic
+                account.fullScreenTopics = selected
+            })
+        }
+    }
+}
+
 /** Settings in the sections of docs/SPEC.md section 9.1, with search at the top (#575). */
 @Composable
 internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -> Unit) {
@@ -2192,7 +2223,9 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val canRead = !rejected && (reads || status == SyncClient.Status.CONNECTED)
     val subs by app.subs.collectAsState()
     var subsGone by remember(saved) { mutableStateOf(false) }
+    val alertTopics = (topics + subs?.topics?.keys.orEmpty() + a.fullScreenTopics).distinct().sorted()
     val open = mapOf(
+        "full-screen-alerts" to (app.configured && alertTopics.isNotEmpty()),
         "subscriptions" to (app.configured && subs != null && !subsGone),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
         "swipe" to app.configured, "formatting" to app.configured, "snooze" to (app.configured && canRead), "devices" to (app.configured && (canRead || rejected)), // rejected: a publish-only phone may still unlink itself (#643)
@@ -2306,6 +2339,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                 Explain(R.string.subs_explain)
                 SubscriptionSettings(app, resumes) { subsGone = true }
             }
+            "full-screen-alerts" -> FullScreenSettings(a, alertTopics, resumes)
             "muted-topics" -> {
                 Title(R.string.topics)
                 Explain(R.string.topics_explain)

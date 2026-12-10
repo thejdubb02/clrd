@@ -26,7 +26,7 @@ interface Store {
      * [shown] (#589): cards a replay hid and then showed again, with the seq of the show. A fresh alert, even
      * while showing, unless that show is this phone's own change.
      */
-    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap())
+    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), liveAlert: Boolean = false)
 
     /**
      * Said just before [apply] for a live event, never for a replay (#598): the inbox may move these cards.
@@ -218,8 +218,9 @@ class SyncClient(
                 } else {
                     val type = o.optString("type")
                     saved {
-                        store.live(listOf(n), type == "created" || type == "repeat" || o.optString("via") == "snooze_end")
-                        store.apply(listOf(n), seq, again = type == "repeat") // a missed repeat in a replay does not ring
+                        val alert = type == "created" || type == "repeat" || o.optString("via") == "snooze_end"
+                        store.live(listOf(n), alert)
+                        store.apply(listOf(n), seq, again = type == "repeat", liveAlert = alert) // a missed repeat in a replay does not ring
                     }
                 }
             }

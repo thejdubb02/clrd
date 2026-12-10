@@ -34,6 +34,8 @@ func liveSeq(id string) (int64, bool) {
 
 func (s *Server) publishLive(ctx context.Context, tok *Token, in PublishInput, format string) (*Notification, error) {
 	switch {
+	case in.Pinned:
+		return nil, errf(400, "bad_request", "a live message cannot be pinned")
 	case in.file != "":
 		return nil, errLiveFile
 	case in.SnoozeUntil != nil, in.Repeat != "", in.RepeatTimes != 0, in.Expires != "":
@@ -72,5 +74,5 @@ func (s *Server) publishLive(ctx context.Context, tok *Token, in PublishInput, f
 		return nil, errf(400, "bad_request", "cannot encode notification: %v", err)
 	}
 	s.hub.publish(e)
-	return senderView(tok, n, true), nil
+	return senderView(tok, n, true, false), nil
 }

@@ -32,6 +32,27 @@ class TrayStepTest {
         assertEquals(false, Notif.fromJson(JSONObject("""{"id":"n1","state":"active"}""")).silenced)
     }
 
+    @Test fun pinnedRowsParseAndStillCancelWhenCleared() {
+        val json = JSONObject("""{"id":"n1","state":"active"}""")
+        assertEquals(false, Notif.fromJson(json).pinned)
+        val pinned = Notif.fromJson(json.put("pinned", true))
+        assertTrue(pinned.pinned)
+        assertEquals(TrayStep.Show(pinned, silent = false), TrayStep.plan(pinned, emptySet()))
+        assertEquals(TrayStep.Cancel("n1"), TrayStep.plan(pinned.copy(state = Notif.RESOLVED), emptySet()))
+    }
+
+    @Test fun fullScreenRequiresLiveUrgentAlertOnAnOptedInTopicWithAccess() {
+        val urgent = event(Notif.ACTIVE).copy(priority = 5)
+        val enabled = setOf(urgent.topic)
+        assertTrue(TrayStep.fullScreen(urgent, true, enabled, true))
+        assertEquals(false, TrayStep.fullScreen(urgent, false, enabled, true))
+        assertEquals(false, TrayStep.fullScreen(urgent, true, emptySet(), true))
+        assertEquals(false, TrayStep.fullScreen(urgent, true, enabled, false))
+        assertEquals(false, TrayStep.fullScreen(urgent.copy(priority = 4), true, enabled, true))
+        assertEquals(false, TrayStep.fullScreen(urgent.copy(silenced = true), true, enabled, true))
+        assertEquals(false, TrayStep.fullScreen(urgent.copy(state = Notif.ACKNOWLEDGED), true, enabled, true))
+    }
+
     @Test fun mutedTopicNeverShows() = assertEquals(TrayStep.Cancel("n1"), TrayStep.plan(event("active", "noisy"), setOf("noisy")))
 
     @Test fun parsesEveryField() {

@@ -6540,6 +6540,10 @@
    "Notification": {
     "type": "object",
     "properties": {
+     "pinned": {
+      "type": "boolean",
+      "description": "A pin lasts until the notification is cleared or resolved. Defaults to false."
+     },
      "id": {
       "type": "string"
      },
@@ -6733,6 +6737,10 @@
    "PublishInput": {
     "type": "object",
     "properties": {
+     "pinned": {
+      "type": "boolean",
+      "description": "A pin lasts until the notification is cleared or resolved. Defaults to false."
+     },
      "topic": {
       "type": "string"
      },
