@@ -1,5 +1,6 @@
 package me.itsjustin.clrd
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -418,7 +419,9 @@ class Tray(private val ctx: Context, private val acct: Account) {
     }
 
     private fun open(n: Notif): PendingIntent {
-        val i = n.click?.takeIf { it.startsWith("http") }?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)) }
+        val url = n.click?.takeIf { it.length <= 2048 && (it.startsWith("https://", true) || it.startsWith("http://", true)) }
+            ?.toHttpUrlOrNull()
+        val i = url?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it.toString())).addCategory(Intent.CATEGORY_BROWSABLE) }
             ?: inbox()
         return PendingIntent.getActivity(ctx, n.id.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }

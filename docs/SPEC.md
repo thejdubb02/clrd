@@ -1699,7 +1699,8 @@ rules. Its token lives in the OS keychain and is sent only as an
   the version). An installer runs only
   when its signature verifies against the built-in key, its signed comment
   carries `version:` equal to the feed's version, and that version is newer
-  than the running one. The requests carry no token and no session.
+  than the running one. An HTTPS feed requires HTTPS for installer downloads
+  and redirects. The requests carry no token and no session.
   "Update automatically" is a setting on that computer, on by default; off,
   the app asks nothing by itself and Check for updates still works. An empty
   file `no-auto-update` in the app's data folder is the off state, so a setup

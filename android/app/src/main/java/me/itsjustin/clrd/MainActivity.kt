@@ -2223,7 +2223,8 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     /** The address and token form: the shown server's, or [adding] another one through [App.saveTo]. */
     @Composable fun ServerForm(adding: Boolean) {
         var url by rememberSaveable(saved) { mutableStateOf(if (adding) "https://" else app.serverUrl.ifEmpty { "https://" }) }
-        var token by rememberSaveable(saved) { mutableStateOf(if (adding) "" else app.token) }
+        // Never serialize the token into the activity state. A new activity reads the stored sign-in.
+        var token by remember(saved) { mutableStateOf(if (adding) "" else app.token) }
         var result by remember { mutableStateOf<String?>(null) }
         OutlinedTextField(
             url, { url = pastedUrl(it) }, label = { Text(stringResource(R.string.server_url)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),

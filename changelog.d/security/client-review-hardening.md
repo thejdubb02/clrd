@@ -1,0 +1,1 @@
+- Keep unsaved Android tokens out of activity state, open only short web links from the notification tray, and require HTTPS downloads from HTTPS desktop update feeds.
