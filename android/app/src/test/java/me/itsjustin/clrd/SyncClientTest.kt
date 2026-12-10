@@ -885,7 +885,7 @@ class SyncClientTest {
         val again = CopyOnWriteArrayList<Boolean>()
         val answers = CopyOnWriteArrayList<Boolean>()
         val shown = CopyOnWriteArrayList<Map<String, Long>>()
-        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>) {
+        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, liveAlert: Boolean) {
             if (failOnce) { failOnce = false; throw IllegalStateException("disk full") }
             applies += notifs
             this.shown += shown

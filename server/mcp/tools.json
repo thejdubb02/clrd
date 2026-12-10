@@ -101,6 +101,10 @@
      "description": "Optional stable key (external_id), e.g. disk-build. Use it later with resolve(topic, external_id).",
      "type": "string"
     },
+    "pinned": {
+     "description": "Optional: pin until the notification is cleared or resolved",
+     "type": "boolean"
+    },
     "live": {
      "description": "Optional: send only to ntfy streams open now and keep nothing (no inbox, no replay, no buttons to answer)",
      "type": "boolean"

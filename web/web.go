@@ -59,6 +59,7 @@ var staticHash = func() map[string]string {
 
 // Notification mirrors docs/SPEC.md section 2.
 type Notification struct {
+	Pinned      bool        `json:"pinned,omitempty"`
 	ID          string      `json:"id"`
 	Topic       string      `json:"topic"`
 	ExternalID  string      `json:"external_id,omitempty"`

@@ -435,6 +435,7 @@
     <string name="rules_route">%1$s to %2$s</string>
     <string name="rules_any_topic">any other topic</string>
     <string name="rules_nowhere">nowhere</string>
+    <string name="full_screen_alerts">Priority 5 alerts over the lock screen</string>
     <string name="server_local_url">Local server address (optional)</string>
     <string name="server_local_explain">Use a second address for this same server when reachable. Leave blank to use the public address only. A plain http address sends your token unencrypted on any network.</string>
     <string name="server_local_invalid">Enter an http or https address without credentials, a query, or a fragment.</string>

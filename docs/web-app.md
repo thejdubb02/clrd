@@ -27,6 +27,21 @@ inbox windows are closed, their system alerts are checked when you open the
 inbox again. clrd sends background pushes for new alerts, repeats and snoozes
 ending, so a clear never triggers a new system notification.
 
+## Pinned notifications
+
+Publish with `"pinned": true` in the [native API](./SPEC.md) or MCP `send`.
+The web inbox keeps pinned cards above other notifications, even with topic
+stacking on. Clearing a card or using Clear all removes its pin on every
+device when the clearing device has **Clears everywhere** enabled. Resolving
+the card through the API also removes the shared pin. Clearing a topic stack
+leaves its pinned cards in the inbox.
+
+Android shows a pinned notification as ongoing. Android 14 and later let
+you swipe it away while the phone is unlocked. That swipe only hides it
+from that phone's shade, so it stays pinned in the web inbox and on other
+devices. Android 13 and earlier, and the lock screen, protect ongoing
+notifications from swipes.
+
 ## Set up a subscription through REST or MCP
 
 Use the same read-scoped device token for each call. Get the server's VAPID

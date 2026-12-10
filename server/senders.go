@@ -473,7 +473,7 @@ func (s *Server) Publish(ctx context.Context, tok *Token, in PublishInput) (*Not
 		}
 		switch {
 		case err == nil && first == nil:
-			first = senderView(tok, n, in.Status != "resolved")
+			first = senderView(tok, n, in.Status != "resolved", in.Pinned)
 		case err != nil && i == 0:
 			firstErr = err
 			if in.Status != "resolved" || !isNotFound(err) {
