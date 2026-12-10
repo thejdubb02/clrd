@@ -932,6 +932,7 @@
       subsSaves++;
       const r = await subsPut(body);
       if (r?.ok) {
+        c.disabled = false;
         rememberSaved(c);
         subsReload = true;
       } else if (r?.status === 401) {
