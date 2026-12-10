@@ -1,13 +1,17 @@
 package me.itsjustin.clrd
 
+import android.os.Looper
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.test.core.app.ApplicationProvider
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
@@ -26,9 +30,17 @@ class PairClientTest {
                 chain.proceed(chain.request().newBuilder().header("X-Test-Link-Client", "second").build())
             }.build()
             ReflectionHelpers.setField(second, "repicked", marked)
-            PairHold().claim(app, LinkCode(address, "test-code"))
+            val hold = PairHold()
+            hold.claim(app, LinkCode(address, "test-code"))
             val request = requireNotNull(server.takeRequest(10, TimeUnit.SECONDS))
             assertEquals("second", request.getHeader("X-Test-Link-Client"))
+            // The 410 ends the poll, and its thread then writes the outcome. Wait for that write and apply it:
+            // a state write left pending past this test keeps every later Compose test from going idle.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (hold.state.value !is PairUi.Note && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue(hold.state.value is PairUi.Note)
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idle() // run the follow-up it posted, or Robolectric drops it at teardown
         }
     }
 }
