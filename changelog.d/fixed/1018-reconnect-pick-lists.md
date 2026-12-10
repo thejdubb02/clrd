@@ -1,0 +1,1 @@
+- The lists for signing a browser or phone back in as an old device now show each device's browser and system and when it was last seen (or linked), so two devices with the same name no longer look identical.

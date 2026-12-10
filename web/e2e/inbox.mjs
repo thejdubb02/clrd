@@ -101,7 +101,7 @@ try {
     assert.equal(await name.inputValue(), 'unfinished service');
 
     // Saving a theme in place does not leave the Settings form dirty.
-    await draft.goto(base + '/app/settings');
+    await draft.goto(base + '/app/settings#appearance');
     await draft.route('**/api/v1/settings', route => route.fulfill({ json: { theme: 'high-contrast' } }));
     await draft.locator('#palette-pick').selectOption('high-contrast');
     await draft.getByRole('button', { name: 'Save theme' }).click();
@@ -378,26 +378,25 @@ try {
   assert.equal(tapped.state, 'snoozed');
   assert.ok(Math.abs(new Date(tapped.snooze_until) - before - 2 * 3600e3) < 60e3, `tap snoozed until ${tapped.snooze_until}, not the 2 hour default`);
   // The Settings form saves the list; a default left out of it falls back to its first entry.
-  await sp.goto(`${base}/app/settings`);
+  await sp.goto(`${base}/app/settings#snooze`);
   await checkShortcutSwitch(sp, base);
-  await sp.getByLabel('Times').fill('30m, 1d');
-  await sp.getByLabel('Default').selectOption('24h'); // a time just typed can be the default before saving
   // While the save is on its way, the forms are locked: the reload after it would drop an edit (#214).
   let release;
   const held = new Promise(ok => { release = ok; });
   await sp.route('**/api/v1/settings', async r => { if (r.request().method() === 'PUT') await held; await r.continue(); });
-  await sp.locator('[data-snooze-settings]').getByRole('button', { name: 'Save' }).click();
+  await sp.getByLabel('Times').fill('30m, 1d');
+  await sp.getByLabel('Default').selectOption('24h'); // a time just typed can be the default; picking it saves both
   for (const l of ['Times', 'Default']) assert.equal(await sp.getByLabel(l).isDisabled(), true, `${l} editable during a save`);
   assert.equal(await sp.locator('[data-display-settings] input').first().isDisabled(), true, 'display switch usable during a snooze save');
   release();
-  await sp.unroute('**/api/v1/settings');
   await sp.locator('[data-snooze="24h,30m,24h"]').waitFor({ state: 'attached' });
+  await sp.unroute('**/api/v1/settings'); // after the save lands, so the held request is not handled twice
   assert.equal(await sp.getByLabel('Default').inputValue(), '24h');
   await sp.getByLabel('Times').fill('30m');
   await sp.getByLabel('Times').fill('30m, 1d'); // retyped: the default picked comes back with its time
   assert.equal(await sp.getByLabel('Default').inputValue(), '24h');
   await sp.getByLabel('Times').fill('1h, soon');
-  await sp.locator('[data-snooze-settings]').getByRole('button', { name: 'Save' }).click();
+  await sp.getByLabel('Times').blur(); // leaving the box saves it
   await sp.locator('[data-snooze-status]').filter({ hasText: 'soon' }).waitFor();
   // A change from another device keeps the edit not yet saved here, and says so.
   await putSettings({ snooze_intervals: ['1h', '4h'], snooze_default: '1h' });
@@ -405,18 +404,17 @@ try {
   assert.equal(await sp.getByLabel('Times').inputValue(), '1h, soon', 'unsaved snooze edit dropped');
   await sp.reload();
   await sp.locator('[data-snooze="1h,1h,4h"]').waitFor({ state: 'attached' });
-  // Any form counts: an unsaved swipe edit survives a change to another setting (#883).
-  const swipe1 = sp.locator('[data-swipe-settings] select').first();
-  const was = await swipe1.inputValue();
-  await swipe1.selectOption(was === 'ack' ? 'resolve' : 'ack');
+  // Any form counts: snooze times still being typed survive a change to another setting (#883).
+  await sp.getByLabel('Times').fill('1h, 2h');
   const keep0 = (await (await fetch(`${base}/api/v1/settings`, { headers: { Authorization: `Bearer ${phone}` } })).json()).keep_cleared_days;
   await sp.evaluate(() => { window.notReloaded = true; });
   await putSettings({ keep_cleared_days: keep0 === 5 ? 6 : 5 });
-  await sp.locator('[data-swipe-status]').filter({ hasText: 'another device' }).waitFor();
-  assert.equal(await sp.evaluate(() => window.notReloaded), true, 'Settings reloaded over an unsaved swipe edit');
-  assert.notEqual(await swipe1.inputValue(), was, 'unsaved swipe edit dropped');
+  await sp.locator('[data-snooze-status]').filter({ hasText: 'another device' }).waitFor();
+  assert.equal(await sp.evaluate(() => window.notReloaded), true, 'Settings reloaded over an unsaved snooze edit');
+  assert.equal(await sp.getByLabel('Times').inputValue(), '1h, 2h', 'unsaved snooze edit dropped');
   await putSettings({ keep_cleared_days: keep0 });
-  await sp.reload();
+  await sp.getByLabel('Times').evaluate(i => { i.value = i.defaultValue; }); // back as loaded, so leaving the page saves nothing
+  await sp.goto(`${base}/app/settings#appearance`);
   await checkAppearance(sp, base, laptop);
   // Color themes (#584): preview locally, reject faint text, then follow the
   // saved palette live in an independent browser and before its next paint.
@@ -471,10 +469,14 @@ try {
   assert.equal(await sp.getByLabel('Text', { exact: true }).inputValue(), '#101010');
   assert.equal(await bg(sp), 'rgb(241, 228, 210)', 'import did not preview the exported colors');
   assert.equal(await bg(themePeer), 'rgb(0, 0, 0)', 'unsaved custom colors reached another browser');
-  // A successful save in another Settings section reloads the page.
+  // A successful save in another Settings section keeps the unsaved palette draft:
+  // with an edit pending it saves in place instead of reloading.
+  const nav = name => sp.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name }).click();
+  await nav('Inbox');
   await sp.getByLabel('Times').fill('1h, 3h');
-  await sp.locator('[data-snooze-settings]').getByRole('button', { name: 'Save' }).click();
-  await sp.locator('[data-snooze="1h,1h,3h"]').waitFor({ state: 'attached' });
+  await sp.getByLabel('Times').blur();
+  await sp.locator('[data-snooze-status]').filter({ hasText: 'Saved.' }).waitFor();
+  await nav('Display');
   await saveTheme.waitFor();
   assert.equal(await sp.getByLabel('Background', { exact: true }).inputValue(), '#f1e4d2', 'snooze save dropped the palette draft');
   assert.equal(await bg(sp), 'rgb(241, 228, 210)', 'snooze save dropped the palette preview');
@@ -766,7 +768,7 @@ try {
   await lan.goto(`${base}/app/settings`);
   await lan.locator('#ti-pics').fill(`${base}/no-such-icon.png`);
   await lan.locator('#ti-pics').press('Enter');
-  await lan.locator('[data-topic-icon-status]').filter({ hasText: 'Saved' }).waitFor();
+  await lan.locator('[data-topic-status]').filter({ hasText: 'Saved the icon for pics.' }).waitFor();
   const pic = await api(phone, '/api/v1/notifications', { topic: 'pics', title: 'Broken icon', message: 'x', attachment: { url: `${base}/static/vendor/none.png` } });
   assert.equal((await get(laptop, pic.id)).icon, `${base}/no-such-icon.png`);
   await lan.goto(`${base}/app`);
@@ -806,7 +808,7 @@ try {
   await putSettings({ render_formatting: true });
   // The Settings switch saves for every device: site icons off on the open inbox.
   const setp = await page.context().newPage();
-  await setp.goto(`${base}/app/settings`);
+  await setp.goto(`${base}/app/settings#formatting`);
   const iconSw = setp.getByRole('switch', { name: 'Show site icons next to links' });
   assert.ok(await iconSw.isChecked());
   // Saved in place, without a reload, so other drafts on the page survive.
@@ -830,7 +832,9 @@ try {
   });
   await mp.reload();
   assert.equal(asked.length, 0, 'preview fetched with previews off');
-  await displaySaved(() => setp.locator('#tp-infra').selectOption('on'));
+  await setp.goto(`${base}/app/settings#topics`);
+  await setp.locator('#tp-infra').selectOption('on');
+  await setp.locator('[data-topic-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 }); // saved in place, no reload
   assert.equal(await setp.locator('#tp-infra').inputValue(), 'on', 'topic preview not saved');
   await mp.locator('[data-tprev="infra=true;"]').waitFor({ state: 'attached' });
   const prev = mp.locator('article.card', { hasText: 'Formatted' }).locator('a.preview');
@@ -916,7 +920,7 @@ try {
     const item = t => sp.locator('article.card[data-id]', { hasText: t });
     assert.equal(await stack.count(), 0, 'stacked while the setting is off');
     assert.equal(await item('Build 1 failed').isVisible(), true);
-    await sp.goto(base + '/app/settings');
+    await sp.goto(base + '/app/settings#stack');
     await sp.getByRole('switch', { name: 'Stack by topic' }).check();
     await sp.goto(base + '/app');
     await stack.waitFor();
@@ -1098,7 +1102,7 @@ try {
   // Link a phone (#74): the signed-in browser shows a code in Settings, the
   // app claims it, the browser approves it by name, and the app gets a token.
   {
-    await page.goto(base + '/app/settings');
+    await page.goto(base + '/app/settings#link-phone');
     const [made] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/api/v1/link')),
       page.getByRole('button', { name: 'Link a phone' }).click(),
@@ -1127,7 +1131,7 @@ try {
   // shows in Linked devices as an agent and can be unlinked there.
   {
     const ag = await page.context().newPage(); // page no longer hears live events (above)
-    await ag.goto(base + '/app/settings');
+    await ag.goto(base + '/app/settings#add-agent');
     const at = ag.url();
     await ag.locator('.is-live').waitFor({ timeout: 5000 }); // the stream is up, so the new agent shows without a reload
     await ag.getByRole('button', { name: 'Add agent' }).click();
@@ -1178,7 +1182,7 @@ try {
     const a = await open('browser a'), b = await open('browser b');
     await b.goto(base + '/app');
     await b.locator('.is-live').waitFor({ timeout: 5000 });
-    await a.goto(base + '/app/settings');
+    await a.goto(base + '/app/settings#devices');
     const row = a.locator('tr', { hasText: 'browser b' });
     assert.match(await row.textContent(), /Browser, signed in with laptop/, 'row says how it was linked');
     assert.equal(await a.locator('tr', { hasText: 'browser a' }).getByRole('button', { name: 'Unlink' }).count(), 0, 'no unlink on this browser');
@@ -1216,6 +1220,10 @@ try {
     const lost = await browser.newContext();
     assert.ok((await lost.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Old kiosk' } })).ok(), 'old kiosk sign-in');
     const oldId = (await kioskDevices()).find(d => d.name === 'Old kiosk').id;
+    // A second lost browser of the same name (#1018), another browser on another
+    // system: the two picks must still read differently.
+    const twin = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0' });
+    assert.ok((await twin.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Old kiosk' } })).ok(), 'twin kiosk sign-in');
 
     const p = await browser.newPage();
     await p.goto(base + '/app');
@@ -1225,18 +1233,21 @@ try {
     await typeIn(p, kiosk, '');
     await pickList(p).waitFor();
     assert.equal(await pickList(p).inputValue(), '', 'never preselected');
-    assert.ok((await pickList(p).locator('option').allTextContents()).includes('Old kiosk'), 'the signed-out browser is offered');
+    const labels = (await pickList(p).locator('option').allTextContents()).filter(t => t.startsWith('Old kiosk ('));
+    assert.equal(labels.length, 2, 'both signed-out browsers named Old kiosk are offered');
+    assert.notEqual(labels[0], labels[1], 'two rows of one name read differently (#1018)');
+    assert.ok(labels.every(t => /\b(seen|linked) /.test(t)), 'each pick says when it was last seen or linked');
     const mine = (await kioskDevices()).map(d => d.id), offered = (await pickList(p).locator('option').evaluateAll(os => os.map(o => o.value))).slice(1);
     assert.ok(offered.every(id => mine.includes(id)), 'only browsers under this token, never another token\'s');
     const before = (await kioskDevices()).length;
-    await pickList(p).selectOption({ label: 'Old kiosk' });
+    await pickList(p).selectOption(oldId);
     await p.getByRole('button', { name: 'Sign in', exact: true }).click();
     await p.locator('.is-live').waitFor({ timeout: 5000 });
     const after = await kioskDevices();
     assert.equal(after.length, before, 'a reconnect adds no row');
     assert.equal(after.find(d => d.name === 'Old kiosk')?.id, oldId, 'same row id and name');
     assert.equal((await lost.request.get(base + '/api/v1/devices')).status(), 401, 'the old cookie stops working');
-    await lost.close(); await p.context().close();
+    await lost.close(); await twin.close(); await p.context().close();
 
     // "A new device" stays the plain sign-in: a new row, the old one kept.
     const spare = await browser.newContext();
@@ -1392,7 +1403,7 @@ try {
     const ctx = await browser.newContext();
     assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: laptop, name: 'colors' } })).ok(), 'colors sign-in');
     const sp = await ctx.newPage();
-    await sp.goto(base + '/app/settings');
+    await sp.goto(base + '/app/settings#color-rules');
     const form = sp.locator('[data-color-rules]'), rows = form.locator('ol > li');
     await form.getByRole('button', { name: 'Severity preset' }).click();
     await rows.nth(2).getByRole('button', { name: 'Up' }).click();
@@ -1426,20 +1437,20 @@ try {
     const asked = [];
     await kp.route('**/api/v1/counts?*', async r => { asked.push(new URL(r.request().url()).search); await r.fulfill({ json: { would_remove: 3 } }); });
     const topicKeep = async () => (await (await fetch(base + '/api/v1/settings', { headers: { Authorization: `Bearer ${phone}` } })).json()).topic_keep_cleared_days || {};
-    await kp.goto(base + '/app/settings');
+    await kp.goto(base + '/app/settings#topics');
     const sel = kp.locator('#tk-keepy');
     kp.once('dialog', d => d.dismiss());
     await sel.selectOption('1');
-    await until(kp, () => !document.querySelector('[data-topic-keep] select').disabled);
+    await until(kp, () => !document.querySelector('#tk-keepy').disabled);
     assert.equal(await sel.inputValue(), '', 'No puts the select back');
     assert.deepEqual(await topicKeep(), {}, 'and saves nothing');
     let msg = '';
     kp.once('dialog', d => { msg = d.message(); d.accept(); });
     // Saved in place, without a reload.
     const keepSaved = async value => {
-      await kp.locator('[data-topic-keep-status]').evaluate(e => { e.textContent = ''; });
+      await kp.locator('[data-topic-status]').evaluate(e => { e.textContent = ''; });
       await sel.selectOption(value);
-      await kp.locator('[data-topic-keep-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 });
+      await kp.locator('[data-topic-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 });
     };
     await keepSaved('7');
     assert.match(msg, /deletes 3 cleared messages in keepy/, 'asks with the count');
@@ -1529,8 +1540,9 @@ try {
     const ctx = await browser.newContext({ javaScriptEnabled: false });
     assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: laptop, name: 'hooks' } })).ok(), 'hooks sign-in');
     const sp = await ctx.newPage();
-    await sp.goto(base + '/app/settings');
+    await sp.goto(base + '/app/settings#webhooks');
     await sp.getByText('No webhooks yet.').waitFor();
+    await sp.getByText('Add a webhook', { exact: true }).click();
     const add = sp.locator('[data-hook-add]');
     await add.getByLabel('Topic').fill('hooked');
     await add.getByLabel('Name').fill('ops');
@@ -1584,7 +1596,7 @@ try {
       const jctx = await browser.newContext();
       assert.ok((await jctx.request.post(base + '/api/v1/session', { data: { token: laptop, name: 'hooks-js' } })).ok(), 'hooks-js sign-in');
       const jp = await jctx.newPage();
-      await jp.goto(base + '/app/settings');
+      await jp.goto(base + '/app/settings#webhooks');
       const jcard = jp.locator('[data-hook="hooked/ops"]');
       await jcard.locator('summary', { hasText: 'Edit' }).click();
       const jedit = jcard.locator('form', { has: jp.getByRole('button', { name: 'Save webhook' }) });
@@ -1625,7 +1637,7 @@ try {
     const rctx = await browser.newContext();
     assert.ok((await rctx.request.post(base + '/api/v1/session', { data: { token: pub, name: 'hooks-pub' } })).ok(), 'publish sign-in');
     const rp = await rctx.newPage();
-    await rp.goto(base + '/app/settings');
+    await rp.goto(base + '/app/settings#templates');
     await rp.locator('#templates').waitFor();
     assert.equal(await rp.locator('#webhooks').count(), 0, 'Webhooks shown to a device that cannot open them');
     assert.equal(await rp.locator('#keep-cleared').count(), 0, 'Cleared messages shown to a device that cannot change it');
@@ -1651,7 +1663,7 @@ try {
     const actx = await browser.newContext();
     assert.ok((await actx.request.post(base + '/api/v1/session', { data: { token: asker, name: 'asker-web' } })).ok(), 'asker sign-in');
     const ap = await actx.newPage();
-    await ap.goto(base + '/app/settings');
+    await ap.goto(base + '/app/settings#devices');
     await ap.getByText('May approve: Ask').first().waitFor();
     assert.equal(await ap.locator('[data-approve]').count(), 0, 'an Ask device gets a menu to change settings');
 
@@ -1687,7 +1699,7 @@ try {
     // pick is not racing it (#476). The menu's handler is on the document and
     // survives a redraw; this keeps the step about the menu, not the timing.
     const settled = bp.waitForResponse(r => r.url() === base + '/app/settings' && r.request().resourceType() === 'fetch');
-    await bp.goto(base + '/app/settings');
+    await bp.goto(base + '/app/settings#devices');
     await (await settled).finished(); // the whole body, which the redraw reads before it swaps
     const sel = bp.locator('select[data-name="asker"]');
     assert.deepEqual(await sel.locator('option').allTextContents(), ['Denied', 'Ask', 'Allowed'], 'menu for another tree');
@@ -1727,8 +1739,9 @@ try {
     const ctx = await browser.newContext();
     assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: laptop, name: 'templates' } })).ok(), 'templates sign-in');
     const sp = await ctx.newPage();
-    await sp.goto(base + '/app/settings');
+    await sp.goto(base + '/app/settings#templates');
     await sp.getByText('No saved templates yet.').waitFor();
+    await sp.getByText('Add a template', { exact: true }).click();
     const add = sp.locator('[data-template-add]');
     await add.getByLabel('Topic').fill('tpl');
     await add.getByLabel('Name').fill('my-app');
@@ -1775,7 +1788,7 @@ try {
     const rctx = await browser.newContext();
     assert.ok((await rctx.request.post(base + '/api/v1/session', { data: { token: ro, name: 'tpl-ro' } })).ok(), 'read-only sign-in');
     const rp = await rctx.newPage();
-    await rp.goto(base + '/app/settings');
+    await rp.goto(base + '/app/settings#templates');
     await rp.getByText('This device cannot save templates: its token cannot publish.').waitFor();
     assert.equal(await rp.locator('[data-template-form], [data-template]').count(), 0, 'template forms shown to a read-only device');
     await rctx.request.post(base + '/app/templates', { form: { topic: 'tpl', name: 'evil', title: 'x' }, headers: { Origin: base }, maxRedirects: 0 });
@@ -1893,7 +1906,7 @@ try {
     const ctx = await browser.newContext();
     assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: laptop, name: 'fmt' } })).ok(), 'format sign-in');
     const sp = await ctx.newPage();
-    await sp.goto(base + '/app/settings');
+    await sp.goto(base + '/app/settings#format');
     const botG = sp.locator('[data-format-topic="fmtchk/fmt-bot"]'), lapG = sp.locator('[data-format-topic="fmtchk/laptop"]');
     // Other tests leave many topics with findings, so cards start collapsed.
     const card = sp.locator('[data-format-card="fmtchk"]'), open = () => card.evaluate(d => { d.open = true; });
@@ -1927,7 +1940,7 @@ try {
     const rctx = await browser.newContext();
     assert.ok((await rctx.request.post(base + '/api/v1/session', { data: { token: ro, name: 'fmt-ro' } })).ok(), 'read-only sign-in');
     const rp = await rctx.newPage();
-    await rp.goto(base + '/app/settings');
+    await rp.goto(base + '/app/settings#format');
     // Not an admin, so other people's devices are not named (#245).
     await rp.locator('[data-format-topic="fmtchk/"]', { hasText: 'Another device, ' }).first().waitFor({ state: 'attached' });
     await rp.locator('[data-format-dismissed-item="fmtchk/no_title/"]', { hasText: 'from another device' }).waitFor();
@@ -2146,12 +2159,13 @@ try {
     assert.equal((await get(laptop, b.id)).state, 'acknowledged', 'the tapped Ack acknowledges');
 
     // Settings move Ack to the left and leave the right empty.
-    await sp.goto(base + '/app/settings');
-    await sp.getByLabel('Swipe left, button 1').selectOption('ack');
-    await sp.getByLabel('Swipe left, button 2').selectOption('');
-    await sp.getByLabel('Swipe right, button 1').selectOption('');
-    await Promise.all([sp.waitForEvent('load'), sp.locator('[data-swipe-settings]').getByRole('button', { name: 'Save' }).click()]);
-    assert.equal(await sp.getByLabel('Swipe left, button 1').inputValue(), 'ack', 'swipe setting saved');
+    await sp.goto(base + '/app/settings#swipe');
+    // Each pick saves at once; Ack picked on the left leaves the right.
+    await Promise.all([sp.waitForEvent('load'), sp.getByLabel('Swipe left, button 1').selectOption('ack')]);
+    assert.equal(await sp.getByLabel('Swipe left, button 1').inputValue(), 'ack', 'swipe setting saved on pick');
+    assert.equal(await sp.getByLabel('Swipe right, button 1').inputValue(), '', 'Ack moved off the right');
+    assert.equal(await sp.locator('[data-swipe-status]').textContent(), 'Saved.', 'the save says so');
+    await Promise.all([sp.waitForEvent('load'), sp.getByLabel('Swipe left, button 2').selectOption('')]);
     const c = await api(laptop, '/api/v1/notifications', { topic: 'swp', title: 'swipe-c', message: 'three' });
     await sp.goto(base + '/app');
     const cc = sp.locator('article.card', { hasText: 'swipe-c' });
@@ -2185,8 +2199,8 @@ try {
     const lctx = await browser.newContext();
     assert.ok((await lctx.request.post(base + '/api/v1/session', { data: { token: lim, name: 'swp-only' } })).ok(), 'limited sign-in');
     const lp = await lctx.newPage();
-    await lp.goto(base + '/app/settings');
-    await lp.locator('[data-swipe-settings]').getByRole('button', { name: 'Save' }).click();
+    await lp.goto(base + '/app/settings#swipe');
+    await lp.getByLabel('Swipe left, button 1').selectOption('resolve');
     await lp.locator('[data-swipe-status]:not(:empty)').waitFor();
     assert.ok(await lp.getByLabel('Swipe left, button 1').isDisabled(), 'read-only after a refused save');
     await lctx.close();
@@ -2324,10 +2338,11 @@ try {
     console.log('ok: web push asks only on tap, subscribes and unsubscribes, tidies a lost or blocked subscription, and a push shows without clearing');
   }
 
-  // Settings search (#575): five sections in the order SPEC 9.1 gives; a
-  // keyword that is in no label finds its setting and hides the other
-  // sections; Enter goes to it; no match shows the empty state and Clear
-  // brings every setting back. Without script every section shows and there
+  // Settings groups and search (#575): six groups in the order SPEC 9.1
+  // gives, one shown at a time and picked in the side list; an old link to a
+  // setting opens its group. A keyword that is in no label finds its setting
+  // in any group; Enter goes to it; no match shows the empty state and Clear
+  // goes back to the open group. Without script every group shows and there
   // is no search box.
   {
     const order = ['Notifications', 'Inbox', 'Display', 'Devices', 'Integrations', 'About'];
@@ -2337,12 +2352,18 @@ try {
     await sp.goto(base + '/app/settings');
     const groups = () => sp.locator('[data-settings-group] > h2:visible').allTextContents();
     const sets = () => sp.locator('[data-setting] > h3:visible').allTextContents();
-    assert.deepEqual(await groups(), order, 'settings sections or their order');
+    const nav = sp.getByRole('navigation', { name: 'Settings sections' });
+    assert.deepEqual(await nav.getByRole('link').allTextContents(), order, 'settings groups or their order');
+    assert.deepEqual(await groups(), ['Notifications'], 'only the first group shows on open');
+    assert.equal(await nav.locator('[aria-current]').textContent(), 'Notifications', 'the side list marks the open group');
+    await nav.getByRole('link', { name: 'Display' }).click();
+    assert.deepEqual(await groups(), ['Display'], 'the side list opens a group');
+    assert.equal(await nav.locator('[aria-current]').textContent(), 'Display', 'and marks it');
     const q = sp.getByLabel('Search settings');
     await q.fill('do not disturb');
-    await sp.locator('#sound').waitFor({ state: 'hidden' });
+    await sp.locator('#silences').waitFor();
     assert.deepEqual(await sets(), ['Silences'], 'a keyword found the wrong settings');
-    assert.deepEqual(await groups(), ['Notifications'], 'a section with no match still shows');
+    assert.deepEqual(await groups(), ['Notifications'], 'search looks in every group and shows only the matching ones');
     await q.press('Enter');
     await until(sp, () => location.hash === '#silences' && document.activeElement?.id === 'silences');
     await q.fill("what's new"); // About (#580)
@@ -2355,18 +2376,19 @@ try {
     await q.fill('confirm first'); // in Linked devices' second paragraph
     await sp.locator('#appearance').waitFor({ state: 'hidden' });
     assert.ok((await sets()).includes('Linked devices'), 'search missed a later paragraph');
-    await sp.evaluate(() => { location.hash = '#dev-h'; }); // a link to a setting, while searching
-    await sp.locator('#sound').waitFor();
+    await sp.evaluate(() => { location.hash = '#dev-h'; }); // an old link to a setting, while searching
+    await sp.locator('#devices').waitFor();
     assert.equal(await q.inputValue(), '', 'a link to a setting left the search on');
+    assert.deepEqual(await groups(), ['Devices'], 'an old link opens its group only');
     await q.fill('nothing like this');
     await sp.locator('[data-settings-none]').waitFor();
     assert.equal(await sp.locator('[data-settings-term]').textContent(), 'nothing like this', 'empty state names the search');
     assert.deepEqual(await sets(), [], 'a setting shown with no match');
     await sp.getByRole('button', { name: 'Clear search' }).click();
-    await sp.locator('#sound').waitFor();
+    await sp.locator('#devices').waitFor();
     assert.equal(await q.inputValue(), '', 'Clear left the search text');
     assert.ok(await q.evaluate(e => e === document.activeElement), 'Clear did not return to the search box');
-    assert.deepEqual(await groups(), order, 'Clear did not bring every section back');
+    assert.deepEqual(await groups(), ['Devices'], 'Clear did not go back to the open group');
     await ctx.close();
 
     // After-update What's new note (#580): quiet on first open ever, shows when
@@ -2395,7 +2417,7 @@ try {
     await up.locator('[data-whats-new][open]').waitFor();
     await up.goto(base + '/app');
     assert.equal(await note.isVisible(), false, 'update note stayed after opening What\'s new');
-    await up.goto(base + '/app/settings');
+    await up.goto(base + '/app/settings#about');
     await up.locator('[data-whats-new-setting]').uncheck();
     await up.evaluate(() => localStorage.setItem('clrd.seen_version', '0.0.1'));
     await up.goto(base + '/app');
@@ -2427,7 +2449,7 @@ try {
     assert.equal(await np.getByLabel('Search settings').isVisible(), false, 'search box shown without script');
     assert.ok(await np.locator('#silences').isVisible(), 'Silences hidden without script');
     await nctx.close();
-    console.log('ok: settings sit in six sections, search finds by keyword, goes to the match, shows an empty state and clears; without script all sections show');
+    console.log('ok: settings sit in six groups shown one at a time, old links open their group, search finds by keyword in any group, goes to the match, shows an empty state and clears; without script all groups show');
   }
 
   // Motion (#598, SPEC 10.1), on its own server so no other card is in the way.
@@ -2695,6 +2717,7 @@ try {
     assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: token('review-hook-form') } })).ok());
     const p = await ctx.newPage();
     await p.goto(base + '/app/settings#webhooks');
+    await p.getByText('Add a webhook', { exact: true }).click();
     const form = p.locator('[data-hook-add]');
     const kind = form.getByLabel('Kind');
     await kind.selectOption('discord');
@@ -2711,7 +2734,8 @@ try {
     assert.equal(await form.getByLabel('Name').inputValue(), 'bad-destination');
     assert.equal(await form.getByLabel('Secret', { exact: true }).inputValue(), '');
 
-    await p.goto(base + '/app/settings#formatting');
+    // The snooze times sit in the Inbox group; the search then finds the display switch.
+    await p.goto(base + '/app/settings#snooze');
     const times = p.locator('[data-snooze-settings] [name=times]');
     await times.fill('12m, 1h');
     const settingsSearch = p.getByLabel('Search settings');

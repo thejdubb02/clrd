@@ -1850,6 +1850,59 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 	if d := deliveries(); d != before {
 		t.Fatalf("reopen queued %d deliveries back to GitHub", d-before)
 	}
+	// #1039: a close that comes before clrd saved the issue number is held,
+	// then applied when the number is saved. A held close for another number
+	// (a copied mark) is not, and a reopen drops a held close.
+	_, n = call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "ops", "message": "cpu hot"})
+	id2 := n["id"].(string)
+	mark2 := strings.TrimSuffix(githubMark("gh", &Notification{Topic: "ops", ID: id2}), "\n")
+	state2 := func() (st string) {
+		s.db.QueryRow(`SELECT state FROM notifications WHERE id = ?`, id2).Scan(&st)
+		return
+	}
+	var rev int64
+	s.db.QueryRow(`SELECT rev FROM hooks_out WHERE topic = 'ops' AND name = 'gh'`).Scan(&rev)
+	job := hookJob{topic: "ops", name: "gh", kind: "github", rev: rev}
+	early := func(action string, number int) map[string]any {
+		b, _ := json.Marshal(map[string]any{"action": action, "issue": map[string]any{"number": number, "body": mark2 + "\r\nAn alert from clrd",
+			"closed_at": time.Now().Add(time.Second).UTC().Format(time.RFC3339), "updated_at": time.Now().Add(time.Second).UTC().Format(time.RFC3339)},
+			"repository": map[string]any{"full_name": "o/r"}, "sender": map[string]any{"login": "bot"}})
+		code, out := post(admin, "issues", signed(b), b)
+		if code != 200 || out["resolved"] == true {
+			t.Fatalf("early %s %d: %d %v", action, number, code, out)
+		}
+		return out
+	}
+	if out := early("closed", 9); out["held"] != true || state2() != Active {
+		t.Fatalf("early close not held: %v, state %s", out, state2())
+	}
+	bogus, _ := json.Marshal(map[string]any{"action": "closed", "issue": map[string]any{"number": 9, "body": strings.TrimSuffix(githubMark("gh", &Notification{Topic: "ops", ID: "nope"}), "\n")},
+		"repository": map[string]any{"full_name": "o/r"}})
+	if _, out := post(admin, "issues", signed(bogus), bogus); out["held"] == true {
+		t.Fatalf("close for no notification held: %v", out)
+	}
+	early("closed", 10)  // a copied mark on another issue
+	early("reopened", 9) // a reopen drops the held close
+	if err := s.keepPost(context.Background(), job, id2, "9"); err != nil || state2() != Active {
+		t.Fatalf("reopened close applied: %v, state %s", err, state2())
+	}
+	s.db.Exec(`DELETE FROM hook_posts WHERE id = ?`, id2)
+	early("closed", 9)
+	if err := s.keepPost(context.Background(), job, id2, "11"); err != nil || state2() != Active {
+		t.Fatalf("close for another number applied: %v, state %s", err, state2())
+	}
+	s.db.Exec(`DELETE FROM hook_posts WHERE id = ?`, id2)
+	if err := s.keepPost(context.Background(), job, id2, "9"); err != nil || state2() != Resolved {
+		t.Fatalf("held close not applied: %v, state %s", err, state2())
+	}
+	var by2 string
+	var back int
+	s.db.QueryRow(`SELECT state_by FROM notifications WHERE id = ?`, id2).Scan(&by2)
+	s.db.QueryRow(`SELECT count(*) FROM hook_deliveries WHERE name = 'gh' AND event = 'resolved'`).Scan(&back)
+	if by2 != "bot on GitHub" || back != 0 {
+		t.Fatalf("held close by %q, queued back %d", by2, back)
+	}
+
 	for _, how := range []string{"dismiss", "resolve"} {
 		call(t, ts, "POST", "/api/v1/notifications/"+id+"/"+how, admin, nil)
 		want := state()

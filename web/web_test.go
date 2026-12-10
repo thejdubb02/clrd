@@ -49,7 +49,7 @@ func TestPages(t *testing.T) {
 		"/app/snoozed":               {"TLS certificate renews in 7 days", "Snoozed until"},
 		"/app/cleared":               {"Cleared on pixel-9", "Resolved by gatus", `data-act="reopen"`},
 		"/app/ui":                    {"<h1 id=\"h-intro\" class=\"text-2xl font-semibold tracking-tight\">Components</h1>", `href="/static/app.css?v=`, `data-variant="clear"`, `class="command-dialog"`},
-		"/app/settings":              {"Linked devices", "Phone, linked to web", `data-unlink="tok-pixel"`, "pixel-9 linked by web", `data-live="linked"`, `data-unlink="tok-bot"`, "build-bot</span>\n              <div class=\"meta\">Agent</div>", `data-agent hidden`, `<option value="15m" selected>15 minutes</option>`, `name="topic" value="home"`, ">Status</th>", "Offline", "web</span> <span class=\"text-muted-foreground\">(this browser)</span>", "https://clrd.example.com/api/v1/notifications", `<option value="14" selected>14 days</option>`, `data-tkeep="gone=3;home=14;"`, `<select id="tk-gone" class="input w-auto" data-topic="gone">`, `data-approve="tok-laptop" data-name="laptop" data-own aria-label="May approve: laptop"><option value="denied" selected>Denied</option></select>`, `href="https://github.com/thejdubb02/clrd">Source code</a>`, `href="https://github.com/thejdubb02/clrd/issues">Report a problem</a>`, `data-approve="tok-pixel" data-name="pixel-9" aria-label="May approve: pixel-9"><option value="denied">Denied</option><option value="ask" selected>Ask</option><option value="allowed">Allowed</option></select>`},
+		"/app/settings":              {"Linked devices", "Phone, linked to web", `data-unlink="tok-pixel"`, "pixel-9 linked by web", `data-live="linked"`, `data-unlink="tok-bot"`, "build-bot</span>\n              <div class=\"meta\">Agent</div>", `data-agent hidden`, `<option value="15m" selected>15 minutes</option>`, `name="topic" value="home"`, ">Status</th>", "Offline", "web</span> <span class=\"text-muted-foreground\">(this browser)</span>", "https://clrd.example.com/api/v1/notifications", `<option value="14" selected>14 days</option>`, `data-tkeep="gone=3;home=14;"`, `<select id="tk-gone" class="input w-auto" data-topic="gone" data-keep-days>`, `data-approve="tok-laptop" data-name="laptop" data-own aria-label="May approve: laptop"><option value="denied" selected>Denied</option></select>`, `href="https://github.com/thejdubb02/clrd">Source code</a>`, `href="https://github.com/thejdubb02/clrd/issues">Report a problem</a>`, `data-approve="tok-pixel" data-name="pixel-9" aria-label="May approve: pixel-9"><option value="denied">Denied</option><option value="ask" selected>Ask</option><option value="allowed">Allowed</option></select>`},
 		"/app?q=disk":                {"Disk 91% full on web-1"},
 		"/app?topic=home":            {"Front door open", `data-topic>in home</span>`},
 		"/robots.txt":                {"User-agent: GPTBot", "User-agent: ClaudeBot", "User-agent: PerplexityBot", "User-agent: OAI-SearchBot", "Sitemap: https://clrd.example.com/sitemap.xml"},
@@ -81,6 +81,13 @@ func TestPages(t *testing.T) {
 	for _, s := range want {
 		if !strings.Contains(body, s) {
 			t.Errorf("settings About: missing %q", s)
+		}
+	}
+	// Links into Settings from tips, docs and older versions still land: the
+	// group nav opens the group that holds each id.
+	for _, id := range []string{"devices", "dev-h", "about", "sound", "sound-h", "topics", "topic-icons", "ticon-h", "keep-cleared", "tpl-h", "link-h", "inbox-h", "snz-h", "formatting"} {
+		if !strings.Contains(body, ` id="`+id+`"`) {
+			t.Errorf("settings: no element for the old link #%s", id)
 		}
 	}
 	for in, out := range map[string]template.HTML{
@@ -977,7 +984,7 @@ func TestSubscriptions(t *testing.T) {
 		t.Fatalf("turning new topics off with no rows: %d, off %v, %v", w.Code, f.NoNewTopics, f.subs)
 	}
 	f.Unfiltered = true
-	if _, b := get(t, h, "/app/settings"); !strings.Contains(b, "Not available here") || strings.Contains(b, "data-subs-form") {
+	if _, b := get(t, h, "/app/settings"); !strings.Contains(b, "Subscribing is not available here") || strings.Contains(b, "data-subs-form") {
 		t.Fatal("a token with no user is offered a list it may not change")
 	}
 }

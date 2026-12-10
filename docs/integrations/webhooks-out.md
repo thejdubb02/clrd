@@ -9,7 +9,8 @@ service with no WebSocket client still learns what happened.
 
 Webhooks are managed with an admin token, because a webhook sends a topic's
 answers to any URL you give it. In the web inbox, signed in with an admin
-token, Settings > Webhooks adds, edits and deletes them and shows each one's
+token, Settings > Integrations > Webhooks adds (under Add a webhook), edits
+and deletes them and shows each one's
 last 10 deliveries. There, leaving Secret empty on Edit keeps the saved one.
 
 An agent with an admin token uses the MCP tools `hooks`, `set_hook`,
@@ -252,6 +253,12 @@ mark copied into another issue does nothing. Every other signed event (the
 ping, an edit) gets a 200 saying why nothing changed. A close that clrd made
 itself finds the notification already cleared and stops there, and the resolve
 is not sent back to the same hook as a comment.
+
+An automation can close the issue before GitHub's reply to the create reaches
+clrd, so clrd does not know the issue number yet. clrd holds that close (the
+answer says `"held": true`) for up to an hour and applies it once it saves the
+number, but only when the numbers match. A reopen in that time drops the held
+close. A restart forgets held closes.
 
 Reopening the issue brings the notification back, with the same checks, but
 only when a close on GitHub cleared it and nothing changed it since. A

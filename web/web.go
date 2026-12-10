@@ -1157,19 +1157,48 @@ func (s Snapshot) PreviewsOn(topic string) bool {
 	return s.LinkPreviews
 }
 
-// KeepTopics lists, sorted, the topics for Settings' keep by topic: every
-// topic with notifications plus any with its own keep but none left (#336).
-func (s Snapshot) KeepTopics() []string {
-	var out []string
-	for _, t := range s.Topics {
-		out = append(out, t.Name)
+// TopicRow is one row of the Settings topic table: every per-topic setting
+// for one topic together.
+type TopicRow struct {
+	Name  string
+	Sub   *SubTopic // subscription state; nil unless Filtered
+	Topic *Topic    // nil for a topic with no notifications here: no icon or preview controls
+	Keep  bool      // shows the keep select: CanKeep and the topic has notifications or its own keep (#336)
+}
+
+// TopicRows lists, sorted by name, every topic the Settings topic table
+// shows: the subscribable topics, the topics with notifications, and any
+// topic with its own keep but no notifications left.
+func (s Snapshot) TopicRows() []TopicRow {
+	rows := map[string]*TopicRow{}
+	row := func(name string) *TopicRow {
+		r := rows[name]
+		if r == nil {
+			r = &TopicRow{Name: name}
+			rows[name] = r
+		}
+		return r
 	}
-	for t := range s.TopicKeepClearedDays {
-		if !slices.Contains(out, t) {
-			out = append(out, t)
+	if s.Filtered {
+		for i := range s.SubTopics {
+			row(s.SubTopics[i].Topic).Sub = &s.SubTopics[i]
 		}
 	}
-	sort.Strings(out)
+	for i := range s.Topics {
+		r := row(s.Topics[i].Name)
+		r.Topic = &s.Topics[i]
+		r.Keep = s.CanKeep
+	}
+	if s.CanKeep {
+		for t := range s.TopicKeepClearedDays {
+			row(t).Keep = true
+		}
+	}
+	out := make([]TopicRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 

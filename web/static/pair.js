@@ -16,6 +16,12 @@
   } catch { /* no storage: each sign-in is a new row, as before */ }
   for (const i of document.querySelectorAll('input[name="install"]')) i.value = install;
 
+  // A reconnect pick: the name, then browser and system and when it was last
+  // seen (or linked, if never), so two rows of one name differ (#1018).
+  const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const againOption = d => new Option(`${d.name} (${[d.detail,
+    (d.last_seen_at ? 'seen ' : 'linked ') + when.format(new Date(d.last_seen_at || d.linked_at))].filter(Boolean).join(', ')})`, d.id);
+
   // A browser signing in again with a typed-in token can take its old row
   // back (#1016). The list is read with that token, so only once it is proven,
   // and holds only the browsers this token may reconnect (#1012). Never
@@ -32,7 +38,7 @@
         pick.length = 1;
         try {
           const r = await fetch('/api/v1/devices?all=1', { headers: { Authorization: 'Bearer ' + token } });
-          if (r.ok) for (const d of (await r.json()).devices) if (d.can_reconnect && d.kind === 'browser') pick.add(new Option(d.name, d.id));
+          if (r.ok) for (const d of (await r.json()).devices) if (d.can_reconnect && d.kind === 'browser') pick.add(againOption(d));
         } catch { /* no list: sign in as a new device */ }
         // The token changed while the list loaded: that list is not this token's.
         if (form.elements.token.value.trim() !== token) { pick.length = 1; return; }
@@ -121,7 +127,7 @@
       pick.length = 1;
       try {
         const { devices } = await (await fetch('/api/v1/devices?all=1')).json();
-        for (const d of devices) if (d.can_reconnect && d.kind === 'phone') pick.add(new Option(d.name, d.id));
+        for (const d of devices) if (d.can_reconnect && d.kind === 'phone') pick.add(againOption(d));
       } catch { /* no list: link as a new device */ }
       link.querySelector('[data-link-again]').hidden = pick.length < 2;
       img.hidden = true;

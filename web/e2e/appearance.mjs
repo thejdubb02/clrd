@@ -23,7 +23,7 @@ export async function checkAppearance(sp, base, admin) {
   await sp.addInitScript(() => new MutationObserver((_, o) => {
     if (document.body) { window.darkAtBody = document.documentElement.classList.contains('dark'); o.disconnect(); }
   }).observe(document, { childList: true, subtree: true }));
-  for (const path of ['/', '/docs/spec', '/app/settings']) {
+  for (const path of ['/', '/docs/spec', '/app/settings#appearance']) {
     await sp.goto(base + path);
     assert.equal(await sp.evaluate(() => window.darkAtBody), true, `${path} painted light before going dark`);
   }

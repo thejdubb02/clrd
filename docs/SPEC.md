@@ -880,7 +880,10 @@ scheme.
   `GET /api/v1/devices` with that token, and when the list has browsers
   marked `can_reconnect` it shows a "Sign in as" list, never preselected,
   before it signs in. With none, or when the token fails, it signs in as a
-  new device as before.
+  new device as before. Every reconnect list (this form, the `/pair` page,
+  the web "Connect as" list and the app's "Sign in as") shows each row's
+  name with its `detail` and when it was last seen, or linked if never, so
+  two rows of one name differ (#1018).
 - `DELETE /api/v1/session` revokes
   the browser's token and clears the cookie. The cookie works on `/api/v1/*`
   only, never on the ntfy-style GET publish webhooks.
@@ -1453,7 +1456,10 @@ and `initialize` reports `version` as `serverInfo.version`.
   `X-Hub-Signature-256` in constant time (401 when it fails), and on action
   `closed` reads the mark, checks topic, hook, the repo and that this hook
   opened that issue number, then resolves with via `github` and state_by
-  `LOGIN on GitHub`. Action `reopened`, with the same checks, makes it active
+  `LOGIN on GitHub`. A close that comes before clrd has saved the issue
+  number (the create reply is still on its way) is held in memory for up to
+  an hour (`{"resolved":false,"held":true}`) and applied when that same number
+  is saved; a reopen of it drops it (#1039). Action `reopened`, with the same checks, makes it active
   again (`{"reopened":true}`), but only if a GitHub close through this hook
   resolved it and nothing changed it since (#1034); a person's dismiss or
   resolve stays final. Every other signed event is a 200 with
@@ -1812,19 +1818,30 @@ moves it to another section. Each setting has a plain label, a one-line
 description and the keywords below. Its id is the anchor on web
 (`/app/settings#sound`) and the key Android uses to scroll to it.
 
+On web a side list of the sections sits beside the settings on a wide
+screen and above them as a row of links on a phone. One section shows at a
+time. A link to a setting id (`#sound`, `#devices`) or a heading inside one
+opens its section, so old links keep working. Each setting shows one short
+sentence; anything longer sits under "Learn more". Settings save as they
+change and say "Saved." where the form was; a typed box saves on Enter or
+when focus leaves its setting. Forms that work without JavaScript still post
+as before.
+
 Search sits at the top. It matches when the typed text, trimmed and ignoring
-case, appears in the label, the description or a keyword. Matching settings
-show under their section name; a section with no match hides. Nothing
-matching shows "No settings match" with the typed text and a way to clear it.
-Search only ever lists what this device can open: a setting the signed-in
-token may not use is left out of the page, not greyed in the results. With
-JavaScript off the web page shows every section and no search box.
+case, appears in the label, the description, the Learn more text or a
+keyword, in any section. Matching settings show under their section name; a
+section with no match hides. Clearing the search goes back to the section
+that was open. Nothing matching shows "No settings match" with the typed
+text and a way to clear it. Search only ever lists what this device can
+open: a setting the signed-in token may not use is left out of the page, not
+greyed in the results. With JavaScript off the web page shows every section
+and no search box.
 
 | Section | Id | Label | Keywords | Where |
 |---|---|---|---|---|
 | Notifications | `sound` | Sound | sound, chime, ring, audio, volume | both |
 | Notifications | `push` | Browser notifications | push, system notification, pop up, desktop, alert | web |
-| Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic | both |
+| Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar | both. Web: one table, a row per topic, with Subscribed, Keep cleared, Previews and Icon columns |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
 | Notifications | `full-screen-alerts` | Priority 5 alerts over the lock screen | urgent, full-screen, alarm | Android, per topic and phone |
@@ -1832,14 +1849,14 @@ JavaScript off the web page shows every section and no search box.
 | Notifications | `status-icons` | Status bar icons | status, icon, status bar, topic, small icon | Android |
 | Notifications | `battery` | Battery | battery, background, delayed, killed, optimization | Android |
 | Inbox | `stack` | Stack by topic | group, fold, bundle, collapse | both |
-| Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, commands, accessibility | web |
+| Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, keyboard, commands, accessibility | web |
 | Inbox | `swipe` | Swipe buttons | swipe, gesture, slide, buttons | both |
 | Inbox | `full-swipe` | Full swipe acts | swipe, fast, gesture, one move | Android |
 | Inbox | `snooze` | Snooze times | later, remind, postpone, default time | both |
 | Inbox | `keep-cleared` | Cleared messages | delete, keep, retention, history, days | web |
 | Inbox | `drop-cleared` | Remove cleared items | hide, cleared tab, remove | Android |
 | Display | `formatting` | Message text | markdown, formatting, links, preview, site icons | web |
-| Display | `topic-icons` | Topic icons | icon, image, avatar, picture | web |
+| Notifications | `topic-icons` | Topic icons | icon, image, avatar, picture | web: the Icon column of the Topics table |
 | Display | `format` | Message format check | format, markdown check, broken, warning | web, only with findings |
 | Display | `appearance` | Appearance | theme, dark mode, light mode, colors, system | both: System, Light or Dark, kept per device |
 | Display | `color-rules` | Color rules | color, colour, highlight, severity, priority, tint, bar, gradient | web, only where the token may change them |
@@ -1851,8 +1868,8 @@ JavaScript off the web page shows every section and no search box.
 | Devices | `add-agent` | Add an agent | agent, ai, bot, invite, mcp, token | web, admin only |
 | Integrations | `senders` | Senders | sender, rules, bot, agent, allow | both, only where the token may manage senders |
 | Integrations | `test-send` | Send a test notification | test, curl, publish, try, api | web |
-| Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration | web, admin only |
-| Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web |
+| Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration, discord, slack, github | web, admin only. Adding one sits behind "Add a webhook" |
+| Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web. Adding one sits behind "Add a template" |
 | About | `about` | Version | version, what's new, changelog, release, update, build | both. Web: the running version, What's new, and the per-browser switch for the after-update note (section 5.2). Android: this app's version and the shown server's side by side with a plain line when one is newer, What's new from the server or, when it cannot be reached, the released versions built into the app, and the phone's switch for its after-update note |
 
 The Android version line stays at the foot of the page, outside the sections.
