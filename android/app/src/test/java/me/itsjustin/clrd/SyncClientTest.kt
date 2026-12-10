@@ -774,7 +774,7 @@ class SyncClientTest {
         assertEquals(listOf("/api/v1/notifications/a/dismiss"), posts)
     }
 
-    @Test fun aFullReplayBufferUsesTheOpenListWithoutSavingItsRows() {
+    @Test fun aFullReplayBufferFromAnotherDatabaseUsesTheOpenListWithoutSavingItsRows() {
         store.epoch = "original"
         open = { """{"notifications":[${notifJson("fresh", "active", 501)}],"seq":501,"epoch":"replacement"}""" }
         onConnect = { n, ws ->
@@ -785,9 +785,26 @@ class SyncClientTest {
         }
         start()
         await { SyncClient.Status.CONNECTED in statuses }
-        assertEquals(1, lists.size)
+        assertEquals(2, lists.size) // the epoch probe, then the open list
         assertTrue(store.applies.flatten().none { it.id.startsWith("r") })
         assertEquals(setOf("fresh"), store.rows.keys)
+    }
+
+    @Test fun aFullReplayBufferFromOurDatabaseIsSavedQuietlyAndKeepsHistory() {
+        store.epoch = "same"
+        store.rows["old"] = Notif.fromJson(org.json.JSONObject(notifJson("old", "dismissed", 1)))
+        open = { """{"notifications":[],"seq":1,"epoch":"same"}""" }
+        onConnect = { n, ws ->
+            if (n == 1) (2..501L).forEach { ws.send(ev(it, "r$it", "active")) }
+            ws.send("""{"type":"ready","seq":501,"epoch":"same"}""")
+        }
+        start()
+        await { SyncClient.Status.CONNECTED in statuses }
+        assertEquals(1, lists.size) // the epoch probe only: no reset
+        assertEquals(1, serverSockets.size)
+        assertEquals(Notif.DISMISSED, store.rows["old"]?.state)
+        assertEquals(500, store.rows.keys.count { it.startsWith("r") })
+        assertTrue(store.quiet.all { it })
     }
 
     @Test fun aSlowReplayStaysQuietAndDoesNotSaveBeforeReady() {

@@ -70,8 +70,8 @@ private val sharedSendLock = Any()
  * own thread, so a send that hangs or keeps failing never holds back events from other devices.
  * Replayed events are coalesced per notification until `ready`, so a phone that was
  * offline does not buzz for things that were already cleared elsewhere. Slow replays stay quiet.
- * A replay at the 500-row memory limit falls back to the authoritative open list. Until `ready`
- * confirms the epoch, the socket's replay must not reach the store.
+ * A replay at the 500-row memory limit is saved quietly in parts once a probe confirms the epoch;
+ * another database resets to its open list. Otherwise the replay reaches the store only after `ready`.
  * Socket state is touched only on [exec], one thread, so there are no locks.
  */
 class SyncClient(
@@ -112,6 +112,7 @@ class SyncClient(
     // #589: cards a buffered event hid, and the seq of the event that showed each one again (a fresh alert on `ready`).
     private val hid = HashSet<String>()
     private val shown = HashMap<String, Long>()
+    private var replayEpochOk = false // this socket's database was probed and is ours, so a full buffer may be saved
     private var replayQuiet = false // part of this replay was already saved quietly, so the rest is too
 
     /** Runs on the sync thread unless stopped. Once stop() has run, calls are dropped, never thrown. */
@@ -189,6 +190,7 @@ class SyncClient(
         hid.clear()
         shown.clear()
         replayQuiet = false
+        replayEpochOk = false
         bufferSeq = 0 // or a silent new socket would save the dropped replay's cursor with none of its rows
         ws = (if (streamApi === api) http else streamApi.http).newWebSocket(streamApi.wsRequest(store.lastSeq()), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) = onThread(myGen) {
@@ -229,7 +231,7 @@ class SyncClient(
                     buffer.remove(n.id) // re-insert so order follows the latest event
                     buffer[n.id] = n
                     bufferSeq = maxOf(bufferSeq, seq)
-                    if (buffer.size + marks.size >= 500) reset()
+                    if (buffer.size + marks.size >= 500) overflow()
                 } else {
                     val type = o.optString("type")
                     saved {
@@ -247,7 +249,7 @@ class SyncClient(
                     // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
                     buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
-                    if (buffer.size + marks.size >= 500) reset()
+                    if (buffer.size + marks.size >= 500) overflow()
                 } else {
                     saved { store.apply(listOf(n), seq, quiet = true) }
                 }
@@ -273,6 +275,23 @@ class SyncClient(
             "devices", "device" -> onDevices() // "device": a signed-out row reconnected (#1012). "devices": a linked device connected, dropped or had its approve setting changed (#345)
             // Unknown types (pings, future additions) are ignored on purpose.
         }
+    }
+
+    /**
+     * The buffer is full before `ready`. Its rows reach the store only once the server's database is
+     * confirmed as ours (the same check `ready` makes): then they are saved quietly in parts and the
+     * phone keeps its history. Another database resets to its open list; a failed probe retries.
+     */
+    private fun overflow() {
+        if (!replayEpochOk) {
+            val epoch = try { streamApi.probeEpoch() } catch (e: IOException) { return fail(e) }
+            val saved = store.epoch()
+            if (streamApi === localApi && epoch != saved) return fail(IOException("local server database changed"))
+            if (epoch.isNotEmpty() && saved.isNotEmpty() && epoch != saved) return reset()
+            replayEpochOk = true
+        }
+        replayQuiet = true // a later event in the replay may still clear these
+        applyBuffer(quiet = true)
     }
 
     private fun endReplay() {
