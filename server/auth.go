@@ -417,7 +417,7 @@ func (s *Server) RotateToken(ctx context.Context, tok *Token, id string) (string
 	}
 	raw := tokenPrefix + randomString(32)
 	var gone []string
-	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+	_, err := s.writeBeforeBroadcast(ctx, func(tx *sql.Tx) ([]Event, error) {
 		res, err := tx.ExecContext(ctx, `UPDATE tokens SET hash = ? WHERE id = ? AND config = 0 AND NOT `+anonymousWhere+`
 		  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
 		  AND id NOT IN (SELECT token_id FROM users)`, hashToken(raw), id)
@@ -428,12 +428,13 @@ func (s *Server) RotateToken(ctx context.Context, tok *Token, id string) (string
 			gone, err = dropTokens(ctx, tx, `SELECT token_id FROM sessions WHERE parent_id = ?`, id)
 		}
 		return nil, err
+	}, func() {
+		s.revokeAll(gone) // never id itself: its new secret must keep working
+		s.hub.drop(id)    // only old credentials could open a stream before the reply
 	})
 	if err != nil {
 		return "", err
 	}
-	s.revokeAll(gone) // never id itself: its new secret must keep working
-	s.hub.drop(id)    // its streams on the old secret close now
 	s.devicesChanged.fire()
 	return raw, nil
 }
@@ -465,7 +466,7 @@ func tokenMiss(ctx context.Context, db interface {
 // transaction, still returns id; otherwise not_found and nothing changes.
 func (s *Server) deleteTokenIf(ctx context.Context, id, seed string, args ...any) error {
 	var gone []string
-	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+	_, err := s.writeBeforeBroadcast(ctx, func(tx *sql.Tx) ([]Event, error) {
 		// A revoked sender never speaks again: its quiet alarm ends now, before
 		// the cascade drops its row (#558). Sessions are never senders.
 		evs, err := endQuiet(ctx, tx, id)
@@ -479,10 +480,7 @@ func (s *Server) deleteTokenIf(ctx context.Context, id, seed string, args ...any
 			return nil, errf(404, "not_found", "token not found")
 		}
 		return evs, nil
-	})
-	if err == nil {
-		s.revokeAll(gone)
-	}
+	}, func() { s.revokeAll(gone) })
 	return err
 }
 

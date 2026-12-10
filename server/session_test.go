@@ -404,3 +404,23 @@ func TestSessionCreationRollsBackOnInsertFailure(t *testing.T) {
 		t.Fatalf("failed sign-in committed the token insert: count %d, err %v", count, err)
 	}
 }
+
+func TestStreamLivenessRequiresCurrentCredential(t *testing.T) {
+	s, _, adminRaw := newTest(t)
+	ctx := context.Background()
+	old := s.lookupToken(ctx, mkToken(t, s, "reader", []string{ScopeRead}, nil))
+	admin := s.lookupToken(ctx, adminRaw)
+	if !s.tokenAlive(ctx, old) {
+		t.Fatal("the current credential was refused")
+	}
+	raw, err := s.RotateToken(ctx, admin, old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.tokenAlive(ctx, old) {
+		t.Fatal("the old credential still passed stream liveness after rotation")
+	}
+	if !s.tokenAlive(ctx, s.lookupToken(ctx, raw)) {
+		t.Fatal("the rotated credential was refused")
+	}
+}
