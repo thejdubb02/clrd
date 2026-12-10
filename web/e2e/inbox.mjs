@@ -2513,6 +2513,12 @@ try {
       await mp.locator('.is-live').waitFor({ timeout: 5000 });
       const mc = t => mp.locator('article.card', { hasText: t });
       const moved = (name, title) => mp.evaluate(([n, t]) => window.moves.some(m => m.name === n && m.title === t), [name, title]);
+      // Once no card is leaving, the page loads itself again. A card sent
+      // before that load lands can come in with it, ahead of its live event,
+      // and then it never slides in. So a step that sends right after cards
+      // leave waits for that load. Start waiting while a card is still leaving:
+      // the page loads nothing until then.
+      const reload = () => mp.waitForResponse(r => r.request().resourceType() === 'fetch' && new URL(r.url()).pathname === '/app');
       await mc('Was here first').waitFor();
       await mp.waitForTimeout(400);
       assert.equal(await moved('clrd-in', 'Was here first'), false, 'a card already there on first load slid in');
@@ -2564,6 +2570,7 @@ try {
       assert.equal(top.length, 6, `cards before Clear all: ${top}`);
       await mp.getByRole('button', { name: 'Clear all' }).first().click();
       await until(mp, () => window.moves.filter(m => m.name === 'transform').length >= 7);
+      const emptied = reload();
       const at = Object.fromEntries(await mp.evaluate(() => window.moves.filter(m => m.name === 'transform' && m.title !== 'Was here first').map(m => [m.title, m.at])));
       // Start times in on-screen order: two whose delays both passed before a
       // frame start in the same frame, so only a later card starting earlier is wrong (#632).
@@ -2573,6 +2580,7 @@ try {
       // 40ms a card, so 200ms from first to last; a busy machine can only fire the first one late.
       assert.ok(order.at(-1)[1] - order[0][1] >= 80, `Clear all did not stagger: ${order}`);
       await mp.locator('article.card').first().waitFor({ state: 'detached' }); // Clear all done folding
+      await emptied;
 
       // A snooze that ends while the card is still leaving: it comes back with
       // its slide in and wiggle (#611). Live sync holds the snooze until the
@@ -2586,7 +2594,10 @@ try {
       await until(mp, () => window.moves.filter(m => m.name === 'clrd-wiggle' && m.title === 'Back soon').length === 2);
       assert.equal(await mp.evaluate(() => window.moves.filter(m => m.name === 'clrd-in' && m.title === 'Back soon').length), 2, 'a card back from a snooze did not slide in');
       await post3(`/api/v1/notifications/${back.id}/dismiss`);
+      await mc('Back soon').and(mp.locator('.is-leaving')).waitFor();
+      const backGone = reload();
       await mc('Back soon').waitFor({ state: 'detached' });
+      await backGone;
 
       // The same while a Clear all waits for its reply (#656): the server has
       // cleared the card, another device reopens it for later and it wakes, all before
