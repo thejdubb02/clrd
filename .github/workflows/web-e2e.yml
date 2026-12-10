@@ -64,18 +64,23 @@ jobs:
           img=mcr.microsoft.com/playwright:v1.48.0-jammy
           docker pull -q "$img"
           mkdir -p "$RUNNER_TEMP/shots"
-          docker run --rm --init \
-            -v "$PWD/web/e2e:/pw/e2e:ro" -v "$RUNNER_TEMP/clrd:/usr/local/bin/clrd:ro" -v "$RUNNER_TEMP/shots:/shots" \
-            -e OUT=/shots -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-            "$img" \
-            sh -c 'cd /pw && npm i --silent --no-audit --no-fund playwright@1.48.0 @axe-core/playwright@4.10.1 && node e2e/screens.mjs; rc=$?; chown -R "$HOST_UID:$HOST_GID" /shots; exit $rc' \
-            > "$RUNNER_TEMP/screens.log" 2>&1 &
+          run_suite() {
+            local suite=$1
+            shift
+            docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp \
+              -v "$PWD/web/e2e:/suite:ro" -v "$RUNNER_TEMP/clrd:/usr/local/bin/clrd:ro" \
+              "$@" "$img" sh -ec '
+                work=$(mktemp -d)
+                cp -R /suite/. "$work"
+                cd "$work"
+                npm ci --silent --ignore-scripts --no-audit --no-fund
+                node "$1"
+              ' sh "$suite"
+          }
+          run_suite screens.mjs -v "$RUNNER_TEMP/shots:/shots" -e OUT=/shots > "$RUNNER_TEMP/screens.log" 2>&1 &
           screens=$!
           rc=0
-          docker run --rm --network host --init \
-            -v "$PWD/web/e2e:/pw/e2e:ro" -v "$RUNNER_TEMP/clrd:/usr/local/bin/clrd:ro" \
-            "$img" \
-            sh -c 'cd /pw && npm i --silent --no-audit --no-fund playwright@1.48.0 && node e2e/inbox.mjs' || rc=$?
+          run_suite inbox.mjs || rc=$?
           wait "$screens" || rc=$((rc ? rc : $?))
           echo "::group::screenshots, axe and console errors"; cat "$RUNNER_TEMP/screens.log"; echo "::endgroup::"
           exit "$rc"
