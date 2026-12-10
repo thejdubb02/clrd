@@ -23,6 +23,9 @@ import (
 
 func (s *Server) linkRoutes() {
 	s.api("POST /api/v1/link", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
+		if tok.IsProxy() {
+			return errf(403, "forbidden", "linking a phone is not available for proxy-authenticated sessions")
+		}
 		code, err := s.addPairing(&pairing{owner: tok})
 		if err != nil {
 			return err
@@ -49,6 +52,9 @@ func (s *Server) linkRoutes() {
 		return nil
 	})
 	s.api("POST /api/v1/link/{code}/approve", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
+		if tok.IsProxy() {
+			return errf(403, "forbidden", "linking a phone is not available for proxy-authenticated sessions")
+		}
 		rc, err := s.reconnectOf(r, tok, true)
 		if err != nil {
 			return err

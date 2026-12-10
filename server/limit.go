@@ -112,6 +112,29 @@ func isTrustedProxy(ip net.IP, trusted []netip.Prefix) bool {
 	return false
 }
 
+// isListedProxy reports whether remoteAddr matches an explicitly configured
+// trusted proxy. Unlike isTrustedProxy, an empty list trusts nobody.
+func isListedProxy(remoteAddr string, trusted []netip.Prefix) bool {
+	if len(trusted) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
 // retryAfter returns the 429; Server.fail turns wait into Retry-After.
 func retryAfter(wait time.Duration, msg string) error {
 	return &apiError{status: 429, code: "rate_limited", msg: msg, retry: wait}

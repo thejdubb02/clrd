@@ -73,6 +73,12 @@ type Options struct {
 	// any loopback or private-network peer is trusted.
 	TrustedProxies []netip.Prefix
 
+	// ProxyAuthHeader (CLRD_PROXY_AUTH_HEADER, e.g. Remote-User) names an HTTP
+	// header set by a login proxy (Authelia, Authentik, Tinyauth) whose value
+	// identifies a clrd person user. Off when empty. Honored only when the peer
+	// matches TrustedProxies (never implicitly trusted when TrustedProxies is empty).
+	ProxyAuthHeader string
+
 	Config          string // CLRD_CONFIG, JSON users and tokens applied at startup (#155)
 	NtfyTemplateDir string // CLRD_NTFY_TEMPLATE_DIR, unset disables on-disk templates (#843)
 }
@@ -170,7 +176,41 @@ func ConfigFromEnv() (Options, error) {
 	if o.TrustedProxies == nil && os.Getenv("CLRD_TRUSTED_PROXIES") != "" {
 		return o, errors.New("CLRD_TRUSTED_PROXIES: set but lists no proxies")
 	}
+	if v := strings.TrimSpace(os.Getenv("CLRD_PROXY_AUTH_HEADER")); v != "" {
+		h, err := checkProxyAuthHeader(v)
+		if err != nil {
+			return o, err
+		}
+		if len(o.TrustedProxies) == 0 {
+			return o, errors.New("CLRD_PROXY_AUTH_HEADER: set CLRD_TRUSTED_PROXIES to the addresses of your proxies")
+		}
+		o.ProxyAuthHeader = h
+	}
 	return o, nil
+}
+
+func checkProxyAuthHeader(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	for i := range len(v) {
+		c := v[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		default:
+			return "", fmt.Errorf("CLRD_PROXY_AUTH_HEADER: invalid HTTP header name %q", v)
+		}
+	}
+	h := http.CanonicalHeaderKey(v)
+	switch h {
+	case "Authorization", "Cookie", "Host", "Origin", "X-Forwarded-For", "X-Forwarded-Proto":
+		return "", fmt.Errorf("CLRD_PROXY_AUTH_HEADER: %q cannot be used as a proxy auth header", h)
+	}
+	return h, nil
 }
 
 // legacyDB was the only default before #242; a server already using it keeps it.
@@ -328,6 +368,13 @@ func New(opt Options) (*Server, error) {
 	opt.RateToken, opt.RateTopic = cmp.Or(opt.RateToken, 60), cmp.Or(opt.RateTopic, 60)
 	if opt.AttachmentTotal == 0 {
 		opt.AttachmentTotal = 5000 << 20
+	}
+	if opt.ProxyAuthHeader != "" {
+		h, err := checkProxyAuthHeader(opt.ProxyAuthHeader)
+		if err != nil {
+			return nil, err
+		}
+		opt.ProxyAuthHeader = h
 	}
 	if opt.NtfyTemplateDir != "" {
 		info, err := os.Stat(opt.NtfyTemplateDir)
@@ -497,7 +544,7 @@ func (s *Server) effectiveEnv() map[string]string {
 		"CLRD_ATTACHMENTS": o.Attachments, "CLRD_ATTACHMENT_MAX_MB": strconv.FormatInt(o.AttachmentMax>>20, 10),
 		"CLRD_ATTACHMENT_TOTAL_MB": strconv.FormatInt(o.AttachmentTotal>>20, 10), "CLRD_PUBLIC_PAGES": public,
 		"CLRD_RATE_TOKEN": rate(o.RateToken), "CLRD_RATE_TOPIC": rate(o.RateTopic), "CLRD_TRUSTED_PROXIES": strings.Join(proxies, ","),
-		"CLRD_CONFIG": o.Config, "CLRD_HOOK_ALLOW": hookAllow, "CLRD_METRICS": metrics,
+		"CLRD_PROXY_AUTH_HEADER": o.ProxyAuthHeader, "CLRD_CONFIG": o.Config, "CLRD_HOOK_ALLOW": hookAllow, "CLRD_METRICS": metrics,
 		"CLRD_NTFY_TEMPLATE_DIR":     o.NtfyTemplateDir,
 		"CLRD_NTFY_IMPLICIT_UPLOADS": implicitUploads, "CLRD_NTFY_CACHE_TOPICS": strings.Join(o.NtfyCacheTopics, ","),
 		"CLRD_NTFY_REQUESTS_PER_MINUTE": rate(o.NtfyRequestsPerMinute), "CLRD_NTFY_MAX_SUBSCRIPTIONS": rate(o.NtfyMaxSubscriptions),
