@@ -154,17 +154,16 @@ class SyncClient(
         }
     }
 
-    // Queued actions belong to the saved database. Wait for ready to confirm it after a reconnect.
-    private fun canSend() = !stopped && (streamConfirmed || store.epoch().isEmpty())
-
     /** A user action was queued: try to send it now. A failure retries every 30 s, and on every connect. */
     fun flushSoon() {
         runCatching {
             sender.execute {
-                if (!canSend() || System.nanoTime() < flushNotBefore) return@execute // a retry is already set for then
+                if (stopped || System.nanoTime() < flushNotBefore) return@execute // a retry is already set for then
                 flushRetry?.cancel(false)
                 try {
-                    flushPending(store, currentApi(), ::canSend)
+                    val route = currentApi()
+                    val confirmed = store.epoch().takeIf { streamConfirmed && route === currentApi() }
+                    flushPending(store, route, confirmed) { !stopped }
                 } catch (e: IOException) {
                     // A rejected token will not fix itself; the next connect reports it as AUTH_FAILED.
                     val wait = maxOf(flushRetryMs, (e as? HttpError)?.retryAfterMs ?: 0)
@@ -358,14 +357,24 @@ private fun viaOf(p: Pending) = runCatching { JSONObject(p.body).optString("via"
  * One sender at a time per server ([Store.sendLock], #860): a stopped client's sender stops at [live]
  * instead of sending again what its replacement already sent, and another server never waits on it.
  */
-fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit = synchronized(store.sendLock) {
+fun flushPending(store: Store, api: Api, confirmedEpoch: String? = null, live: () -> Boolean = { true }): Unit = synchronized(store.sendLock) {
+    val epoch = store.epoch()
+    val sameDb = { store.epoch() == epoch }
+    val current = { live() && sameDb() }
+    var checked = epoch.isEmpty() || epoch == confirmedEpoch
     // Several dismisses in a row (a stack swiped away, #108) go out as one clear call, wherever they
     // are in the queue (#425), so an Ack queued first does not split it. In order, so a later reopen
     // of the same row still lands after its dismiss. One via per run, so the server logs each clear
     // the way it was made (#267).
-    while (live()) {
+    while (current()) {
         val queue = store.pending()
         val via = queue.firstOrNull()?.let(::viaOf) ?: return
+        if (!checked) {
+            // Without a ready stream, the read-only REST probe also covers standalone tray sends.
+            if (api.probeEpoch() != epoch) throw IOException("could not confirm the queued actions' database")
+            checked = true
+            if (!current()) return
+        }
         val run = queue.takeWhile { it.action == "dismiss" && viaOf(it) == via }
         if (run.size > 1) {
             val sent = try {
@@ -377,21 +386,26 @@ fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit =
                 if (!e.dropsAction) throw e
                 false // refused as a batch: sent one by one below
             }
-            if (sent) { run.forEach(store::removePending); continue } // the server's events bring the rows themselves
+            if (sent) {
+                if (!sameDb()) return
+                run.forEach(store::removePending)
+                continue
+            } // the server's events bring the rows themselves
         }
         for (p in run.ifEmpty { queue.take(1) }) {
-            if (!live()) return
-            sendOne(store, api, p)
+            if (!current()) return
+            sendOne(store, api, p, sameDb)
         }
     }
 }
 
 /** Send one queued action and save the server's row; see [flushPending]. */
-private fun sendOne(store: Store, api: Api, p: Pending) {
+private fun sendOne(store: Store, api: Api, p: Pending, sameDb: () -> Boolean) {
     var mine = true // the row after our own action: the person just tapped it, so no sound
     var changed = true // the server took the action, so the row it sends back is our own change (#550)
     val answer = try {
         api.action(p).let { body ->
+            if (!sameDb()) return
             // An ask device gets back the confirm prompt (202), not the question: the question stays unanswered.
             val prompt = p.action == "reply" && runCatching { JSONObject(body).optString("id") }.getOrNull().orEmpty().let { it.isNotEmpty() && it != p.notifId }
             if (!prompt) body else {
@@ -407,6 +421,7 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
         }
     } catch (e: HttpError) {
         if (!e.dropsAction) throw e
+        if (!sameDb()) return
         changed = false
         val denied = if (e.reason == "approve_denied" || e.reason == "own_request") e.reason else "forbidden" // forbidden: this token may not
         // A refused tap is still the person's own: the row goes back quietly, with a message saying why.
@@ -417,6 +432,7 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
         // action queued: the event that changed the row may already be behind the cursor.
         try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
     }
+    if (!sameDb()) return
     // A refused Undo leaves the queue before the server's row is saved, so it does not keep that row back (#993).
     val refusedUndo = !changed && p.action == "reopen"
     if (refusedUndo) store.removePending(p)

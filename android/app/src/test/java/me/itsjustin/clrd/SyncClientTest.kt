@@ -747,6 +747,21 @@ class SyncClientTest {
         assertEquals(listOf(false), store.quiet.toList())
     }
 
+    @Test fun aStandaloneSendRequiresTheSameDatabase() {
+        store.epoch = "original"
+        store.queue += Pending(1, "a", "dismiss")
+        val api = Api(http, server.url("/").toString(), "tok")
+        open = { """{"notifications":[],"seq":0,"epoch":"replacement"}""" }
+        assertTrue(runCatching { flushPending(store, api) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(posts.isEmpty())
+        assertEquals(1, store.queue.size)
+
+        open = { """{"notifications":[],"seq":0,"epoch":"original"}""" }
+        flushPending(store, api)
+        assertEquals(listOf("/api/v1/notifications/a/dismiss"), posts)
+        assertTrue(store.queue.isEmpty())
+    }
+
     @Test fun anUnverifiedDatabaseCannotReceiveOldPendingActions() {
         store.epoch = "original"
         store.queue += Pending(1, "a", "dismiss")
