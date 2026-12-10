@@ -22,14 +22,14 @@ fn has(log: &[String], line: &str) -> bool {
 /// A server on a free port with an empty database: the process, its address
 /// and a token made on its command line.
 fn serve() -> (Kill, String, String) {
+    serve_on("127.0.0.1:0")
+}
+
+fn serve_on(bind: &str) -> (Kill, String, String) {
     let bin = std::env::var("CLRD_BIN").expect("set CLRD_BIN to a built clrd server");
     let db = state_path().with_file_name("clrd.db");
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let base = format!("http://127.0.0.1:{port}");
+    let addr = TcpListener::bind(bind).unwrap().local_addr().unwrap();
+    let base = format!("http://{addr}");
 
     // Allowed, like the setup token a real install starts from: only an
     // allowed device may change where its clears apply (#767).
@@ -55,14 +55,12 @@ fn serve() -> (Kill, String, String) {
         Command::new(&bin)
             .arg("serve")
             .env("CLRD_DB", &db)
-            .env("CLRD_LISTEN", format!("127.0.0.1:{port}"))
+            .env("CLRD_LISTEN", addr.to_string())
             .env("CLRD_BASE_URL", &base)
             .spawn()
             .unwrap(),
     );
-    wait("server up", || {
-        TcpStream::connect(("127.0.0.1", port)).is_ok()
-    });
+    wait("server up", || TcpStream::connect(addr).is_ok());
     (server, base, token)
 }
 
@@ -145,6 +143,25 @@ fn real_server() {
         ]
     );
     assert!(third.engine.lock().unwrap().seq() < 999_999);
+}
+
+#[test]
+#[ignore = "needs CLRD_BIN, the path of a built clrd server"]
+fn live_sync_on_ipv6_loopback() {
+    let (_server, base, token) = serve_on("[::1]:0");
+    let client = Client::start(&base, &state_path(), &token);
+    wait("connected over IPv6", || {
+        client.last_status() == Some(Status::Connected)
+    });
+    let mut response = ureq::post(format!("{base}/api/v1/notifications"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send_json(json!({"topic": "desktop-test", "title": "IPv6 sync"}))
+        .unwrap();
+    let row: Value = response.body_mut().read_json().unwrap();
+    let id = row["id"].as_str().unwrap();
+    wait("notification arrived over IPv6", || {
+        has(&client.log.log(), &format!("show {id} alert"))
+    });
 }
 
 /// What the signed-in browser does: make a code, read the claim, approve.

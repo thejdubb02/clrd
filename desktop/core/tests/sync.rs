@@ -102,6 +102,29 @@ fn offline_catch_up_replays_from_the_last_seq() {
 }
 
 #[test]
+fn repeated_resets_back_off_before_fetching_again() {
+    let fake = Fake::start();
+    fake.force_resets(usize::MAX);
+    let c = Client::start(&fake.base, &state_path(), TOKEN);
+    wait("the immediate retries fetched their lists", || {
+        list_requests(&fake) >= 2
+    });
+    // The normal initial backoff is at least 500 ms.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(list_requests(&fake), 2);
+    assert_ne!(c.last_status(), Some(Status::Connected));
+}
+
+#[test]
+fn a_single_reset_reconnects_without_going_offline() {
+    let fake = Fake::start();
+    fake.force_resets(1);
+    let c = connected(&fake, &state_path());
+    assert_eq!(list_requests(&fake), 1);
+    assert!(!c.status.lock().unwrap().contains(&Status::Offline));
+}
+
+#[test]
 fn pruned_log_falls_back_to_the_open_list() {
     let fake = Fake::start();
     fake.publish("a", json!({}));
