@@ -1023,3 +1023,17 @@ func TestHookKindForm(t *testing.T) {
 		t.Fatalf("omitted kind should stay nil for stale tabs, got %q", *got)
 	}
 }
+
+func TestPaletteOnlyOffersActionsInTheirViews(t *testing.T) {
+	h := Handler(NewFake(), "")
+	_, gone := get(t, Handler(none{}, ""), "/app/n/not-found")
+	if strings.Contains(gone, `data-cmd="dismiss"`) {
+		t.Error("gone page offered commands for a selected notification")
+	}
+	if _, snoozed := get(t, h, "/app/snoozed"); strings.Contains(snoozed, `data-cmd="snooze"`) {
+		t.Error("snoozed view offered a snooze command")
+	}
+	if _, inbox := get(t, h, "/app"); !strings.Contains(inbox, `data-cmd="snooze"`) {
+		t.Error("inbox lost the snooze command")
+	}
+}

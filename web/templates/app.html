@@ -19,7 +19,7 @@
     </nav>
     <nav class="order-3 -mx-1 flex min-w-0 basis-full gap-1 overflow-x-auto px-1 md:order-none md:mx-0 md:flex-col md:overflow-visible md:px-0" aria-labelledby="topics-h" data-live="topics"{{if not .Snap.Topics}} hidden{{end}}>
       <h2 id="topics-h" class="text-muted-foreground px-2 pb-1 text-xs font-medium max-md:sr-only">Topics</h2>
-      <a class="side-link" href="{{$base}}"{{if and (not .Topic) (ne .View "settings")}} aria-current="true"{{end}}>All topics</a>
+      <a class="side-link" href="{{$base}}"{{if and (not .Topic) (eq .View "inbox" "snoozed" "cleared")}} aria-current="true"{{end}}>All topics</a>
       {{range .Snap.Topics}}<a class="side-link" href="{{$base}}?topic={{.Name}}" data-name="{{.Name}}" data-topic-icon="{{.Icon}}"{{if eq .Name $.Topic}} aria-current="true"{{end}}>{{template "i-hash"}}{{.Name}} <span class="count">{{.Open}}</span></a>
       {{end}}
     </nav>
@@ -672,12 +672,12 @@
       <input type="text" id="palette-input" aria-label="Find a command or topic" placeholder="Type a command or a topic" autocomplete="off" autocorrect="off" spellcheck="false" aria-autocomplete="list" role="combobox" aria-expanded="false" aria-controls="palette-menu">
     </header>
     <div role="listbox" aria-label="Matching commands" id="palette-menu" hidden>
-      {{if ne .View "settings"}}<div role="group" aria-labelledby="pal-card">
+      {{if eq .View "inbox" "snoozed" "cleared"}}<div role="group" aria-labelledby="pal-card">
         <span data-heading id="pal-card">Selected notification</span>
         {{if eq .View "cleared"}}<div role="option" data-cmd="restore" data-keywords="reopen undo">{{template "i-rotate-ccw"}}Restore <kbd class="kbd" data-shortcut aria-hidden="true">R</kbd></div>
         {{else}}<div role="option" data-cmd="dismiss" data-keywords="dismiss done">{{template "i-check"}}Clear <kbd class="kbd" data-shortcut aria-hidden="true">C</kbd></div>{{end}}
-        {{if ne .View "cleared"}}<div role="option" data-cmd="ack" data-keywords="acknowledge">{{template "i-reply"}}Acknowledge <kbd class="kbd" data-shortcut aria-hidden="true">A</kbd></div>
-        <div role="option" data-cmd="snooze" data-keywords="later hour">{{template "i-clock"}}Snooze <kbd class="kbd" data-shortcut aria-hidden="true">S</kbd></div>{{end}}
+        {{if ne .View "cleared"}}<div role="option" data-cmd="ack" data-keywords="acknowledge">{{template "i-reply"}}Acknowledge <kbd class="kbd" data-shortcut aria-hidden="true">A</kbd></div>{{end}}
+        {{if eq .View "inbox"}}<div role="option" data-cmd="snooze" data-keywords="later hour">{{template "i-clock"}}Snooze <kbd class="kbd" data-shortcut aria-hidden="true">S</kbd></div>{{end}}
         <div role="option" data-cmd="next" data-keywords="down select">{{template "i-chevron-down"}}Next <kbd class="kbd" data-shortcut aria-hidden="true">J</kbd></div>
         <div role="option" data-cmd="prev" data-keywords="up select">{{template "i-chevron-up"}}Previous <kbd class="kbd" data-shortcut aria-hidden="true">K</kbd></div>
       </div>
