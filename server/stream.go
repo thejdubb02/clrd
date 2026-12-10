@@ -429,13 +429,13 @@ replay:
 	}
 }
 
-// tokenAlive notes the device as seen and reports whether its token still exists.
+// tokenAlive notes the device as seen and reports whether its credential is still current.
 func (s *Server) tokenAlive(ctx context.Context, tok *Token) bool {
 	if tok.expired() {
 		return false
 	}
 	var one int
-	if s.db.QueryRowContext(ctx, `SELECT 1 FROM tokens WHERE id = ?`, tok.ID).Scan(&one) != nil {
+	if s.db.QueryRowContext(ctx, `SELECT 1 FROM tokens WHERE id = ? AND hash = ?`, tok.ID, tok.hash).Scan(&one) != nil {
 		return false
 	}
 	s.touch(ctx, tok)

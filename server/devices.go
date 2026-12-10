@@ -229,6 +229,9 @@ func (s *Server) Rename(ctx context.Context, tok *Token, id, name string) (Linke
 	if err := tok.need(ScopeRead, ""); err != nil {
 		return d, err
 	}
+	if tok.limited() {
+		return d, errf(403, "forbidden", "a token limited to some topics cannot rename a device")
+	}
 	if strings.TrimSpace(name) == "" {
 		return d, errf(400, "bad_request", "name must not be empty")
 	}

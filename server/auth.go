@@ -417,7 +417,7 @@ func (s *Server) RotateToken(ctx context.Context, tok *Token, id string) (string
 	}
 	raw := tokenPrefix + randomString(32)
 	var gone []string
-	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+	_, err := s.writeBeforeBroadcast(ctx, func(tx *sql.Tx) ([]Event, error) {
 		res, err := tx.ExecContext(ctx, `UPDATE tokens SET hash = ? WHERE id = ? AND config = 0 AND NOT `+anonymousWhere+`
 		  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
 		  AND id NOT IN (SELECT token_id FROM users)`, hashToken(raw), id)
@@ -428,12 +428,13 @@ func (s *Server) RotateToken(ctx context.Context, tok *Token, id string) (string
 			gone, err = dropTokens(ctx, tx, `SELECT token_id FROM sessions WHERE parent_id = ?`, id)
 		}
 		return nil, err
+	}, func() {
+		s.revokeAll(gone) // never id itself: its new secret must keep working
+		s.hub.drop(id)    // only old credentials could open a stream before the reply
 	})
 	if err != nil {
 		return "", err
 	}
-	s.revokeAll(gone) // never id itself: its new secret must keep working
-	s.hub.drop(id)    // its streams on the old secret close now
 	s.devicesChanged.fire()
 	return raw, nil
 }
@@ -465,7 +466,7 @@ func tokenMiss(ctx context.Context, db interface {
 // transaction, still returns id; otherwise not_found and nothing changes.
 func (s *Server) deleteTokenIf(ctx context.Context, id, seed string, args ...any) error {
 	var gone []string
-	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+	_, err := s.writeBeforeBroadcast(ctx, func(tx *sql.Tx) ([]Event, error) {
 		// A revoked sender never speaks again: its quiet alarm ends now, before
 		// the cascade drops its row (#558). Sessions are never senders.
 		evs, err := endQuiet(ctx, tx, id)
@@ -479,10 +480,7 @@ func (s *Server) deleteTokenIf(ctx context.Context, id, seed string, args ...any
 			return nil, errf(404, "not_found", "token not found")
 		}
 		return evs, nil
-	})
-	if err == nil {
-		s.revokeAll(gone)
-	}
+	}, func() { s.revokeAll(gone) })
 	return err
 }
 
@@ -515,8 +513,12 @@ func (s *Server) tokenWhere(ctx context.Context, where string, args ...any) *Tok
 // withEnds sets t.ends: the earliest expiry of t and every token above it,
 // so a browser or phone signed in with an expiring token ends with it.
 func (s *Server) withEnds(ctx context.Context, t *Token) error {
+	return withEndsIn(ctx, s.db, t)
+}
+
+func withEndsIn(ctx context.Context, q querier, t *Token) error {
 	var ends sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT parent_id FROM sessions JOIN up ON token_id = up.id)
+	err := q.QueryRowContext(ctx, `WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT parent_id FROM sessions JOIN up ON token_id = up.id)
 	  SELECT MIN(expires_at) FROM tokens WHERE id IN up`, t.ID).Scan(&ends)
 	if ends.Valid {
 		t.ends = fromMS(ends.Int64)
@@ -802,31 +804,11 @@ func (s *Server) linkDevice(ctx context.Context, access *Token, parentID, name s
 	if dev.reconnect != "" {
 		return s.reconnect(ctx, access, own, parentID, phone, dev)
 	}
-	st, raw, err := s.createToken(ctx, &Token{Name: name, Scopes: own.Scopes, Topics: own.Topics, Grants: own.Grants})
+	st, raw, err := s.insertLinkedDevice(ctx, access, own, parentID, name, phone)
 	if err != nil {
 		return nil, "", err
 	}
-	// The approve setting comes from access as stored now, not as it was when
-	// a pairing captured it: a session can never answer more than its token (#187).
-	err = s.db.QueryRowContext(ctx, `UPDATE tokens SET approve = (SELECT approve FROM tokens WHERE id = ?) WHERE id = ? RETURNING approve`,
-		access.ID, st.ID).Scan(&st.Approve)
-	if err == nil {
-		err = inheritClears(ctx, s.db, access.ID, st.ID) // and where its clears apply (#767)
-	}
-	var res sql.Result
-	if err == nil {
-		// Only while the parent exists and access keeps the secret it came
-		// with, so a racing revoke or rotate cannot miss this one (#119). A
-		// pairing or phone link approved before a rotate fails here too.
-		res, err = s.db.ExecContext(ctx, `INSERT INTO sessions (token_id, parent_id, phone) SELECT ?, id, ? FROM tokens
-		  WHERE id = ? AND EXISTS (SELECT 1 FROM tokens WHERE id = ? AND hash = ?)`, st.ID, phone, parentID, access.ID, access.hash)
-	}
-	if err == nil {
-		if n, _ := res.RowsAffected(); n == 0 {
-			err = errf(401, "unauthorized", "token revoked")
-		}
-	}
-	if err == nil && (dev.install != "" || dev.detail != "") {
+	if dev.install != "" || dev.detail != "" {
 		err = s.replaceInstall(ctx, st, parentID, phone, dev)
 	}
 	if err != nil {
@@ -842,6 +824,44 @@ func (s *Server) linkDevice(ctx context.Context, access *Token, parentID, name s
 			action = "linked"
 		}
 		s.logDevice(ctx, top, action, name, st.ID, access.Name)
+	}
+	return st, raw, nil
+}
+
+// insertLinkedDevice creates the token and its session in the same transaction.
+func (s *Server) insertLinkedDevice(ctx context.Context, access, own *Token, parentID, name string, phone bool) (*Token, string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	st := &Token{ID: randomString(12), Name: name, Scopes: own.Scopes, Topics: own.Topics, Grants: own.Grants, CreatedAt: now()}
+	// Read approve in the write transaction so a downgrade cannot land
+	// between copying the setting and creating the session.
+	err = tx.QueryRowContext(ctx, `SELECT approve FROM tokens WHERE id = ? AND hash = ?`, access.ID, access.hash).Scan(&st.Approve)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", errf(401, "unauthorized", "token revoked")
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	raw := tokenPrefix + randomString(32)
+	st.hash = hashToken(raw)
+	if err := insertToken(ctx, tx, st, st.hash); err != nil {
+		return nil, "", err
+	}
+	if err := inheritClears(ctx, tx, access.ID, st.ID); err != nil {
+		return nil, "", err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_id, parent_id, phone) SELECT ?, id, ? FROM tokens WHERE id = ?`, st.ID, phone, parentID)
+	if err != nil {
+		return nil, "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, "", errf(401, "unauthorized", "token revoked")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", err
 	}
 	return st, raw, nil
 }

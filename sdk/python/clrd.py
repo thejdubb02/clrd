@@ -46,6 +46,12 @@ class Client:
     def _req(self, method, path, body=None):
         if not self.url:
             raise ClrdError(0, "no server URL: set CLRD_URL or pass url")
+        try:
+            server = urllib.parse.urlsplit(self.url)
+        except ValueError:
+            raise ClrdError(0, "server URL must use HTTP or HTTPS") from None
+        if server.scheme not in ("http", "https") or not server.hostname:
+            raise ClrdError(0, "server URL must use HTTP or HTTPS")
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method=method)
         req.add_header("Content-Type", "application/json")

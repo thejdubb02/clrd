@@ -19,9 +19,11 @@ class Fake(http.server.BaseHTTPRequestHandler):
     status = 200
     hits = []
     bodies = []
+    authorized = []
 
     def do_POST(self):
         Fake.hits.append(self.path)
+        Fake.authorized.append(self.headers.get("Authorization") == "Bearer clrd_test")
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         Fake.bodies.append(json.loads(raw) if raw else None)
         self.send_response(Fake.status)
@@ -44,18 +46,33 @@ class ActionTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.srv.shutdown()
 
-    def run_action(self, status, **inputs):
-        Fake.status, Fake.hits, Fake.bodies = status, [], []
+    def run_action(self, status, prelude="", **inputs):
+        Fake.status, Fake.hits, Fake.bodies, Fake.authorized = status, [], [], []
         env = dict(os.environ, CLRD_URL=f"http://127.0.0.1:{self.srv.server_port}", CLRD_TOKEN="clrd_test",
                    TOPIC="ci", KEY="build-1", MESSAGE="failed", TITLE="", PRIORITY="3", RESOLVE="false", OPTIONS="{}")
         env.update(inputs)
-        return subprocess.run(["bash", "-c", SCRIPT], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", prelude + SCRIPT], env=env, capture_output=True, text=True)
 
     def test_send(self):
         for status, ok in [(200, True), (201, True), (302, False), (403, False), (500, False)]:
             r = self.run_action(status)
             self.assertEqual(r.returncode == 0, ok, f"{status}: {r.stdout}{r.stderr}")
             self.assertEqual(Fake.hits, ["/api/v1/notifications"])
+
+    def test_curl_receives_auth_outside_argv_and_has_deadlines(self):
+        for resolve in ("true", "false"):
+            script = """
+            curl() {
+                for arg; do
+                    [[ "$arg" != *"$CLRD_TOKEN"* ]] || return 97
+                done
+                [[ " $* " == *" --connect-timeout "* && " $* " == *" --max-time "* ]] || return 98
+                command curl "$@"
+            }
+            """
+            r = self.run_action(200, prelude=script, RESOLVE=resolve)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(Fake.authorized, [True])
 
     def test_no_url(self):
         r = self.run_action(200, CLRD_URL="")

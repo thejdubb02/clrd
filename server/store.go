@@ -788,6 +788,11 @@ func getNotification(ctx context.Context, q interface {
 // change fn returns, commits, then broadcasts. Holding s.mu across commit and
 // broadcast makes seq order equal delivery order, with no gaps.
 func (s *Server) write(ctx context.Context, fn func(tx *sql.Tx) ([]Event, error)) ([]Event, error) {
+	return s.writeBeforeBroadcast(ctx, fn, nil)
+}
+
+// afterCommit runs with s.mu held and before any event from the write is sent.
+func (s *Server) writeBeforeBroadcast(ctx context.Context, fn func(tx *sql.Tx) ([]Event, error), afterCommit func()) ([]Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -826,6 +831,9 @@ func (s *Server) write(ctx context.Context, fn func(tx *sql.Tx) ([]Event, error)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if afterCommit != nil {
+		afterCommit()
 	}
 	for _, e := range evs {
 		if e.Type == EventState { // one line per change, so the server log alone shows who cleared what and how
@@ -1520,6 +1528,9 @@ func transition(n *Notification, target string, by *Token, via string, until *ti
 func (s *Server) Clear(ctx context.Context, tok *Token, topic string, ids []string, via string) (int, error) {
 	if (topic == "") == (len(ids) == 0) {
 		return 0, errf(400, "bad_request", "give topic or ids, not both")
+	}
+	if err := tok.need(ScopeRead, topic); err != nil {
+		return 0, err
 	}
 	evs, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		q := `SELECT ` + notifCols + ` FROM notifications WHERE state NOT IN ('dismissed', 'resolved') AND `

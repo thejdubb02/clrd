@@ -136,7 +136,7 @@ func TestHooksOut(t *testing.T) {
 	if hk := list["hooks"].([]any)[0].(map[string]any); hk["enabled"] != false {
 		t.Fatalf("hook still on: %v", hk)
 	}
-	if off := hookNotice(t, s, "alerts", "gh"); !strings.Contains(off.Message, "127.0.0.1") || !strings.Contains(off.Message, "HTTP 500") {
+	if off := hookNotice(t, s, "alerts", "gh"); !strings.Contains(off.Message, "is now off") || strings.Contains(off.Message, "127.0.0.1") || strings.Contains(off.Message, "HTTP 500") {
 		t.Fatalf("notice: %q", off.Message)
 	}
 	// Off means nothing is queued or sent; saving again turns it back on.
@@ -309,6 +309,32 @@ func one(t *testing.T, s *Server, topic, key string) *Notification {
 	}
 	t.Fatalf("no %s/%s", topic, key)
 	return nil
+}
+
+func TestHookOffNoticeOmitsDeliveryDetails(t *testing.T) {
+	s, ts, admin := newTest(t)
+	ctx := context.Background()
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/example", admin, map[string]any{"url": "https://receiver.example/hook"}); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	j := hookJob{topic: "ops", name: "example", url: "https://receiver.example/hook"}
+	if _, err := s.db.Exec(`UPDATE hooks_out SET failing_since = ?`, ms(now().Add(-hookDisableAfter-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at)
+		VALUES ('ops', 'example', 1, 'posted', '{}', 0, 0) RETURNING id`).Scan(&j.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT rev FROM hooks_out WHERE topic = 'ops' AND name = 'example'`).Scan(&j.rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recordHook(ctx, j, 0, errors.New("receiver refused private request")); err != nil {
+		t.Fatal(err)
+	}
+	n := hookNotice(t, s, "ops", "example")
+	if strings.Contains(n.Message, "receiver.example") || strings.Contains(n.Message, "private request") {
+		t.Fatalf("notice exposed owner-only delivery details: %q", n.Message)
+	}
 }
 
 // Races from the #112 review (#240): a send whose outcome lands after the hook

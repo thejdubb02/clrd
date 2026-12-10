@@ -421,7 +421,7 @@ func (s *Server) ntfyPublish(w http.ResponseWriter, r *http.Request) error {
 		return errf(405, "bad_request", "use GET, PUT or POST to publish")
 	}
 	tok := s.ntfyAuth(r)
-	s.noteIgnored(r)
+	s.noteIgnored(r, tok, r.PathValue("topic"))
 	live := ntfyCacheOff(param(r, "X-Cache", "Cache")) // sent to open streams, stored nowhere (live.go)
 	name, attach := ntfyFilename(r), ntfyAttachURL(r)
 	file := name
@@ -676,7 +676,8 @@ func (s *Server) ntfyPublishJSON(w http.ResponseWriter, r *http.Request) error {
 			unknown = append(unknown, k)
 		}
 	}
-	s.noteIgnored(r, unknown...)
+	tok := s.ntfyAuth(r)
+	s.noteIgnored(r, tok, in.Topic, unknown...)
 	if in.Cache == "" {
 		in.Cache = param(r, "X-Cache", "Cache")
 	}
@@ -733,7 +734,7 @@ func (s *Server) ntfyPublishJSON(w http.ResponseWriter, r *http.Request) error {
 	if err := ntfyDetails(r, &p, in.Actions, in.Delay, in.Timezone); err != nil {
 		return err
 	}
-	return s.ntfyReply(w, r.Context(), s.ntfyAuth(r), p)
+	return s.ntfyReply(w, r.Context(), tok, p)
 }
 
 // ntfyJSONKeys are the JSON publish fields clrd reads; any other key is logged as ignored.
@@ -756,7 +757,10 @@ var ignoredName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 // noteIgnored counts each ntfy option a publish sent that clrd ignores, so
 // an admin can see what a migrated service relies on (GET /api/v1/ntfy/ignored).
 // The table holds at most 200 names; a full table only counts names it has.
-func (s *Server) noteIgnored(r *http.Request, jsonKeys ...string) {
+func (s *Server) noteIgnored(r *http.Request, tok *Token, topic string, jsonKeys ...string) {
+	if tok.need(ScopePublish, topic) != nil {
+		return
+	}
 	var names []string
 	for _, p := range ntfyIgnoredParams {
 		if param(r, p...) != "" {

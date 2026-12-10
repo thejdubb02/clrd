@@ -27,7 +27,11 @@ export class Client {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "manual",
     });
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      throw new ClrdError(res.status, "server redirected the request; use the final server URL");
+    }
     const text = await res.text();
     let data = null;
     try {

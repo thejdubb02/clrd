@@ -207,6 +207,7 @@ func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 	if err := convert(devs, &snap.Linked); err != nil {
 		return snap, err
 	}
+	snap.CanRename = tok.Has(server.ScopeRead) && !tok.Limited()
 	// Who may approve (#329): the server sets it on this token's own row (#433).
 	for _, d := range devs {
 		snap.CanApprove = snap.CanApprove || d.CanApprove

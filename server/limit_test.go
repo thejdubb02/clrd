@@ -284,3 +284,18 @@ func TestRateConfig(t *testing.T) {
 		t.Fatal("bad value should fail")
 	}
 }
+
+func TestClientIPWalksListedProxyChain(t *testing.T) {
+	t.Setenv("CLRD_TRUSTED_PROXIES", "10.0.0.5,10.0.0.6")
+	o, err := ConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &http.Request{
+		RemoteAddr: "10.0.0.5:1",
+		Header:     http.Header{"X-Forwarded-For": {"203.0.113.9", "10.0.0.6"}},
+	}
+	if got := clientIP(r, o.TrustedProxies); got != "203.0.113.9" {
+		t.Errorf("got %s, want first unlisted address", got)
+	}
+}

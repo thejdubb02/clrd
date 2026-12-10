@@ -48,13 +48,15 @@ runs:
       run: |
         set -euo pipefail
         [ -n "$CLRD_URL" ] || { echo "::error::set url to your clrd server"; exit 1; }
+        request() {
+          curl --connect-timeout 5 --max-time 15 -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H @<(printf 'Authorization: Bearer %s\n' "$CLRD_TOKEN") "$@"
+        }
         enc() { jq -rn --arg v "$1" '$v|@uri'; }
         if [ "$RESOLVE" = "true" ]; then
           [ -n "$KEY" ] || { echo "::error::resolve needs id"; exit 1; }
           # 404 means nothing open with that key: already clear, not a failure.
-          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer $CLRD_TOKEN" \
-            "${CLRD_URL%/}/$(enc "$TOPIC")/$(enc "$KEY")/resolve")
+          code=$(request "${CLRD_URL%/}/$(enc "$TOPIC")/$(enc "$KEY")/resolve")
           case "$code" in 2??|404) echo "clrd resolve: $code" ;; *) echo "::error::clrd resolve failed: $code"; exit 1 ;; esac
         else
           # Only 2xx is a send. curl -f would let a 3xx (wrong URL) pass as success.
@@ -67,8 +69,7 @@ runs:
              + {topic:$topic, message:$message, priority:$priority}
              + (if $title != "" then {title:$title} else {} end)
              + (if $id != "" then {external_id:$id} else {} end)')
-          code=$(printf '%s' "$payload" | curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $CLRD_TOKEN" \
-            -H "Content-Type: application/json" --data @- \
+          code=$(printf '%s' "$payload" | request -H "Content-Type: application/json" --data @- \
             "${CLRD_URL%/}/api/v1/notifications")
           case "$code" in 2??) echo "clrd: sent to $TOPIC" ;; *) echo "::error::clrd send failed: $code"; exit 1 ;; esac
         fi

@@ -108,7 +108,7 @@ func TestBlockedIP(t *testing.T) {
 		{"0.0.0.0", true}, {"0.1.2.3", true}, {"::", true}, {"100.64.0.1", true}, {"192.0.0.8", true},
 		{"198.18.0.1", true}, {"224.0.0.1", true}, {"ff02::1", true}, {"240.0.0.1", true},
 		{"255.255.255.255", true}, {"64:ff9b::7f00:1", true}, {"2002:7f00:1::", true}, {"2001::1", true},
-		{"8.8.8.8", false}, {"1.1.1.1", false}, {"2606:4700:4700::1111", false}, {"93.184.216.34", false},
+		{"2606:4700:4700::1111%eth0", true}, {"8.8.8.8", false}, {"1.1.1.1", false}, {"2606:4700:4700::1111", false}, {"93.184.216.34", false},
 	} {
 		if got := blockedIP(netip.MustParseAddr(c.ip)); got != c.blocked {
 			t.Errorf("blockedIP(%s) = %v, want %v", c.ip, got, c.blocked)

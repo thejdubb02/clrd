@@ -1,0 +1,8 @@
+{
+  "name": "clrd-web-e2e",
+  "private": true,
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.1",
+    "playwright": "1.48.0"
+  }
+}

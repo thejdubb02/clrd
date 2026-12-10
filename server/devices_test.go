@@ -263,3 +263,14 @@ func TestCanApproveOnOwnRow(t *testing.T) {
 		t.Fatalf("lowering itself: %d %v", code, d)
 	}
 }
+
+func TestLimitedTokenCannotRenameDevices(t *testing.T) {
+	s, ts, _ := newTest(t)
+	raw := mkToken(t, s, "reader", []string{ScopeRead}, []string{"ops"})
+	device := childOf(t, s, raw)
+	tok := s.lookupToken(context.Background(), device)
+	code, _ := call(t, ts, "PUT", "/api/v1/devices/"+tok.ID, device, map[string]string{"name": "Renamed"})
+	if code != 403 {
+		t.Fatalf("topic-limited rename returned %d", code)
+	}
+}

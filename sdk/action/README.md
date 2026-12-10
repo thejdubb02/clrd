@@ -9,3 +9,5 @@ Pass `options` as a JSON object to include native send fields such as
 and the resolve operation.
 
 Source: [github.com/thejdubb02/clrd](https://github.com/thejdubb02/clrd)
+
+The action allows up to 5 seconds to connect and 15 seconds for the request.

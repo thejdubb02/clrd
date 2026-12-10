@@ -47,3 +47,5 @@ Keep the topic and message positional and use `--title`, `--priority`, or `--id`
 for those fields.
 
 Source: [github.com/thejdubb02/clrd](https://github.com/thejdubb02/clrd)
+
+The server URL must use HTTP or HTTPS.

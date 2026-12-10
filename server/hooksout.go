@@ -796,7 +796,10 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	msg := "HTTP " + strconv.Itoa(code)
 	if sendErr != nil {
 		msg = sendErr.Error()
-		if j.kind == "slack" && j.secret != "" {
+		if j.url != "" {
+			msg = strings.ReplaceAll(msg, j.url, "[hidden]")
+		}
+		if j.secret != "" {
 			msg = strings.ReplaceAll(msg, j.secret, "[hidden]")
 		}
 		if len(msg) > 300 {
@@ -824,14 +827,10 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
-		host := j.url
-		if u, err := url.Parse(j.url); err == nil {
-			host = u.Host
-		}
 		_, err = s.Publish(ctx, serverToken, PublishInput{Topic: j.topic, hookNotice: j.name, Priority: 4,
 			Title: hookOffTitle, Format: FormatText,
-			Message: fmt.Sprintf("Webhook %q to %s failed for %.0f hours and is now off. Last error: %s. Save it again to turn it back on.",
-				j.name, host, hookDisableAfter.Hours(), msg)})
+			Message: fmt.Sprintf("Webhook %q failed for %.0f hours and is now off. The hook owner can check the delivery log and save it again to turn it back on.",
+				j.name, hookDisableAfter.Hours())})
 		// A save between the turn-off and the notice turned it back on and
 		// found no notice to clear yet: clear it here (#893).
 		var on bool

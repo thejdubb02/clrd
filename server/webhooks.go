@@ -253,6 +253,8 @@ func plain(n parse.Node) error {
 				return err
 			}
 		}
+	case *parse.ChainNode:
+		return plain(t.Node)
 	case *parse.ActionNode:
 		return plain(t.Pipe)
 	case *parse.PipeNode:

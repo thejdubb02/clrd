@@ -28,6 +28,14 @@ before(async () => {
 });
 after(() => srv.close());
 
+test("requests disable automatic redirects", async () => {
+  const client = new Client({ url, fetch: async (_url, options) => {
+    assert.equal(options.redirect, "manual");
+    return new Response(null, { status: 302 });
+  } });
+  await assert.rejects(client.send("infra", "test"), { name: "ClrdError", status: 302 });
+});
+
 test("send maps id to external_id", async () => {
   assert.equal((await c.send("infra", "Disk 91%", { id: "disk-build", priority: 4 })).id, "01J");
   assert.deepEqual(last(), {

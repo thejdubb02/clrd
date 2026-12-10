@@ -870,7 +870,8 @@ scheme.
   spent codes are 404. `GET /pair?c=` is the page the QR opens: Approve and
   Deny when signed in, else an "Open in the clrd app" link to
   `clrd://pair?server=<base>&code=<code>`. Codes are single use, kept in memory
-  only, and at most 64 wait at once (429 `busy` past that). The code alone
+  only. At most 64 wait at once, and at most 8 per client address (429 `busy`
+  past either limit). The code alone
   approves nothing and cannot be claimed by another browser.
 - **Link a phone from a signed-in browser:** the reverse of pairing. A
   signed-in browser (any token or session, any scope) posts
@@ -922,8 +923,9 @@ scheme.
   their own cap of 64, held in memory, so a restart drops them. The agent
   shows in the creator's device list (kind `agent`, can unlink) and in
   `GET /api/v1/users` (`kind`, `last_seen_at`). Unlinking it revokes the
-  token, ends its streams and drops its user. Access is fixed at claim: a
-  later change to the creator does not change the agent; an admin changes it
+  token, ends its streams and drops its user. The creator's credential must
+  still be valid and hold the invited access at claim time, otherwise the
+  claim returns 410. A later change to the creator does not change the agent; an admin changes it
   with `PUT /api/v1/users/{id}`. The agent's own request for approve rights
   goes to a person (`request_approve`); it cannot answer its own requests.
 - Setup: with no admin token in the database the server logs
@@ -1005,7 +1007,7 @@ own these paths): `api`, `app`, `assets`, `docs`, `healthz`, `login`,
 | POST | `/api/v1/notifications/{id}/dismiss` | User clears it. |
 | POST | `/api/v1/notifications/{id}/resolve` | Sender clears it. |
 | POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. |
-| POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. |
+| POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. Requires read access. For an ID list, skips notifications outside the caller’s readable topics. |
 
 Every state change above (ack, reply, snooze, dismiss, resolve, reopen, clear,
 and `POST /{topic}/{external_id}/resolve|ack`) takes an optional `"via"` in its
