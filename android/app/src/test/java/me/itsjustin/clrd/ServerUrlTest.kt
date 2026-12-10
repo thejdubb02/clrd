@@ -4,6 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ServerUrlTest {
+    @Test fun localAddressIsOptionalAndPlainHttpOnlyWhenTyped() {
+        assertEquals("", localServerAddress("   "))
+        assertEquals("https://clrd.example.com:8443/clrd", localServerAddress("clrd.example.com:8443/clrd/"))
+        assertEquals("https://192.168.1.10:8080", localServerAddress("192.168.1.10:8080"))
+        assertEquals("http://192.168.1.10:8080", localServerAddress("HTTP://192.168.1.10:8080/"))
+        assertEquals(null, localServerAddress("http://user@clrd.example.com"))
+        assertEquals(null, localServerAddress("https://clrd.example.com/?token=secret"))
+        assertEquals(null, localServerAddress("ftp://clrd.example.com"))
+    }
+
     @Test fun pasteOverPrefillKeepsOnlyThePastedUrl() {
         assertEquals("https://clrd.example.org/setup?code=x", pastedUrl("https://https://clrd.example.org/setup?code=x"))
         assertEquals("http://10.0.0.5:8080", pastedUrl("https://http://10.0.0.5:8080"))

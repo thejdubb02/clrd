@@ -1,6 +1,7 @@
 package me.itsjustin.clrd
 
 import java.net.URI
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 // The Server URL field starts as "https://", so a pasted link lands after that prefill.
 
@@ -22,4 +23,17 @@ fun serverAddress(input: String): String {
     val port = if (u.port == -1) "" else ":${u.port}"
     val mount = u.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }.takeWhile { it !in ROUTES }
     return "${u.scheme.lowercase()}://${u.host.lowercase()}$port" + mount.joinToString("") { "/$it" }
+}
+
+/**
+ * A blank address disables local routing. A bare host means https; plain http only when typed (#1057),
+ * since every reconnect then sends the token unencrypted to whatever answers there.
+ */
+internal fun localServerAddress(input: String): String? {
+    val text = input.trim()
+    if (text.isEmpty()) return ""
+    val raw = if ("://" in text) text else "https://$text"
+    val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+    if (uri.scheme?.lowercase().let { it != "https" && it != "http" } || uri.host == null || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    return raw.toHttpUrlOrNull()?.toString()?.trimEnd('/')
 }
