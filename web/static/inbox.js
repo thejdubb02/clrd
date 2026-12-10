@@ -401,6 +401,8 @@
       el?.scrollIntoView();
     };
     addEventListener('hashchange', go);
+    // A refused webhook add comes back at /app/hooks: open the group that shows its error.
+    if (document.querySelector('[data-hook-error]')) history.replaceState(null, '', B + '/app/settings#webhooks');
     go();
   }
 
@@ -943,7 +945,10 @@
   const firstPick = sel => { sel.value = [...sel.options].find(o => o.defaultSelected).value; };
   // A save that reloads the page reloads it on the saved setting (not the group
   // a search or an old hash would open); the status it names says Saved once it is back.
-  const saved = status => {
+  // With an unsaved edit elsewhere it saves in place instead, so the edit survives.
+  const saved = (status, form) => {
+    for (const e of form.elements) if (asLoaded.has(e)) asLoaded.set(e, fieldNow(e));
+    if (edited().size) { lock(false); status.textContent = 'Saved.'; return; }
     store('clrd-saved', status.getAttributeNames().find(a => a.startsWith('data-')));
     history.replaceState(null, '', '#' + status.closest('[data-setting]').id);
     location.reload();
@@ -1080,7 +1085,7 @@
     const status = $('[data-swipe-status]');
     lock(true);
     const r = await settingsPut({ swipe_start: pick('start'), swipe_end: pick('end') });
-    if (r && r.ok) return saved(status);
+    if (r && r.ok) return saved(status, swp);
     if (r && r.status === 403) forms.pop(); // swp is last: lock(false) leaves it disabled
     lock(false);
     status.textContent = await subsWhy(r);
@@ -1093,7 +1098,7 @@
     const status = $('[data-snooze-status]');
     lock(true);
     const r = await settingsPut(body);
-    if (r && r.ok) return saved(status);
+    if (r && r.ok) return saved(status, snz);
     lock(false);
     status.textContent = await subsWhy(r);
   });
@@ -1168,7 +1173,7 @@
     if (n == null) return undo('Not saved: could not check how many messages this deletes.');
     if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} within the hour. Keep cleared messages for ${days} day${days === 1 ? '' : 's'}?`)) return undo('');
     const r = await settingsPut({ keep_cleared_days: days });
-    if (r && r.ok) return saved(status);
+    if (r && r.ok) return saved(status, keep);
     lock(false);
     status.textContent = await subsWhy(r);
   });
@@ -1323,7 +1328,6 @@
   // Settings, webhook body template (#495): show what a delivery would send.
   // The server renders it against a sample event and sends nothing (#241).
   const hookError = $('[data-hook-error]');
-  if (hookError) history.replaceState(null, '', B + '/app/settings#webhooks');
   $('[data-hooks]')?.addEventListener('change', e => {
     const kind = e.target;
     if (!kind.matches('select[name=kind]')) return;
