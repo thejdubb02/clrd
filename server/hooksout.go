@@ -561,10 +561,62 @@ func (s *Server) sendPost(ctx context.Context, j hookJob) (int, error) {
 // still points where it was sent: a save during the send moved it to another
 // channel, where that id means nothing (#795), even one that moved back (#878).
 func (s *Server) keepPost(ctx context.Context, j hookJob, id, remote string) error {
-	_, err := s.db.ExecContext(context.WithoutCancel(ctx), `INSERT OR REPLACE INTO hook_posts (topic, name, id, remote_id)
+	ctx = context.WithoutCancel(ctx)
+	if j.kind == "github" { // a close that came first is applied once the number is saved (#1039)
+		s.earlyMu.Lock()
+		defer s.earlyMu.Unlock()
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO hook_posts (topic, name, id, remote_id)
 		SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hooks_out WHERE topic = ? AND name = ? AND rev = ?)`,
 		j.topic, j.name, id, remote, j.topic, j.name, j.rev)
-	return err
+	if err != nil || j.kind != "github" {
+		return err
+	}
+	k := earlyKey{j.topic, j.name, id, remote}
+	c, ok := s.early[k]
+	delete(s.early, k)
+	if saved, _ := res.RowsAffected(); !ok || saved == 0 || time.Since(c.seen) > earlyTTL {
+		return nil
+	}
+	if _, err := s.githubApply(ctx, c.tokID, c.login, j.topic, j.name, id, c.at, false); err != nil && !isNotFound(err) {
+		s.log.Warn("github close that came before the issue number", "topic", j.topic, "hook", j.name, "err", err)
+	}
+	return nil
+}
+
+// earlyKey is a GitHub close that came before clrd saved the issue number:
+// the hook, the notification and the closed issue's number (#1039).
+type earlyKey struct{ topic, name, id, number string }
+
+type earlyClose struct {
+	tokID, login string
+	at, seen     time.Time // GitHub's closed_at, and when clrd got it
+}
+
+// earlyTTL is how long such a close waits: about as long as a post retries.
+// earlyMax caps them, so issues closed with copied marks cannot fill memory.
+const (
+	earlyTTL = time.Hour
+	earlyMax = 1000
+)
+
+// holdEarly keeps a close for an issue whose number is not saved yet. A
+// restart forgets it: the window is the seconds a create reply takes.
+// Called with earlyMu held.
+func (s *Server) holdEarly(k earlyKey, c earlyClose) bool {
+	if s.early == nil {
+		s.early = map[earlyKey]earlyClose{}
+	}
+	for k2, c2 := range s.early { // ponytail: a scan per hold, at most earlyMax entries
+		if time.Since(c2.seen) > earlyTTL {
+			delete(s.early, k2)
+		}
+	}
+	if len(s.early) >= earlyMax {
+		return false
+	}
+	s.early[k] = c
+	return true
 }
 
 type hookReq struct {
@@ -1281,54 +1333,53 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	}
 	// Anyone can open an issue with a copied mark in a public repo, so it
 	// must be the very issue this hook opened, in this hook's repo.
-	var remote string
-	err = s.db.QueryRowContext(r.Context(), `SELECT remote_id FROM hook_posts WHERE topic = ? AND name = ? AND id = ?`,
-		topic, name, mark[2]).Scan(&remote)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
 	// Compare the repo the way the issues are sent: path only, no query.
 	repo, _ := url.Parse(hookURL)
 	if repo != nil {
 		repo.RawQuery, repo.Fragment = "", ""
 		hookURL = repo.String()
 	}
-	if remote != strconv.Itoa(ev.Issue.Number) || !strings.EqualFold(githubAPI+ev.Repository.FullName, strings.TrimSuffix(hookURL, "/")) {
+	if !strings.EqualFold(githubAPI+ev.Repository.FullName, strings.TrimSuffix(hookURL, "/")) {
 		return skip("not the issue this hook opened")
 	}
 	login := ev.Sender.Login
 	if login == "" {
 		login = "someone"
 	}
-	by := &Token{ID: tok.ID, Name: login + " on GitHub"}
-	changed := false
-	_, err = s.write(r.Context(), func(tx *sql.Tx) ([]Event, error) {
-		n, err := getNotification(r.Context(), tx, `id = ? AND topic = ?`, mark[2], topic)
-		if err != nil {
-			return nil, err
+	number := strconv.Itoa(ev.Issue.Number)
+	var remote string
+	held := false
+	s.earlyMu.Lock() // keepPost saves the number under it, so a close is either seen there or finds the number here
+	err = s.db.QueryRowContext(r.Context(), `SELECT remote_id FROM hook_posts WHERE topic = ? AND name = ? AND id = ?`,
+		topic, name, mark[2]).Scan(&remote)
+	if errors.Is(err, sql.ErrNoRows) && ev.Issue.Number > 0 {
+		// clrd may still wait on GitHub's create reply (#1039): hold the
+		// close for this number, if the notification is still active; a
+		// reopen of it drops the held close.
+		k := earlyKey{topic, name, mark[2], number}
+		var st string
+		if reopen {
+			delete(s.early, k)
+		} else if err = s.db.QueryRowContext(r.Context(), `SELECT state FROM notifications WHERE id = ? AND topic = ?`, mark[2], topic).Scan(&st); err == nil && st == Active {
+			held = s.holdEarly(k, earlyClose{tokID: tok.ID, login: login, at: ev.Issue.ClosedAt, seen: time.Now()})
 		}
-		// A late or redelivered event from before the notification's last
-		// change (say clrd closed it, then someone reopened it) is stale.
-		// GitHub's times have whole seconds.
-		at, target := ev.Issue.ClosedAt, Resolved
-		if reopen { // #1034
-			// Only a resolve this hook's own close made comes back; a person's
-			// dismiss or resolve stays final.
-			if n.State != Resolved || n.StateByID != tok.ID || !strings.HasSuffix(n.StateBy, " on GitHub") {
-				return nil, nil
-			}
-			at, target = ev.Issue.UpdatedAt, Active
-		}
-		if !at.IsZero() && at.Before(n.UpdatedAt.Truncate(time.Second)) {
-			return nil, nil
-		}
-		e, err := transition(n, target, by, "github", nil)
-		if err != nil || e == nil {
-			return nil, err
-		}
-		e.fromHook, changed = name, true
-		return []Event{*e}, nil
-	})
+	}
+	s.earlyMu.Unlock()
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if held {
+		writeJSON(w, 200, map[string]any{"resolved": false, "held": true, "reason": "held until clrd saves this issue's number"})
+		return nil
+	}
+	if remote != number {
+		return skip("not the issue this hook opened")
+	}
+	at := ev.Issue.ClosedAt
+	if reopen {
+		at = ev.Issue.UpdatedAt
+	}
+	changed, err := s.githubApply(r.Context(), tok.ID, login, topic, name, mark[2], at, reopen)
 	if isNotFound(err) {
 		return skip("no such notification")
 	}
@@ -1343,4 +1394,40 @@ func (s *Server) githubIn(w http.ResponseWriter, r *http.Request, tok *Token) er
 	}
 	writeJSON(w, 200, map[string]any{"resolved": !reopen, "reopened": reopen, "id": mark[2]})
 	return nil
+}
+
+// githubApply resolves notification id for a close on GitHub by login, or
+// makes it active again for a reopen, and says whether it changed.
+// at is GitHub's closed_at, or updated_at for a reopen.
+func (s *Server) githubApply(ctx context.Context, tokID, login, topic, name, id string, at time.Time, reopen bool) (bool, error) {
+	by := &Token{ID: tokID, Name: login + " on GitHub"}
+	changed := false
+	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+		n, err := getNotification(ctx, tx, `id = ? AND topic = ?`, id, topic)
+		if err != nil {
+			return nil, err
+		}
+		// A late or redelivered event from before the notification's last
+		// change (say clrd closed it, then someone reopened it) is stale.
+		// GitHub's times have whole seconds.
+		target := Resolved
+		if reopen { // #1034
+			// Only a resolve this hook's own close made comes back; a person's
+			// dismiss or resolve stays final.
+			if n.State != Resolved || n.StateByID != tokID || !strings.HasSuffix(n.StateBy, " on GitHub") {
+				return nil, nil
+			}
+			target = Active
+		}
+		if !at.IsZero() && at.Before(n.UpdatedAt.Truncate(time.Second)) {
+			return nil, nil
+		}
+		e, err := transition(n, target, by, "github", nil)
+		if err != nil || e == nil {
+			return nil, err
+		}
+		e.fromHook, changed = name, true
+		return []Event{*e}, nil
+	})
+	return changed, err
 }

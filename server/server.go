@@ -297,6 +297,8 @@ type Server struct {
 
 	hookAllow atomic.Pointer[hookAllow]   // webhook LAN and port allow list once read (hookallow.go)
 	hookHTTP  atomic.Pointer[http.Client] // webhook deliveries, replaced when the list changes (hookallow.go)
+	earlyMu   sync.Mutex                  // guards early, and orders a github issue number's save against a close (#1039)
+	early     map[earlyKey]earlyClose     // GitHub closes that came before clrd saved the issue number (hooksout.go)
 
 	// Web Push (webpush.go). pushHTTP has the fetcher's guard only, never
 	// the webhook allow list: any device can name a push endpoint.
