@@ -419,7 +419,7 @@
     <string name="rules_any_topic">any other topic</string>
     <string name="rules_nowhere">nowhere</string>
     <string name="server_local_url">Local server address (optional)</string>
-    <string name="server_local_explain">Use a second address for this same server when reachable. Leave blank to use the public address only.</string>
-    <string name="server_local_invalid">Enter an HTTPS address without credentials, a query, or a fragment.</string>
+    <string name="server_local_explain">Use a second address for this same server when reachable. Leave blank to use the public address only. A plain http address sends your token unencrypted on any network.</string>
+    <string name="server_local_invalid">Enter an http or https address without credentials, a query, or a fragment.</string>
     <string name="server_local_save">Save local address</string>
 </resources>

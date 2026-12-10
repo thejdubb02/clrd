@@ -93,7 +93,7 @@ class SettingsSearchTest {
         search("wifi")
         val field = rule.onNodeWithText("Local server address (optional)")
         val save = rule.onNodeWithText("Save local address")
-        field.performScrollTo().performTextReplacement("http://clrd.example.com:8080")
+        field.performScrollTo().performTextReplacement("https://user@clrd.example.com:8443")
         save.performScrollTo().performClick()
         rule.onNodeWithText(app.getString(R.string.server_local_invalid)).assertExists()
         assertEquals("", account.localUrl)

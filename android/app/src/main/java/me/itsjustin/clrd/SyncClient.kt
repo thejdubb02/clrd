@@ -88,7 +88,8 @@ class SyncClient(
 ) {
     enum class Status { CONNECTING, CONNECTED, OFFLINE, BUSY, AUTH_FAILED }
 
-    @Volatile private var readyLocalApi: Api? = null
+    @Volatile internal var readyLocalApi: Api? = null
+        private set
     internal fun currentApi() = readyLocalApi ?: api
     private var streamApi = api
     private var ws: WebSocket? = null

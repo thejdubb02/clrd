@@ -222,8 +222,13 @@ point on either address. The check uses reachability and needs no Wi-Fi name
 or location permission. The phone needs to sync once through the regular
 address to recognize the database. Clear the local field and save to turn it off.
 
-Use HTTPS with a certificate the phone trusts. This protects the device
-token if a different network has a server at the same address.
+An address without a scheme means HTTPS. Prefer HTTPS with a certificate the
+phone trusts: it protects the device token if a different network has a
+server at the same address. A plain `http://` address, such as
+`http://192.168.1.10:8080`, works when you type the scheme, but the phone then
+sends its token unencrypted to whatever answers at that address on every
+network it joins. The phone offers its client certificate only to the regular
+address, so a server that requires one is always reached there.
 
 ## HTTPS and the reverse proxy
 

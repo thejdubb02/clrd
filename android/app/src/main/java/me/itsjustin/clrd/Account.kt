@@ -115,7 +115,8 @@ class Account(private val ctx: Context, val id: Int) {
     /** Address and token as one pair, read under the lock [saveServer] writes them under, so a token never meets another address. */
     fun creds() = synchronized(configLock) { serverUrl to token }
     internal fun publicApi() = creds().let { (u, t) -> Api(http, u, t) }
-    fun api() = synchronized(configLock) { sync?.currentApi() ?: publicApi() }
+    /** The local route once its stream is ready, else a fresh public one, so a certificate pick's new client is used at once (#887). */
+    fun api() = synchronized(configLock) { sync?.readyLocalApi ?: publicApi() }
 
     internal val localUrl get() = prefs.getString("local_url", "").orEmpty()
 

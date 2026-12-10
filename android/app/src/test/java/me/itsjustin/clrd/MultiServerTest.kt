@@ -220,9 +220,13 @@ class MultiServerTest {
         assertTrue("each server has its own client and pool", app.account.http !== b.http && app.account.http.connectionPool !== b.http.connectionPool)
         app.show(b.id)
         val pool = b.http.connectionPool
+        val running = SyncClient(b.http, b.publicApi(), RoomStore(app, b)).also { b.sync = it } // not started
         app.pickClientCert("key-b") // Settings picks for the shown server
         drain()
         assertTrue("a connection busy at the pick is never used again (#887)", b.http.connectionPool !== pool)
+        assertTrue("nor by API calls while the old sync still runs", b.api().http === b.http)
+        running.stop()
+        b.sync = null
         assertEquals("key-b", b.clientCert.value)
         assertEquals("https://b.example:8443", b.prefs.getString("client_cert_origin", null))
         assertNull(app.account.clientCert.value)

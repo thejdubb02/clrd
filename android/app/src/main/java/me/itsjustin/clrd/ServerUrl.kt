@@ -25,12 +25,15 @@ fun serverAddress(input: String): String {
     return "${u.scheme.lowercase()}://${u.host.lowercase()}$port" + mount.joinToString("") { "/$it" }
 }
 
-/** A blank address disables local routing. TLS protects the token on unfamiliar networks. */
+/**
+ * A blank address disables local routing. A bare host means https; plain http only when typed (#1057),
+ * since every reconnect then sends the token unencrypted to whatever answers there.
+ */
 internal fun localServerAddress(input: String): String? {
     val text = input.trim()
     if (text.isEmpty()) return ""
     val raw = if ("://" in text) text else "https://$text"
     val uri = runCatching { URI(raw) }.getOrNull() ?: return null
-    if (!"https".equals(uri.scheme, ignoreCase = true) || uri.host == null || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    if (uri.scheme?.lowercase().let { it != "https" && it != "http" } || uri.host == null || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
     return raw.toHttpUrlOrNull()?.toString()?.trimEnd('/')
 }
