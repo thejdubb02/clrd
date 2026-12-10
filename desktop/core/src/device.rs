@@ -435,13 +435,15 @@ mod concurrency_tests {
         };
         arrived.recv_timeout(Duration::from_secs(10)).unwrap();
         let (tx, seen) = mpsc::channel();
-        let read =
-            std::thread::spawn(move || tx.send((device.view(), device.start(&target, true, ""))));
+        let read = std::thread::spawn(move || {
+            tx.send((device.view(), device.start(&target, true, "")))
+                .unwrap();
+        });
         let observed = seen.recv_timeout(Duration::from_secs(2));
         release.send(()).unwrap();
         peer.join().unwrap();
         assert!(poll.join().unwrap().is_none());
-        let _ = read.join().unwrap();
+        read.join().unwrap();
         let (view, second) = observed.expect("reading the pending claim must not wait for HTTP");
         assert_eq!(view.check, check);
         assert_eq!(second, Ok(true), "a second start keeps the existing claim");
