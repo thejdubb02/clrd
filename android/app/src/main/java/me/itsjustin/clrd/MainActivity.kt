@@ -2240,7 +2240,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                     if (!adding) a.saveServer(newUrl, newToken)
                     // /api/v1/topics needs the read scope, so this checks the URL and the token together.
                     result = try {
-                        (if (adding) Api(app.http, newUrl, newToken) else a.api()).get("/api/v1/topics")
+                        (if (adding) Api(app.http, newUrl, newToken) else a.publicApi()).get("/api/v1/topics")
                         if (adding) app.saveTo(newUrl, newToken) // shows it, so this screen is drawn again for it
                         SyncService.start(ctx, restart = true)
                         ctx.getString(R.string.test_ok)
@@ -2265,6 +2265,26 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                 Title(R.string.server)
                 Explain(R.string.server_explain)
                 ServerForm(false)
+                if (app.configured) {
+                    var local by rememberSaveable(saved) { mutableStateOf(a.localUrl) }
+                    var invalid by remember(saved) { mutableStateOf(false) }
+                    OutlinedTextField(
+                        local, { local = it; invalid = false },
+                        label = { Text(stringResource(R.string.server_local_url)) }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), isError = invalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    Explain(if (invalid) R.string.server_local_invalid else R.string.server_local_explain)
+                    TextButton(onClick = {
+                        val address = localServerAddress(local)
+                        if (address == null) invalid = true
+                        else {
+                            local = address
+                            val gen = a.configGen
+                            app.io.execute { if (a.configGen == gen) a.saveLocalUrl(address) }
+                        }
+                    }) { Text(stringResource(R.string.server_local_save)) }
+                }
             }
             "servers" -> {
                 Title(R.string.servers)

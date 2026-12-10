@@ -83,6 +83,31 @@ class SettingsSearchTest {
         rule.onAllNodesWithText("Server").assertCountEquals(0)
     }
 
+    @Test fun localAddressCanBeSavedAndClearedWithoutChangingTheAccount() {
+        val account = app.account
+        val primary = account.serverUrl
+        val generation = account.configGen
+        account.epoch = "same"
+        assertEquals("", account.localUrl)
+        show()
+        search("wifi")
+        val field = rule.onNodeWithText("Local server address (optional)")
+        val save = rule.onNodeWithText("Save local address")
+        field.performScrollTo().performTextReplacement("http://clrd.example.com:8080")
+        save.performScrollTo().performClick()
+        rule.onNodeWithText(app.getString(R.string.server_local_invalid)).assertExists()
+        assertEquals("", account.localUrl)
+        field.performScrollTo().performTextReplacement("https://clrd.example.com:8443")
+        save.performScrollTo().performClick()
+        rule.waitUntil(5000) { account.localUrl == "https://clrd.example.com:8443" }
+        assertEquals(primary, account.serverUrl)
+        assertEquals(generation, account.configGen)
+        assertEquals("same", account.epoch)
+        field.performScrollTo().performTextReplacement("")
+        save.performScrollTo().performClick()
+        rule.waitUntil(5000) { account.localUrl.isEmpty() }
+    }
+
     @Test fun nothingMatchesShowsEmptyStateAndClears() {
         show()
         search(" zzz ")

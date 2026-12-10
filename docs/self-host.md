@@ -208,6 +208,23 @@ server once there is more than one, and a tap opens that server's inbox.
 Remove a server from the same list; the server keeps its own copy, and the
 phone stays in its device list until you unlink it there.
 
+## Use a local address on Android
+
+Under **Settings > Devices > Server**, enter a **Local server address** for
+the selected server and tap **Save local address**. Both addresses must lead
+to the same clrd database. For example, enter
+`https://clrd.home.example.com` as the local address and keep your regular
+address for use away from home.
+
+On reconnect, clrd gives the local address a short reachability check and
+uses the regular address if the local one fails. Sync resumes from the same
+point on either address. The check uses reachability and needs no Wi-Fi name
+or location permission. The phone needs to sync once through the regular
+address to recognize the database. Clear the local field and save to turn it off.
+
+Use HTTPS with a certificate the phone trusts. This protects the device
+token if a different network has a server at the same address.
+
 ## HTTPS and the reverse proxy
 
 Phones need HTTPS. The proxy must pass WebSocket upgrades and must not buffer
