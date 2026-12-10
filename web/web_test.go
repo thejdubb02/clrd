@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html"
 	"html/template"
 	"io"
@@ -1035,5 +1036,29 @@ func TestPaletteOnlyOffersActionsInTheirViews(t *testing.T) {
 	}
 	if _, inbox := get(t, h, "/app"); !strings.Contains(inbox, `data-cmd="snooze"`) {
 		t.Error("inbox lost the snooze command")
+	}
+}
+
+type rejectedHookAPI struct{ hookKindAPI }
+
+func (rejectedHookAPI) SaveHook(*http.Request, string, string, string, []string, *string, *string, string, bool) error {
+	return errors.New("invalid hook destination")
+}
+
+func TestRejectedHookKeepsTheForm(t *testing.T) {
+	h := Handler(rejectedHookAPI{}, "")
+	form := url.Values{
+		"topic": {"ops"}, "name": {"draft"}, "url": {"https://hooks.example.test/draft"},
+		"body": {`{"message":"Draft text"}`}, "secret": {"do-not-echo"}, "events": {"resolved"},
+	}
+	r := httptest.NewRequest("POST", "/app/hooks", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	if w.Code != 400 || !strings.Contains(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(body, `value="https://hooks.example.test/draft"`) || !strings.Contains(body, "Draft text") ||
+		!strings.Contains(body, "invalid hook destination") || strings.Contains(body, "do-not-echo") {
+		t.Fatalf("rejected webhook did not keep the form and draft safely: %d %s", w.Code, w.Header().Get("Content-Type"))
 	}
 }
