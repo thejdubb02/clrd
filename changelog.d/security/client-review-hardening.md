@@ -1,1 +1,1 @@
-- Keep unsaved Android tokens out of activity state, open only short web links from the notification tray, and require HTTPS downloads from HTTPS desktop update feeds.
+- Keep Android token drafts out of saved activity state, scope agent invites to their server sign-in, reuse the right client certificate when relinking, open only short web links from the tray, and require HTTPS downloads from HTTPS desktop update feeds.
