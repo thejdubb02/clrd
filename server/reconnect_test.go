@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Issue #1012: a signed-out browser or phone is reconnected into its old row
@@ -289,7 +290,7 @@ func TestReconnectPairPage(t *testing.T) {
 	pc := browser(t)
 	_, p, _ := pairSend(t, pc, "POST", ts.URL+"/api/v1/pair", "", nil)
 	c := p["code"].(string)
-	if _, _, page := pairSend(t, browser(t), "GET", ts.URL+"/pair?c="+c, laptop, nil); !strings.Contains(page, `<option value="`+b+`">Kitchen</option>`) {
+	if _, _, page := pairSend(t, browser(t), "GET", ts.URL+"/pair?c="+c, laptop, nil); !strings.Contains(page, `<option value="`+b+`">Kitchen (`) {
 		t.Fatalf("no Kitchen on the page: %s", page)
 	}
 	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/pair/"+c+"/approve", strings.NewReader(url.Values{"reconnect": {b}}.Encode()))
@@ -301,6 +302,24 @@ func TestReconnectPairPage(t *testing.T) {
 	pairSend(t, pc, "POST", ts.URL+"/api/v1/pair/claim", "", map[string]string{"code": c})
 	if _, me, _ := pairSend(t, pc, "GET", ts.URL+"/api/v1/devices?all=1", "", nil); !hasThis(me, b) {
 		t.Fatalf("paired browser is not the old row: %v", me)
+	}
+}
+
+// Two picks of one name read differently (#1018): by browser and system, and
+// by when each was last seen, or linked if never.
+func TestReconnectAgainLabel(t *testing.T) {
+	linked := time.Date(2026, 2, 3, 10, 0, 0, 0, time.UTC)
+	seen := time.Date(2026, 3, 4, 11, 30, 0, 0, time.FixedZone("x", 3600))
+	for _, c := range []struct {
+		d    LinkedDevice
+		want string
+	}{
+		{LinkedDevice{Name: "Firefox", LinkedAt: linked}, "Firefox (linked Feb 3 2026, 10:00 UTC)"},
+		{LinkedDevice{Name: "Firefox", Detail: "Firefox 121 on Linux", LinkedAt: linked, LastSeenAt: &seen}, "Firefox (Firefox 121 on Linux, seen Mar 4 2026, 10:30 UTC)"},
+	} {
+		if got := c.d.AgainLabel(); got != c.want {
+			t.Errorf("AgainLabel = %q, want %q", got, c.want)
+		}
 	}
 }
 

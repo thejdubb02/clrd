@@ -1,13 +1,23 @@
 {
  "jscpd": [
   [
+   "android/app/src/test/java/me/itsjustin/clrd/AboutTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/SubsTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/AppearanceSyncTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/SwipesTest.kt",
+   1
+  ],
+  [
    "android/app/src/test/java/me/itsjustin/clrd/CardRowTest.kt",
    "android/app/src/test/java/me/itsjustin/clrd/RevealRowTest.kt",
    1
   ],
   [
    "android/app/src/test/java/me/itsjustin/clrd/DeviceActionTest.kt",
-   "android/app/src/test/java/me/itsjustin/clrd/ReplyOutcomeTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
    1
   ],
   [
@@ -16,8 +26,68 @@
    1
   ],
   [
+   "android/app/src/test/java/me/itsjustin/clrd/LateAnswerTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/ReplyOutcomeTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/LateAnswerTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/ShownServerUiTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/LateAnswerTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerEdgeTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerEdgeTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerEdgeTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerEdgeTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/ShownServerTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerEdgeTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/SoundsTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerEdgeTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/MultiServerTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/ShownServerTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/PreviewTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/SwipesTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/PreviewTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
+   1
+  ],
+  [
    "android/app/src/test/java/me/itsjustin/clrd/QuietAlarmRulesTest.kt",
    "android/app/src/test/java/me/itsjustin/clrd/SettingsSearchTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/ReconnectPickTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/SettingsServerEditTest.kt",
    1
   ],
   [
@@ -36,6 +106,11 @@
    2
   ],
   [
+   "android/app/src/test/java/me/itsjustin/clrd/ShownServerUiTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/SubsTest.kt",
+   1
+  ],
+  [
    "android/app/src/test/java/me/itsjustin/clrd/SoundSyncTest.kt",
    "android/app/src/test/java/me/itsjustin/clrd/StackTest.kt",
    1
@@ -46,8 +121,28 @@
    1
   ],
   [
+   "android/app/src/test/java/me/itsjustin/clrd/SoundSyncTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/SoundsTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
+   1
+  ],
+  [
    "android/app/src/test/java/me/itsjustin/clrd/StackTest.kt",
    "android/app/src/test/java/me/itsjustin/clrd/TrayRaceTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/StackTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
+   1
+  ],
+  [
+   "android/app/src/test/java/me/itsjustin/clrd/StatusIconsTest.kt",
+   "android/app/src/test/java/me/itsjustin/clrd/UnlinkSelfTest.kt",
    1
   ],
   [
@@ -81,11 +176,6 @@
    1
   ],
   [
-   "server/live_test.go",
-   "server/ntfy_test.go",
-   1
-  ],
-  [
    "server/marks_test.go",
    "server/marks_test.go",
    1
@@ -98,6 +188,16 @@
   [
    "server/mcp/real_test.go",
    "server/session_test.go",
+   1
+  ],
+  [
+   "server/proxyauth_test.go",
+   "server/proxyauth_test.go",
+   3
+  ],
+  [
+   "server/sync_test.go",
+   "server/tokenexpiry_test.go",
    1
   ],
   [

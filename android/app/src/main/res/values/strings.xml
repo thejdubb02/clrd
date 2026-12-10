@@ -234,6 +234,7 @@
     <string name="device_via">linked from %1$s</string>
     <string name="device_seen">seen %1$s</string>
     <string name="device_never_seen">never seen</string>
+    <string name="device_linked">linked %1$s</string>
     <string name="device_unlink">Unlink</string>
     <string name="device_unlink_title">Unlink %1$s?</string>
     <string name="device_unlink_text">It is signed out at once and stops syncing. Unlinking a phone also signs out the browsers it approved. It can be linked again with a new code.</string>

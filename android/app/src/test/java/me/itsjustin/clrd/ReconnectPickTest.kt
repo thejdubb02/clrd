@@ -54,6 +54,17 @@ class ReconnectPickTest {
         assertEquals(true, approved(ask, null, "gone", note) is PairUi.Note) // no pick: the code itself expired
     }
 
+    @Test fun rowsOfOneNameAndBrowserDifferByWhen() { // #1018
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val seen = row("b1", "Firefox 120 on Linux").put("linked_at", "2026-01-01T10:00:00Z").put("last_seen_at", "2026-03-04T10:00:00Z")
+        val never = row("b2", "Firefox 120 on Linux").put("linked_at", "2026-02-03T10:00:00Z")
+        val a = againLine(ctx, seen); val b = againLine(ctx, never)
+        assertEquals(true, a.startsWith("Firefox 120 on Linux, seen "))
+        assertEquals(true, b.startsWith("Firefox 120 on Linux, linked "))
+        assertEquals(false, a.substringAfter("seen ") == b.substringAfter("linked ")) // different times
+        assertEquals("never seen", againLine(ctx, org.json.JSONObject("""{"id":"b3","name":"Firefox"}""")))
+    }
+
     @Test fun noOldRowsMeansNoList() {
         rule.setContent { PairDialog(PairUi.Ask(api, "code1234code1234", "Firefox", "https://clrd.example"), {}, { _, _ -> }, {}) }
         rule.onNodeWithText("Sign in as").assertDoesNotExist()

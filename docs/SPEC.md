@@ -874,7 +874,10 @@ scheme.
   `GET /api/v1/devices` with that token, and when the list has browsers
   marked `can_reconnect` it shows a "Sign in as" list, never preselected,
   before it signs in. With none, or when the token fails, it signs in as a
-  new device as before.
+  new device as before. Every reconnect list (this form, the `/pair` page,
+  the web "Connect as" list and the app's "Sign in as") shows each row's
+  name with its `detail` and when it was last seen, or linked if never, so
+  two rows of one name differ (#1018).
 - `DELETE /api/v1/session` revokes
   the browser's token and clears the cookie. The cookie works on `/api/v1/*`
   only, never on the ntfy-style GET publish webhooks.
