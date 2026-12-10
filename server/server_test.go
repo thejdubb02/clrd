@@ -920,3 +920,11 @@ func TestTopicStatusIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidListenReturnsError(t *testing.T) {
+	s, err := New(Options{Listen: "invalid", DB: filepath.Join(t.TempDir(), "clrd.db")})
+	if err == nil {
+		s.Close()
+		t.Fatal("invalid listen address accepted")
+	}
+}

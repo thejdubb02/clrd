@@ -1,5 +1,5 @@
 // Package web serves the clrd landing page, the docs and the inbox. Every page
-// is rendered on the server; static/inbox.js only adds live updates.
+// is rendered on the server. static/inbox.js adds live updates and interactive settings.
 //
 // The server mounts Handler as its GET fallback and implements API. See
 // README.md in this directory for the seam.

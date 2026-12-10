@@ -268,7 +268,7 @@ func TestNotificationLinkPage(t *testing.T) {
 		body := w.Body.String()
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.Count(body, `id="t-`) != 1 || !strings.Contains(body, `id="t-n1"`) ||
 			!strings.Contains(body, `href="`+want+`topic=a%20b#t-n1" data-back`) || !strings.Contains(body, `method="get" action="`+strings.TrimSuffix(want, "?")+`"`) ||
-			!strings.Contains(body, `data-seq="7"`) || strings.Contains(body, "clear-all") {
+			!strings.Contains(body, `href="`+want+`topic=a%20b">a b</a>`) || !strings.Contains(body, `data-seq="7"`) || strings.Contains(body, "clear-all") {
 			t.Errorf("%s: %d, want its card alone, a link back and search on %s, replay from the card's read, no Clear all", state, w.Code, want)
 		}
 	}

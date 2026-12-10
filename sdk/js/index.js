@@ -13,9 +13,10 @@ const env = (k) => (typeof process !== "undefined" ? process.env[k] : undefined)
 const e = encodeURIComponent;
 
 export class Client {
-  constructor({ url, token, fetch: f } = {}) {
+  constructor({ url, token, timeoutMs = 10_000, fetch: f } = {}) {
     this.url = (url ?? env("CLRD_URL") ?? "").replace(/\/+$/, "");
     this.token = token ?? env("CLRD_TOKEN");
+    this.timeoutMs = timeoutMs;
     this.fetch = f ?? ((...a) => globalThis.fetch(...a)); // unbound native fetch throws in browsers
   }
 
@@ -25,6 +26,7 @@ export class Client {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const res = await this.fetch(this.url + path, {
       method,
+      signal: AbortSignal.timeout(this.timeoutMs),
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -33,7 +35,7 @@ export class Client {
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      data = null;
+      if (res.ok) throw new ClrdError(res.status, "server returned invalid JSON");
     }
     if (!res.ok) throw new ClrdError(res.status, data?.error ?? text, data?.code);
     return data;

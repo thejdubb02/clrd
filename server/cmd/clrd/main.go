@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -216,7 +218,11 @@ func agentCmd(opt server.Options, args []string) error {
 	}
 	base := strings.TrimRight(os.Getenv("CLRD_URL"), "/")
 	if base == "" {
-		base = localURL(opt)
+		var err error
+		base, err = localURL(opt)
+		if err != nil {
+			return err
+		}
 	}
 	body, _ := json.Marshal(map[string]any{"name": *name, "topics": split(*topics), "expires_in": *expires})
 	req, err := http.NewRequest("POST", base+"/api/v1/agents/invite", bytes.NewReader(body))
@@ -246,14 +252,27 @@ func agentCmd(opt server.Options, args []string) error {
 }
 
 // localURL is this box's server, from its listen address.
-func localURL(opt server.Options) string {
-	listen := cmp.Or(opt.Listen, ":8080")
-	return "http://127.0.0.1" + listen[strings.LastIndex(listen, ":"):]
+func localURL(opt server.Options) (string, error) {
+	host, port, err := net.SplitHostPort(cmp.Or(opt.Listen, ":8080"))
+	if err != nil {
+		return "", fmt.Errorf("CLRD_LISTEN: %w", err)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+		if ip.Is6() {
+			host = "::1"
+		}
+	}
+	return "http://" + net.JoinHostPort(cmp.Or(host, "127.0.0.1"), port), nil
 }
 
 func health(opt server.Options) error {
+	base, err := localURL(opt)
+	if err != nil {
+		return err
+	}
 	c := http.Client{Timeout: 3 * time.Second}
-	res, err := c.Get(localURL(opt) + "/healthz")
+	res, err := c.Get(base + "/healthz")
 	if err != nil {
 		return err
 	}

@@ -95,7 +95,7 @@ func linkToken(a string) string {
 		return strings.TrimSpace(v)
 	}
 	if u, p, ok := (&http.Request{Header: http.Header{"Authorization": {"Basic " + v}}}).BasicAuth(); ok && strings.EqualFold(scheme, "Basic") {
-		if strings.HasPrefix(p, "clrd_") {
+		if strings.HasPrefix(p, "clrd_") || strings.HasPrefix(p, "tk_") {
 			return p
 		}
 		return u

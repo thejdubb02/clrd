@@ -82,6 +82,27 @@ try {
 
   await checkCommandPalette(page);
 
+  // A settings broadcast changes shortcuts in place on sender pages. It
+  // must leave an unfinished service form alone.
+  {
+    const draft = await page.context().newPage();
+    let socket;
+    await draft.routeWebSocket('**/api/v1/ws?*', ws => { socket = ws; });
+    await draft.goto(base + '/app/senders/add');
+    const name = draft.locator('#as-name');
+    await name.fill('unfinished service');
+    assert.ok(socket, 'sender page opened a settings stream');
+    const reloaded = draft.waitForEvent('framenavigated', { timeout: 500 }).then(() => true, () => false);
+    socket.send(JSON.stringify({ type: 'settings', settings: {
+      single_key_shortcuts: false, snooze_default: '2h', snooze_intervals: ['2h'],
+    } }));
+    assert.equal(await reloaded, false, 'remote settings reloaded the sender form');
+    await draft.locator('[data-inbox][data-no-single-key]').waitFor({ state: 'attached', timeout: 3000 });
+    assert.equal(await name.inputValue(), 'unfinished service');
+    await draft.close();
+  }
+
+
   // Empty first run: one tip card, send-a-test first; Next moves on, and Copy
   // holds this instance's own address.
   const tip = page.locator('[data-tip]:visible');

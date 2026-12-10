@@ -1209,3 +1209,21 @@ func TestWebProxyAuth(t *testing.T) {
 		t.Fatalf("/app/settings for proxy user: got %d, want 200 without Web Push or Link a phone controls", code)
 	}
 }
+
+func TestLocalURLUsesIPv6Listener(t *testing.T) {
+	if got, err := localURL(server.Options{Listen: "[::1]:8081"}); err != nil || got != "http://[::1]:8081" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := localURL(server.Options{Listen: "invalid"}); err == nil {
+		t.Fatal("invalid listen address accepted")
+	}
+}
+
+func TestSignInLinkDecodesImportedToken(t *testing.T) {
+	const token = "tk_test"
+	basic := base64.StdEncoding.EncodeToString([]byte("publisher:" + token))
+	auth := base64.RawURLEncoding.EncodeToString([]byte("Basic " + basic))
+	if got := linkToken(auth); got != token {
+		t.Fatal("Basic sign-in link did not read the imported token")
+	}
+}

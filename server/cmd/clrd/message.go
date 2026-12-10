@@ -49,7 +49,11 @@ func messageCmd(ctx context.Context, opt server.Options, cmd string, args []stri
 	}
 	base := strings.TrimRight(os.Getenv("CLRD_URL"), "/")
 	if base == "" {
-		base = localURL(opt)
+		var err error
+		base, err = localURL(opt)
+		if err != nil {
+			return err
+		}
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||

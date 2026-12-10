@@ -1,6 +1,6 @@
 // clrd inbox: live updates on top of the server-rendered page. No framework.
-// The page works without this file; it adds the buttons, the WebSocket, relative
-// times, the command palette (Ctrl or Cmd+K) with its shortcuts, and Undo.
+// The inbox can be read without this file. It adds live sync, interactive
+// settings, relative times, the command palette and Undo.
 (() => {
   // A server under a sub-path (CLRD_BASE_URL) puts it in data-base; every
   // site path below goes through fetch or B.
@@ -1610,6 +1610,9 @@
         if (crf && st.color_rules && crKey(st.color_rules) !== crSaved) $('[data-color-status]').textContent = 'Color rules changed on another device. Saving here replaces that change.';
         if (st.sound) { serverSound = st.sound; if (soundSel && !localSound()) soundSel.value = st.sound; } // set here, on another device or by an agent (#297)
         const stale = () => {
+          // Pages without notification cards or Settings forms have nothing
+          // to reload here. A reload could lose a one-time secret or draft.
+          if (!list && shell.dataset.view !== 'settings') return;
           const ed = edited();
           if (!ed.size) return reset();
           ed.forEach(f => { const n = f && [...f.querySelectorAll('[role=status]')].pop(); if (n) n.textContent = 'Settings changed on another device. Saving here replaces that change.'; });

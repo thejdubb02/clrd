@@ -341,9 +341,13 @@ func New(opt Options) (*Server, error) {
 	if opt.DB == "" {
 		opt.DB = DefaultDB()
 	}
+	_, port, err := net.SplitHostPort(opt.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("CLRD_LISTEN: %w", err)
+	}
 	baseSet := opt.BaseURL != ""
 	if !baseSet {
-		opt.BaseURL = "http://localhost" + opt.Listen[strings.LastIndex(opt.Listen, ":"):]
+		opt.BaseURL = "http://" + net.JoinHostPort("localhost", port)
 	}
 	opt.BaseURL = strings.TrimSuffix(opt.BaseURL, "/")
 	base, err := url.Parse(opt.BaseURL)

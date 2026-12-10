@@ -96,7 +96,7 @@ type Message struct {
 
 // Error is a non-2xx answer from the server.
 type Error struct {
-	Status  int
+	Status  int    `json:"-"`
 	Message string `json:"error"`
 	Code    string `json:"code"`
 }
