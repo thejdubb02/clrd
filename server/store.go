@@ -1521,6 +1521,9 @@ func (s *Server) Clear(ctx context.Context, tok *Token, topic string, ids []stri
 	if (topic == "") == (len(ids) == 0) {
 		return 0, errf(400, "bad_request", "give topic or ids, not both")
 	}
+	if err := tok.need(ScopeRead, topic); err != nil {
+		return 0, err
+	}
 	evs, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		q := `SELECT ` + notifCols + ` FROM notifications WHERE state NOT IN ('dismissed', 'resolved') AND `
 		var args []any

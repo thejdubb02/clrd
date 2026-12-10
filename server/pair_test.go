@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -146,5 +147,27 @@ func TestPairPage(t *testing.T) {
 	}
 	if len(s.pairs) != 1 {
 		t.Fatalf("pairs: %d", len(s.pairs))
+	}
+}
+
+func TestPairLeavesRoomForOtherAddresses(t *testing.T) {
+	s, _, _ := newTest(t)
+	create := func(addr string) int {
+		r := httptest.NewRequest("POST", "/api/v1/pair", nil)
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Code
+	}
+	for range 8 {
+		if code := create("198.51.100.1:1234"); code != 201 {
+			t.Fatalf("create: %d", code)
+		}
+	}
+	if code := create("198.51.100.1:1234"); code != 429 {
+		t.Fatalf("ninth code from one address: %d", code)
+	}
+	if code := create("198.51.100.2:1234"); code != 201 {
+		t.Fatalf("another address: %d", code)
 	}
 }

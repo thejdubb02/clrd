@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"text/template"
+	"text/template/parse"
 	"time"
 )
 
@@ -265,5 +266,12 @@ func TestWebhookPreview(t *testing.T) {
 	_, l := call(t, ts, "GET", "/api/v1/notifications?topic=ci&state=all", admin, nil)
 	if n := l["notifications"].([]any); len(n) != 0 {
 		t.Fatalf("preview stored notifications: %v", n)
+	}
+}
+
+func TestTemplateRestrictionsVisitChainBase(t *testing.T) {
+	node := &parse.ChainNode{Node: &parse.IdentifierNode{Ident: "printf"}}
+	if err := plain(node); err == nil {
+		t.Fatal("template validation skipped the chain base")
 	}
 }

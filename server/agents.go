@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -30,6 +32,8 @@ type invite struct {
 	grants []Grant // exact topics from a person, patterns only from a full admin
 	owner  string  // the creator's top token: the agent shows in its device list
 	by     string  // the creator's device name, for the device log
+	maker  string  // the token that issued the invite
+	hash   string  // its credential must still be current on claim
 }
 
 func (s *Server) agentRoutes() {
@@ -140,7 +144,7 @@ func (s *Server) handleInviteCreate(w http.ResponseWriter, r *http.Request, tok 
 	if err != nil {
 		return err
 	}
-	p := &pairing{ttl: ttl, invite: &invite{name: name, grants: grants, owner: top, by: tok.Name}}
+	p := &pairing{ttl: ttl, invite: &invite{name: name, grants: grants, owner: top, by: tok.Name, maker: tok.ID, hash: tok.hash}}
 	code, err := s.addPairing(p)
 	if err != nil {
 		return err
@@ -155,6 +159,49 @@ func (s *Server) handleInviteCreate(w http.ResponseWriter, r *http.Request, tok 
 		"name":       name,
 		"grants":     grants,
 	})
+	return nil
+}
+
+// checkMaker runs in the claim transaction so a concurrent access change
+// cannot land between checking the creator and granting access to the agent.
+func (iv *invite) checkMaker(ctx context.Context, tx *sql.Tx) error {
+	gone := errf(410, "gone", "the invite's maker lost access; ask for a new invite")
+	maker, err := scanToken(tx.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM tokens WHERE id = ? AND hash = ?`, iv.maker, iv.hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return gone
+	}
+	if err != nil {
+		return err
+	}
+	if err := withEndsIn(ctx, tx, maker); err != nil {
+		return err
+	}
+	if maker.expired() {
+		return gone
+	}
+	if err := withUserIn(ctx, tx, maker); err != nil {
+		return err
+	}
+	top, err := topIn(ctx, tx, maker.ID)
+	if err != nil {
+		return err
+	}
+	if top != iv.owner {
+		return gone
+	}
+	if maker.needFullAdmin() == nil {
+		return nil
+	}
+	for _, grant := range iv.grants {
+		if validTopic(grant.Topic) != nil {
+			return gone // only a full admin can grant a pattern
+		}
+		for _, scope := range grant.Scopes {
+			if !maker.may(scope, grant.Topic) {
+				return gone
+			}
+		}
+	}
 	return nil
 }
 
@@ -178,14 +225,14 @@ func (s *Server) handleInviteClaim(w http.ResponseWriter, r *http.Request) error
 	}
 	iv := p.invite
 	ctx := context.WithoutCancel(r.Context())
-	if maker := (&Token{ID: iv.owner}); s.withEnds(ctx, maker) != nil || maker.expired() { // expired makers lose their invites too (#846)
-		return errf(410, "gone", "the invite's maker expired")
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := iv.checkMaker(ctx, tx); err != nil {
+		return err
+	}
 	uid := randomString(12)
 	gs, _ := json.Marshal(iv.grants)
 	// Only while the creator's token still exists: revoking it kills its invites.

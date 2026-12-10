@@ -28,6 +28,9 @@ notification to active during an update.
 Other typed send options include `format`, `color`, `snooze_until`
 (an RFC3339 timestamp), `expires`, `repeat`, `repeat_times`, `live`, and `devices`.
 
+Use the final server URL, including the correct scheme and path. The SDK
+refuses redirects to protect your token.
+
 Tests: `npm test`
 
 Source: [github.com/thejdubb02/clrd](https://github.com/thejdubb02/clrd)

@@ -265,6 +265,8 @@ loopback or a private network it takes the address from the last
 `X-Forwarded-For` hop, which Caddy sends by default and the nginx block below
 sets. If other machines on your private network can reach clrd directly, set
 `CLRD_TRUSTED_PROXIES` to your proxy's address so they cannot fake theirs.
+For a proxy chain, list each trusted proxy's address. clrd walks the
+forwarded addresses from right to left and uses the first unlisted address.
 
 nginx (the `map` goes in the `http` block):
 

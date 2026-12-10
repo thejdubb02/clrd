@@ -19,12 +19,10 @@ import (
 // cannot be claimed from any other browser, and the code alone approves nothing.
 
 const (
-	pairCookie = "clrd_pair"
-	pairTTL    = 2 * time.Minute
-	// ponytail: one global cap, no per-IP limit (the client IP is not trusted
-	// behind a proxy). A flood only delays sign-ins by pairTTL; add a per-IP
-	// limit with #136.
-	maxPairs = 64
+	pairCookie    = "clrd_pair"
+	pairTTL       = 2 * time.Minute
+	maxPairs      = 64
+	maxPairsPerIP = 8
 )
 
 type pairing struct {
@@ -33,6 +31,7 @@ type pairing struct {
 	created  time.Time
 	approver *Token // set on approve; the browser gets this token's access
 	denied   bool
+	address  string // public browser sign-in only
 	// owner is set on a phone link (link.go): the browser token that made it.
 	// Pair and link codes share this map and its cap, never each other's routes.
 	owner    *Token
@@ -90,11 +89,17 @@ func (s *Server) addPairing(p *pairing) (string, error) {
 	if s.pairs == nil {
 		s.pairs = map[string]*pairing{}
 	}
-	n := 0 // each kind is capped apart, so public sign-in codes cannot crowd out a signed-in user's link
+	n, fromAddress := 0, 0 // each kind is capped apart
 	for _, q := range s.pairs {
 		if q.kind() == p.kind() {
 			n++
+			if p.address != "" && q.address == p.address {
+				fromAddress++
+			}
 		}
+	}
+	if fromAddress >= maxPairsPerIP {
+		return "", errf(429, "busy", "too many sign-in codes waiting from this address; try again in a minute")
 	}
 	if n >= maxPairs {
 		return "", errf(429, "busy", "too many codes waiting; try again in a minute")
@@ -161,7 +166,7 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) error 
 		return errf(403, "forbidden", "sign-in must come from this site")
 	}
 	secret := randomString(32)
-	code, err := s.addPairing(&pairing{secret: secret, name: deviceName("", r.UserAgent())})
+	code, err := s.addPairing(&pairing{secret: secret, name: deviceName("", r.UserAgent()), address: clientIP(r, s.opt.TrustedProxies)})
 	if err != nil {
 		return err
 	}

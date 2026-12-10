@@ -91,6 +91,12 @@ class T(unittest.TestCase):
         clrd.unmark("01J")
         self.assertEqual(self.last()[:2], ("DELETE", "/api/v1/notifications/01J/mark"))
 
+    def test_rejects_non_http_url_before_opening_it(self):
+        with unittest.mock.patch.object(clrd, "_open") as opener:
+            with self.assertRaisesRegex(clrd.ClrdError, "HTTP or HTTPS"):
+                clrd.Client("file:///tmp/clrd-test", "clrd_test").list()
+            opener.assert_not_called()
+
     def test_no_default_server(self):
         with unittest.mock.patch.dict("os.environ", {"CLRD_URL": ""}), \
                 self.assertRaisesRegex(clrd.ClrdError, "set CLRD_URL"):

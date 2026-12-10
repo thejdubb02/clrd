@@ -29,8 +29,12 @@ type User struct {
 // withUser applies the user of t's top token to t. A token holding admin
 // keeps its own access; an error means refuse the token, never let it by.
 func (s *Server) withUser(ctx context.Context, t *Token) error {
+	return withUserIn(ctx, s.db, t)
+}
+
+func withUserIn(ctx context.Context, q querier, t *Token) error {
 	var user, grants sql.NullString
-	err := s.db.QueryRowContext(ctx, `WITH RECURSIVE up(id, n) AS
+	err := q.QueryRowContext(ctx, `WITH RECURSIVE up(id, n) AS
 	  (SELECT ?, 0 UNION SELECT parent_id, n + 1 FROM sessions JOIN up ON token_id = up.id)
 	  SELECT t.user_id, p.grants FROM up JOIN tokens t ON t.id = up.id LEFT JOIN people p ON p.id = t.user_id
 	  ORDER BY n DESC LIMIT 1`, t.ID).Scan(&user, &grants)

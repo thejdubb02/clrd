@@ -920,3 +920,16 @@ func TestTopicStatusIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestBulkClearRequiresReadScope(t *testing.T) {
+	s, ts, admin := newTest(t)
+	publisher := mkToken(t, s, "publisher", []string{ScopePublish}, nil)
+	reader := mkToken(t, s, "reader", []string{ScopeRead}, []string{"ops"})
+	_, n := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]string{"topic": "ops", "message": "test"})
+	if code, body := call(t, ts, "POST", "/api/v1/notifications/clear", publisher, map[string]any{"ids": []any{n["id"]}}); code != 403 {
+		t.Fatalf("publish-only clear: %d %v", code, body)
+	}
+	if code, body := call(t, ts, "POST", "/api/v1/notifications/clear", reader, map[string]any{"ids": []any{n["id"]}}); code != 200 || body["cleared"] != float64(1) {
+		t.Fatalf("scoped reader clear: %d %v", code, body)
+	}
+}

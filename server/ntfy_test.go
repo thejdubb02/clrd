@@ -1000,3 +1000,19 @@ func TestNtfyRemainingPublishQueryAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestNtfyIgnoredOptionsRequirePublishAccess(t *testing.T) {
+	_, ts, admin := newTest(t)
+	if code, body := raw(t, "POST", ts.URL+"/", "", `{"topic":"ops","message":"test","unknown_option":true}`, nil); code != 401 {
+		t.Fatalf("anonymous publish: %d %s", code, body)
+	}
+	if code, body := raw(t, "GET", ts.URL+"/api/v1/ntfy/ignored", admin, "", nil); code != 200 || strings.Contains(body, "unknown_option") {
+		t.Fatalf("ignored options: %d %s", code, body)
+	}
+	if code, body := raw(t, "POST", ts.URL+"/", admin, `{"topic":"ops","message":"test","unknown_option":true}`, nil); code != 200 {
+		t.Fatalf("authorized publish: %d %s", code, body)
+	}
+	if code, body := raw(t, "GET", ts.URL+"/api/v1/ntfy/ignored", admin, "", nil); code != 200 || !strings.Contains(body, "unknown_option") {
+		t.Fatalf("ignored options: %d %s", code, body)
+	}
+}

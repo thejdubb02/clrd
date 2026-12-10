@@ -141,7 +141,6 @@ If you use ntfy's hosted web app, [allow its origin](integrations/ntfy-clients.m
 An allowed web app can read `Retry-After` on a time-based 429 response.
 
 clrd ignores some ntfy publish options (email, calls, Firebase,
-UnifiedPush and the `Poll-Id` publish header) and any unknown JSON field. Each one it receives
-is counted at `GET /api/v1/ntfy/ignored` (admin token; open it in a signed-in
-browser for a table), so you can see which services rely on something clrd
-does not do.
+UnifiedPush and the `Poll-Id` publish header) and any unknown JSON field. With an admin token, open
+`GET /api/v1/ntfy/ignored` to see which options authorized publishers still send.
+A signed-in browser shows the counts as a table.

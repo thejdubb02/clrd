@@ -269,7 +269,8 @@ at one hour per wait. Deliveries can arrive out of order; use `seq`
 to order them.
 
 If a webhook keeps failing for 24 hours, clrd turns it off and posts a
-notification to the topic saying so. Save it again to turn it back on.
+notification to the topic saying so. The hook owner can see delivery errors
+in the delivery log. Save the webhook again to turn it back on.
 Deliveries still waiting can go out once it is back on at the same destination.
 Each try uses the saved secret and body template. Changing the destination
 URL or kind drops pending deliveries for the old destination. A webhook with

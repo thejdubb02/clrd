@@ -380,3 +380,27 @@ func TestSessionCap(t *testing.T) {
 		t.Fatal("want the oldest browser signed out and the newest still in")
 	}
 }
+
+func TestSessionCreationRollsBackOnInsertFailure(t *testing.T) {
+	s, _, _ := newTest(t)
+	ctx := context.Background()
+	raw := mkToken(t, s, "laptop", []string{ScopeRead}, nil)
+	parent := s.lookupToken(ctx, raw)
+	for _, stmt := range []string{
+		`CREATE TABLE session_audit (name TEXT)`,
+		`CREATE TRIGGER audit_session_token AFTER INSERT ON tokens WHEN NEW.name = 'test session'
+		BEGIN INSERT INTO session_audit VALUES (NEW.name); END`,
+		`CREATE TRIGGER fail_session BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'session rejected'); END`,
+	} {
+		if _, err := s.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.childToken(ctx, parent, parent.ID, "test session", false); err == nil {
+		t.Fatal("session insert succeeded")
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM session_audit`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed sign-in committed the token insert: count %d, err %v", count, err)
+	}
+}

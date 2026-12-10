@@ -240,3 +240,21 @@ func TestAgentInviteLimits(t *testing.T) {
 		t.Fatalf("claim after the maker expired: %d, want 410", code)
 	}
 }
+
+func TestAgentInviteChecksCurrentGrants(t *testing.T) {
+	s, ts, _ := newTest(t)
+	ctx := context.Background()
+	parent := mkToken(t, s, "parent", []string{ScopeRead, ScopePublish}, []string{"ops"})
+	person := childOf(t, s, parent)
+	code, invite := call(t, ts, "POST", "/api/v1/agents/invite", person, map[string]any{"name": "agent", "topics": []string{"ops"}})
+	if code != 201 {
+		t.Fatalf("invite: %d %v", code, invite)
+	}
+	if _, err := s.db.Exec(`UPDATE tokens SET scopes = ? WHERE id = ?`, ScopeRead, s.lookupToken(ctx, person).ID); err != nil {
+		t.Fatal(err)
+	}
+	code, out := call(t, ts, "POST", "/api/v1/agents/claim", "", map[string]any{"code": invite["code"]})
+	if code != 410 || out["token"] != nil {
+		t.Fatalf("claim after access changed: status %d, issued token %v", code, out["token"] != nil)
+	}
+}

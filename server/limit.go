@@ -72,9 +72,8 @@ func (l *limiter) give(key string) {
 	}
 }
 
-// clientIP is the caller's address. Behind a trusted proxy it is the
-// rightmost X-Forwarded-For hop, the one that proxy added. Trusted is the
-// trusted list, or with none set any loopback or private-network peer.
+// clientIP is the caller's address. Walk past explicitly configured proxies
+// from the right. With no list, keep the single-hop loopback/private default.
 // IPv6 is cut to its /64.
 func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -83,10 +82,15 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	}
 	ip := net.ParseIP(host)
 	if ip != nil && isTrustedProxy(ip, trusted) {
-		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-			hops := strings.Split(xff[len(xff)-1], ",")
-			if p := net.ParseIP(strings.TrimSpace(hops[len(hops)-1])); p != nil {
+		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for i := len(hops) - 1; i >= 0; i-- {
+			p := net.ParseIP(strings.TrimSpace(hops[i]))
+			if p == nil {
+				break
+			}
+			if trusted == nil || !isTrustedProxy(p, trusted) {
 				ip = p
+				break
 			}
 		}
 	}
