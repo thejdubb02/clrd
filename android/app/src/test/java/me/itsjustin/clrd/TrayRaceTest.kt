@@ -646,6 +646,26 @@ class TrayRaceTest {
         assertNull("a resync must not bring it back", tray("a"))
     }
 
+    @Test fun aPinnedSwipeOnlyHidesItHereEvenWithShadeClearsOn() {
+        val store = RoomStore(app)
+        val pinned = row("p", Notif.ACTIVE, 1).copy(pinned = true)
+        app.shadeClears = true
+        bg { store.apply(listOf(pinned), 1) }
+        assertTrue(tray("p")!!.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        tray("p")!!.deleteIntent.send()
+        nm.cancel("p", 0)
+        shadowOf(Looper.getMainLooper()).idleFor(App.LONE_MS + 1, TimeUnit.MILLISECONDS)
+        drainIo()
+        assertEquals(emptyList<Pending>(), bg { dao.pending() })
+        assertEquals(pinned, bg { dao.get("p") })
+        bg { store.apply(listOf(pinned.copy(seq = 2)), 2) }
+        assertNull("a replay must keep a pin hidden in this shade", tray("p"))
+        bg { store.apply(listOf(pinned.copy(seq = 3)), 3, again = true, liveAlert = true) }
+        assertNotNull(tray("p"))
+        bg { store.apply(listOf(pinned.copy(seq = 4, state = Notif.RESOLVED, pinned = false)), 4) }
+        assertNull(tray("p"))
+    }
+
     @Test fun oneGestureThatClearsManyOnlyHidesThemHere() { // #265: one bundle swipe fired 6 deletes across 3 topics
         val rows = (1..6).map { row("n$it", Notif.ACTIVE, 1).copy(topic = "t${it % 3}") }
         bg { RoomStore(app).apply(rows, 1) }

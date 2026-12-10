@@ -147,7 +147,7 @@
 {{end}}
 
 {{define "card"}}{{$n := .N}}
-<article class="card border px-4{{with .Color}} cc-{{.}} cs-{{$.Style}}{{end}}" tabindex="-1" data-id="{{$n.ID}}" data-seq="{{$n.Seq}}" data-look="{{.Color}}{{.Style}}" data-state="{{$n.State}}" data-topic="{{$n.Topic}}" data-priority="{{$n.Priority}}" aria-labelledby="t-{{$n.ID}}">
+<article class="card border px-4{{with .Color}} cc-{{.}} cs-{{$.Style}}{{end}}" tabindex="-1" data-id="{{$n.ID}}" data-seq="{{$n.Seq}}" data-look="{{.Color}}{{.Style}}" data-state="{{$n.State}}" data-topic="{{$n.Topic}}" data-priority="{{$n.Priority}}"{{if $n.Pinned}} data-pinned{{end}} aria-labelledby="t-{{$n.ID}}">
   <div class="grid min-w-0 grid-cols-[0.5rem_minmax(0,1fr)] gap-x-3 py-3.5">
     <span class="mt-2 size-2 rounded-full {{if ge $n.Priority 5}}bg-destructive{{else if eq $n.Priority 4}}bg-foreground{{else}}bg-border{{end}}" aria-hidden="true"></span>
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -157,6 +157,7 @@
       {{else if eq $n.State "dismissed"}}<span class="badge" data-state="dismissed">Cleared{{with $n.StateBy}} on {{.}}{{end}}</span>
       {{else if eq $n.State "resolved"}}<span class="badge" data-state="resolved">Resolved{{with $n.StateBy}} by {{.}}{{end}}</span>
       {{else if ge $n.Priority 5}}<span class="badge" data-state="active">Urgent</span>{{end}}
+      {{if $n.Pinned}}<span class="badge">Pinned</span>{{end}}
       <span class="js-only -my-1.5 -me-2 ms-auto inline-flex"><button type="button" class="btn [.no-share_&]:hidden" data-variant="ghost" data-size="icon" data-act="share" aria-label="Share" title="Share">{{template "i-share"}}</button><button type="button" class="btn [.no-copy_&]:hidden" data-variant="ghost" data-size="icon" data-act="copy" aria-label="Copy" title="Copy">{{template "i-copy"}}</button></span>
     </div>
     <div class="col-start-2 min-w-0">
