@@ -117,6 +117,7 @@ class App : Application() {
                 a.dropClientCert()
                 a.soundNow.value = a.sound
                 a.tray.createChannels() // back on the default sound, whose channels an earlier change may have deleted
+                prefs.edit().remove("dnd_lost").apply() // channel recreation must not revive the removed server's notice
                 a.tray.clear()
             } else purge(a)
             a.status.value = SyncClient.Status.OFFLINE // a "Token rejected" its last connect saw is not this phone's state any more (#1004)
@@ -391,10 +392,10 @@ class App : Application() {
         /** The most days of cleared history this phone keeps, whatever the server keeps. */
         const val KEEP_DAYS = 7
 
-        /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "dnd_lost" is account 0's since #860, kept as before; "config_gen" is kept so a sign-in number never comes back. */
+        /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "config_gen" is kept so a sign-in number never comes back. */
         val APPEARANCES = setOf("system", "light", "dark")
         const val UNSENT = "appearance_unsent" // per server, in its own file
-        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "dnd_lost", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
+        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
 
@@ -458,9 +459,10 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
     override fun live(notifs: Collection<Notif>, arrive: Boolean) = ifMine { app.moving(notifs.map { it.id to Moved(0, arrive, it.state, it.stateBy) }) }
 
     override fun replaceAll(open: List<Notif>, seq: Long, epoch: String) = ifMine {
-        val waiting = waiting()
         val sameDb = epoch.isEmpty() || acct.epoch.isEmpty() || epoch == acct.epoch
-        acct.tray.reconcile(dao.replaceAll(open, seq, sameDb).filter { it.id !in waiting }, acct.muted)
+        val rows = dao.replaceAll(open, seq, sameDb)
+        val waiting = waiting()
+        acct.tray.reconcile(rows.filter { it.id !in waiting }, acct.muted)
         if (epoch.isNotEmpty()) acct.epoch = epoch
         acct.prefs.edit().remove(FOLLOW_RELOAD).apply() // what it holds is the followed set now (#764)
         app.outside.value++

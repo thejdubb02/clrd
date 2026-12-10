@@ -44,7 +44,7 @@ These builds are signed with the project's own key, not a debug key and not F-Dr
 - **Plain http is allowed** so home servers on a LAN work. Settings warns when the URL is `http://`, since the token is then sent unencrypted.
 - **No backup of app data.** The server token stays on the phone: `allowBackup` is off and the data extraction rules exclude everything.
 - **Adding servers keeps signed-out entries.** A server with a cleared token stays in the list when you add a different address.
-- **Changing server or token starts clean.** Cached rows, the replay position and any actions not yet sent are dropped, so nothing from one server reaches another.
+- **Changing server or token starts clean after a successful connection test.** Cached rows, the replay position and any actions not yet sent are dropped, so nothing from one server reaches another.
 - **No tracking.** No analytics, no crash reporting, no Google Play Services, no Firebase. The only network peer is the server you configure.
 
 ## Reproducible builds

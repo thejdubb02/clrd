@@ -333,6 +333,17 @@ class TrayRaceTest {
         assertEquals("new", store.epoch())
     }
 
+    @Test fun anotherDatabaseDropsPendingActionsBeforeReconcilingTheTray() {
+        val store = RoomStore(app)
+        bg {
+            store.saveEpoch("old")
+            dao.addPending(Pending(1, "a", "dismiss"))
+            store.replaceAll(listOf(row("a", Notif.ACTIVE, 3)), 9, "new")
+        }
+        assertTrue(bg { dao.pending().isEmpty() })
+        assertNotNull(tray("a"))
+    }
+
     @Test fun resetUpdatesAShowingItem() {
         val store = RoomStore(app)
         bg { store.apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }

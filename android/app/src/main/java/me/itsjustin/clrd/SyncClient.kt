@@ -69,8 +69,9 @@ private val sharedSendLock = Any()
  * Every connect opens `/api/v1/ws?since=<last seq>` and sends queued user actions alongside, on their
  * own thread, so a send that hangs or keeps failing never holds back events from other devices.
  * Replayed events are coalesced per notification until `ready`, so a phone that was
- * offline does not buzz for things that were already cleared elsewhere. A replay too long to
- * hold (500 rows, or 5 s) is saved in parts without a sound; only `ready` reports "in sync".
+ * offline does not buzz for things that were already cleared elsewhere. Slow replays stay quiet.
+ * A replay at the 500-row memory limit falls back to the authoritative open list. Until `ready`
+ * confirms the epoch, the socket's replay must not reach the store.
  * Socket state is touched only on [exec], one thread, so there are no locks.
  */
 class SyncClient(
@@ -103,6 +104,7 @@ class SyncClient(
     private var flushNotBefore = 0L // System.nanoTime(); a busy server's Retry-After for sends, touched only on [sender]
     private var connectNotBefore = 0L // the same for the socket, touched only on [exec]
 
+    @Volatile private var streamConfirmed = false
     private var replaying = false
     private val buffer = LinkedHashMap<String, Notif>()
     private val marks = LinkedHashMap<String, Notif>() // replayed marks on cards not in [buffer]: saved quietly with it, after `ready` checks the epoch
@@ -152,14 +154,17 @@ class SyncClient(
         }
     }
 
+    // Queued actions belong to the saved database. Wait for ready to confirm it after a reconnect.
+    private fun canSend() = !stopped && (streamConfirmed || store.epoch().isEmpty())
+
     /** A user action was queued: try to send it now. A failure retries every 30 s, and on every connect. */
     fun flushSoon() {
         runCatching {
             sender.execute {
-                if (stopped || System.nanoTime() < flushNotBefore) return@execute // a retry is already set for then
+                if (!canSend() || System.nanoTime() < flushNotBefore) return@execute // a retry is already set for then
                 flushRetry?.cancel(false)
                 try {
-                    flushPending(store, currentApi()) { !stopped }
+                    flushPending(store, currentApi(), ::canSend)
                 } catch (e: IOException) {
                     // A rejected token will not fix itself; the next connect reports it as AUTH_FAILED.
                     val wait = maxOf(flushRetryMs, (e as? HttpError)?.retryAfterMs ?: 0)
@@ -172,6 +177,7 @@ class SyncClient(
 
     private fun connect(tryLocal: Boolean = true) {
         if (stopped) return
+        streamConfirmed = false
         readyLocalApi = null
         onStatus(Status.CONNECTING)
         streamApi = if (tryLocal && localApi?.matchesEpoch(store.epoch()) == true) localApi else api
@@ -199,12 +205,7 @@ class SyncClient(
                 fail(response?.let { HttpError(it.code, "ws upgrade", retryAfterMs(it)) } ?: IOException(t))
             }
         })
-        saveReplaySoon(myGen)
-    }
-
-    /** A slow replay, or a server that never says `ready`, must not leave events stuck in the buffer. */
-    private fun saveReplaySoon(myGen: Int) {
-        later(replayQuietMs) { if (myGen == gen && replaying) { saveReplaySoon(myGen); applyBuffer(quiet = true) } } // re-armed first, so a failed save is retried
+        later(replayQuietMs) { if (myGen == gen && replaying) replayQuiet = true }
     }
 
     private fun onThread(myGen: Int, f: () -> Unit) {
@@ -229,7 +230,7 @@ class SyncClient(
                     buffer.remove(n.id) // re-insert so order follows the latest event
                     buffer[n.id] = n
                     bufferSeq = maxOf(bufferSeq, seq)
-                    if (buffer.size >= 500) applyBuffer(quiet = true) // a later event in the replay may still clear these
+                    if (buffer.size + marks.size >= 500) reset()
                 } else {
                     val type = o.optString("type")
                     saved {
@@ -246,6 +247,7 @@ class SyncClient(
                     // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
                     buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
+                    if (buffer.size + marks.size >= 500) reset()
                 } else {
                     saved { store.apply(listOf(n), seq, quiet = true) }
                 }
@@ -277,10 +279,9 @@ class SyncClient(
         applyBuffer(quiet = replayQuiet)
         replaying = false
         attempt = 0
-        if (streamApi === localApi) {
-            saved { readyLocalApi = localApi }
-            flushSoon()
-        }
+        if (streamApi === localApi) saved { readyLocalApi = localApi }
+        streamConfirmed = true
+        flushSoon()
         onStatus(Status.CONNECTED)
     }
 
@@ -291,7 +292,6 @@ class SyncClient(
         }
         if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
         store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap())
-        if (quiet && buffer.isNotEmpty()) replayQuiet = true
         buffer.clear()
         hid.clear()
         shown.clear()
@@ -304,6 +304,7 @@ class SyncClient(
      * is simpler and also right for servers that close it.
      */
     private fun reset() {
+        streamConfirmed = false
         gen++
         ws?.close(1000, null)
         ws = null
@@ -321,6 +322,7 @@ class SyncClient(
     }
 
     private fun fail(e: IOException) {
+        streamConfirmed = false
         ws?.cancel() // still open after a bad frame
         ws = null
         gen++

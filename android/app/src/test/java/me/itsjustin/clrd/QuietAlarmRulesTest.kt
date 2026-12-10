@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -58,6 +59,15 @@ class QuietAlarmRulesTest {
         assertEquals("PUT /api/v1/senders/s1", "${r.method} ${r.bare}")
         assertEquals("""{"expect":"25h"}""", r.body.readUtf8()) // not paused, not the alarm topic
         rule.waitUntil(5000) { changed == 1 }
+    }
+
+    @Test fun aSuccessfulSaveReenablesControlsWithoutAReload() {
+        server.enqueue(MockResponse().setBody("""{"id":"s1","rules":{"expect":"25h"}}"""))
+        show("""{"id":"s1","rules":{}}""")
+        rule.onNodeWithTag("rule-expect").performScrollTo().performTextReplacement("25h")
+        rule.onNodeWithText("Save quiet alarm").performScrollTo().performClick()
+        rule.waitUntil(5000) { changed == 1 }
+        rule.onNodeWithTag("rule-expect").assertIsEnabled()
     }
 
     @Test fun anEmptiedTopicTurnsItBackToTheLastTopic() {

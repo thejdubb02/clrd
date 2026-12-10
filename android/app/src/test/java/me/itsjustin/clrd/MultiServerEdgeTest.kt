@@ -65,6 +65,13 @@ class MultiServerEdgeTest {
         assertEquals("17", app.prefs.getString("removing", null))
     }
 
+    @Test fun removingAccountZeroDropsItsDndNoticeState() {
+        app.account.prefs.edit().putBoolean("dnd_lost", true).commit()
+        app.removeAccount(0)
+        drain()
+        assertFalse(app.account.prefs.getBoolean("dnd_lost", false))
+    }
+
     @Test fun sharedOldChannelStillReportsLostDndBypass() {
         val other = app.addAccount("https://b.example", "")
         val old = Sounds.channel(5, app.account.sound)

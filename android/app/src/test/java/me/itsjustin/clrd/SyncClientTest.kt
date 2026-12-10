@@ -711,11 +711,15 @@ class SyncClientTest {
         assertEquals("""{"via":"app"}""", server.takeRequest().body.readUtf8())
     }
 
-    @Test fun aFailedPartialSaveIsRetried() {
+    @Test fun aFailedReplaySaveIsRetriedFromTheSameCursor() {
         store.failOnce = true
-        onConnect = { n, ws -> if (n == 1) ws.send(ev(1, "a", "active")) } // and no `ready` yet
-        start(replayQuietMs = 100)
+        onConnect = { _, ws ->
+            ws.send(ev(1, "a", "active"))
+            ws.send("""{"type":"ready","seq":1}""")
+        }
+        start()
         await { store.rows["a"] != null }
+        assertEquals(listOf("0", "0"), wsSince)
     }
 
     @Test fun aShowAfterAHideInTheReplayIsAFreshAlert() { // #589
@@ -743,40 +747,49 @@ class SyncClientTest {
         assertEquals(listOf(false), store.quiet.toList())
     }
 
-    @Test fun aQuietPartialSaveMakesNoShow() { // #589: a replay saved quietly stays quiet
-        onConnect = { n, ws ->
-            if (n == 1) {
-                ws.send(ev(1, "w", "snoozed"))
-                ws.send(ev(2, "w", "active"))
-            } // and no `ready` yet
-        }
-        start(replayQuietMs = 100)
-        await { store.rows["w"]?.state == "active" }
-        assertEquals(emptyMap<String, Long>(), store.shown.first())
+    @Test fun anUnverifiedDatabaseCannotReceiveOldPendingActions() {
+        store.epoch = "original"
+        store.queue += Pending(1, "a", "dismiss")
+        start()
+        await { serverSockets.isNotEmpty() }
+        Thread.sleep(200)
+        assertTrue(posts.isEmpty())
+        serverSockets.last().send("""{"type":"ready","seq":0,"epoch":"original"}""")
+        await { store.queue.isEmpty() }
+        assertEquals(listOf("/api/v1/notifications/a/dismiss"), posts)
     }
 
-    @Test fun aFullReplayBufferIsSavedQuietly() {
+    @Test fun aFullReplayBufferUsesTheOpenListWithoutSavingItsRows() {
+        store.epoch = "original"
+        open = { """{"notifications":[${notifJson("fresh", "active", 501)}],"seq":501,"epoch":"replacement"}""" }
         onConnect = { n, ws ->
             if (n == 1) {
                 (1..500L).forEach { ws.send(ev(it, "r$it", "active")) }
-                ws.send(ev(501, "last", "active"))
-                ws.send("""{"type":"ready","seq":501}""")
             }
+            ws.send("""{"type":"ready","seq":501,"epoch":"replacement"}""")
         }
         start()
         await { SyncClient.Status.CONNECTED in statuses }
-        assertEquals(listOf(true, true), store.quiet) // the rest of a replay that was already saved quietly stays quiet
+        assertEquals(1, lists.size)
+        assertTrue(store.applies.flatten().none { it.id.startsWith("r") })
+        assertEquals(setOf("fresh"), store.rows.keys)
     }
 
-    @Test fun aSlowReplayIsSavedQuietlyAndOnlyReadyMeansInSync() {
-        onConnect = { n, ws -> if (n == 1) ws.send(ev(1, "a", "active")) } // and no `ready` yet
+    @Test fun aSlowReplayStaysQuietAndDoesNotSaveBeforeReady() {
+        onConnect = { n, ws -> if (n == 1) {
+            ws.send(ev(1, "a", "snoozed"))
+            ws.send(ev(2, "a", "active"))
+        } }
         start(replayQuietMs = 100)
-        await { store.rows["a"] != null }
+        await { serverSockets.isNotEmpty() }
         Thread.sleep(300)
-        assertTrue(store.quiet.all { it })
+        assertTrue(store.applies.isEmpty())
         assertTrue("$statuses", SyncClient.Status.CONNECTED !in statuses)
-        serverSockets.last().send("""{"type":"ready","seq":1}""")
+        serverSockets.last().send("""{"type":"ready","seq":2}""")
         await { SyncClient.Status.CONNECTED in statuses }
+        assertEquals(Notif.ACTIVE, store.rows["a"]?.state)
+        assertEquals(listOf(true), store.quiet)
+        assertEquals(emptyMap<String, Long>(), store.shown.single())
     }
 
     @Test fun aReplayDroppedBeforeASaveDoesNotMoveTheCursor() {
