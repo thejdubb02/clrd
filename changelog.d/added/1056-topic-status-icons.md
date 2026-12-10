@@ -1,0 +1,1 @@
+- Android: per-topic built-in monochrome status bar icons (`alert`, `bell`, `bolt`, `calendar`, `chat`, `check`, `code`, `home`, `mail`, `money`, `server`, `shield`), pickable in Settings and settable through `PUT /api/v1/topics/{topic}` and the `set_topic` MCP tool (#1056).

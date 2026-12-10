@@ -93,6 +93,22 @@
     <string name="battery_button">Let clrd run in the background</string>
     <string name="topics">Muted topics</string>
     <string name="topics_explain">A muted topic stays in the inbox but never pops up, on this phone only. To stop a topic on every device, unsubscribe in Topics.</string>
+    <string name="status_icons">Status bar icons</string>
+    <string name="status_icons_explain">A monochrome icon shown in the status bar for each topic, instead of the clrd mark. Synced across devices and settable through the API.</string>
+    <string name="status_icon_pick">Status bar icon for %1$s</string>
+    <string name="status_icon_default">Default (clrd)</string>
+    <string name="status_icon_alert">Alert</string>
+    <string name="status_icon_bell">Bell</string>
+    <string name="status_icon_bolt">Bolt</string>
+    <string name="status_icon_calendar">Calendar</string>
+    <string name="status_icon_chat">Chat</string>
+    <string name="status_icon_check">Check</string>
+    <string name="status_icon_code">Code</string>
+    <string name="status_icon_home">Home</string>
+    <string name="status_icon_mail">Mail</string>
+    <string name="status_icon_money">Money</string>
+    <string name="status_icon_server">Server</string>
+    <string name="status_icon_shield">Shield</string>
     <string name="subs_title">Topics</string>
     <string name="subs_explain">Unsubscribe removes a topic from this account everywhere: no card, no pop up, on every device. Mute keeps it in the inbox without the pop up, on this phone only.</string>
     <string name="subs_unfiltered">Not available on this phone. It signed in with a token that has no user, so it always shows every topic. Link the phone with a code from the web inbox, or attach the token to a user, to choose topics.</string>
@@ -418,4 +434,8 @@
     <string name="rules_route">%1$s to %2$s</string>
     <string name="rules_any_topic">any other topic</string>
     <string name="rules_nowhere">nowhere</string>
+    <string name="server_local_url">Local server address (optional)</string>
+    <string name="server_local_explain">Use a second address for this same server when reachable. Leave blank to use the public address only. A plain http address sends your token unencrypted on any network.</string>
+    <string name="server_local_invalid">Enter an http or https address without credentials, a query, or a fragment.</string>
+    <string name="server_local_save">Save local address</string>
 </resources>

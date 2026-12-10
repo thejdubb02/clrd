@@ -187,7 +187,8 @@ browsers. Ctrl or Cmd+K still opens the command palette. Agents can send
 | `CLRD_RATE_TOPIC` | `60` | Publishes a minute one topic may take from all tokens together. `0` turns it off. |
 | `CLRD_NTFY_REQUESTS_PER_MINUTE` | `0` (off) | ntfy API requests per minute per client address, with a burst of the same size. Over the limit, clients get 429 with `Retry-After`. |
 | `CLRD_NTFY_MAX_SUBSCRIPTIONS` | `0` (off) | Maximum open ntfy subscriptions per client address. A finite poll uses no subscription slot. A rejected open subscription gets 429 without a retry time. |
-| `CLRD_TRUSTED_PROXIES` | unset | Comma-separated CIDRs or addresses of your reverse proxies, for example `127.0.0.1,172.16.0.0/12`. Only these may set the client address with `X-Forwarded-For`, and the link scheme with `X-Forwarded-Proto`. Unset, any loopback or private-network peer may. |
+| `CLRD_TRUSTED_PROXIES` | unset | Comma-separated CIDRs or addresses of your reverse proxies, for example `127.0.0.1,172.16.0.0/12`. Only these may set the client address with `X-Forwarded-For`, the link scheme with `X-Forwarded-Proto`, or sign in a user with `CLRD_PROXY_AUTH_HEADER`. Unset, any loopback or private-network peer may set `X-Forwarded-For` and `X-Forwarded-Proto`, but `CLRD_PROXY_AUTH_HEADER` is never trusted. |
+| `CLRD_PROXY_AUTH_HEADER` | unset (off) | HTTP header name (for example `Remote-User`) that a login proxy sets to the signed-in clrd user's name, so the web inbox needs no second login. Requires `CLRD_TRUSTED_PROXIES`; requests from any unlisted address ignore the header. See [Sign in from a login proxy](#sign-in-from-a-login-proxy). |
 | `CLRD_HOOK_ALLOW` | `on` | `off` locks the [webhook LAN allow list](integrations/webhooks-out.md#receivers-on-your-lan) empty: webhooks reach only public addresses on ports 80 and 443, whatever an admin saved, and no token can change it. Set it on a box that runs other services on loopback or a private network. |
 | `CLRD_METRICS` | `off` | `on` exposes Prometheus metrics at `GET /metrics` (requires an admin token with no topic limit). |
 | `CLRD_CONFIG` | unset | A JSON file of users and tokens applied at every start. See [Users and tokens in a config file](#users-and-tokens-in-a-config-file). |
@@ -207,6 +208,28 @@ at the top, or tap that server in the Servers list. Tray entries name their
 server once there is more than one, and a tap opens that server's inbox.
 Remove a server from the same list; the server keeps its own copy, and the
 phone stays in its device list until you unlink it there.
+
+## Use a local address on Android
+
+Under **Settings > Devices > Server**, enter a **Local server address** for
+the selected server and tap **Save local address**. Both addresses must lead
+to the same clrd database. For example, enter
+`https://clrd.home.example.com` as the local address and keep your regular
+address for use away from home.
+
+On reconnect, clrd gives the local address a short reachability check and
+uses the regular address if the local one fails. Sync resumes from the same
+point on either address. The check uses reachability and needs no Wi-Fi name
+or location permission. The phone needs to sync once through the regular
+address to recognize the database. Clear the local field and save to turn it off.
+
+An address without a scheme means HTTPS. Prefer HTTPS with a certificate the
+phone trusts: it protects the device token if a different network has a
+server at the same address. A plain `http://` address, such as
+`http://192.168.1.10:8080`, works when you type the scheme, but the phone then
+sends its token unencrypted to whatever answers at that address on every
+network it joins. The phone offers its client certificate only to the regular
+address, so a server that requires one is always reached there.
 
 ## HTTPS and the reverse proxy
 
@@ -273,6 +296,64 @@ cookie is scoped to it. The proxy can pass the path through or strip it; both
 work. The path cannot start with `/api`. In Caddy, `handle /clrd/*` with the same `reverse_proxy` line; in nginx,
 the same block as `location /clrd/`. In the Android app, enter the full
 address with the path.
+
+### Sign in from a login proxy
+
+Optional and off by default. If you already run a forward-auth proxy (Authelia,
+Authentik, Tinyauth, oauth2-proxy) in front of clrd, set both
+`CLRD_PROXY_AUTH_HEADER` (for example `Remote-User`) and `CLRD_TRUSTED_PROXIES`
+(the exact addresses or CIDRs of your reverse proxy). clrd ignores the header
+unless the request comes directly from a listed proxy address, and refuses to
+start if `CLRD_PROXY_AUTH_HEADER` is set without `CLRD_TRUSTED_PROXIES`.
+
+The header value must match an existing clrd user's exact name (create users
+with `POST /api/v1/users` or in `CLRD_CONFIG`). Unknown names and agent users
+are ignored. The signed-in browser gets `read` and `publish` scoped to that
+user's grants (never `admin`), so updating the user's grants takes effect on
+the next request. Proxy-authenticated sessions are for the web inbox: they
+cannot link a phone, approve browser pairings, or register Web Push
+subscriptions. Requests that send an `Authorization` header (phones, scripts,
+ntfy clients) keep using their own token, and ntfy routes never accept the
+proxy header.
+
+Use an ordered `route` block in your reverse proxy so `Remote-User` is stripped
+before `forward_auth` and before any bypass branch for token-authenticated API
+or ntfy clients. Never trust an entire Docker bridge subnet; list only the
+exact reverse proxy address that performs authentication.
+
+Authelia with Caddy on the same host (`clrd` bound to `127.0.0.1:8080` with
+`CLRD_PROXY_AUTH_HEADER=Remote-User` and `CLRD_TRUSTED_PROXIES=127.0.0.1`):
+
+```
+clrd.example.com {
+	route {
+		request_header -Remote-User
+		forward_auth authelia:9091 {
+			uri /api/authz/forward-auth
+			copy_headers Remote-User
+		}
+		reverse_proxy 127.0.0.1:8080
+	}
+}
+```
+
+Tinyauth with Caddy on a dedicated Docker backend network where only Caddy has
+`172.28.0.2` and `clrd` does not publish port `8080` to the host (`clrd`
+running with `CLRD_PROXY_AUTH_HEADER=Remote-User` and
+`CLRD_TRUSTED_PROXIES=172.28.0.2`):
+
+```
+clrd.example.com {
+	route {
+		request_header -Remote-User
+		forward_auth tinyauth:3000 {
+			uri /api/auth/caddy
+			copy_headers Remote-User
+		}
+		reverse_proxy clrd:8080
+	}
+}
+```
 
 ## Publish and subscribe from the command line
 

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // newTest starts a server on a temp database and returns it with an admin token.
@@ -460,9 +462,9 @@ func TestServerEnvAndGrantsOverAPI(t *testing.T) {
 	code, out := call(t, ts, "GET", "/api/v1/server", admin, nil)
 	env, _ := out["env"].(map[string]any)
 	if code != 200 || env["CLRD_RATE_TOKEN"] != "60" || env["CLRD_BASE_URL"] != "" || env["CLRD_PUBLIC_PAGES"] != "on" ||
-		env["CLRD_RETENTION"] != "720h0m0s" || env["CLRD_DB"] != s.DBPath() || len(env) != 19 || env["CLRD_HOOK_ALLOW"] != "on" || env["CLRD_METRICS"] != "off" ||
+		env["CLRD_RETENTION"] != "720h0m0s" || env["CLRD_DB"] != s.DBPath() || len(env) != 20 || env["CLRD_HOOK_ALLOW"] != "on" || env["CLRD_METRICS"] != "off" ||
 		env["CLRD_NTFY_IMPLICIT_UPLOADS"] != "off" || env["CLRD_NTFY_CACHE_TOPICS"] != "" || env["CLRD_NTFY_TEMPLATE_DIR"] != "" ||
-		env["CLRD_NTFY_REQUESTS_PER_MINUTE"] != "0" || env["CLRD_NTFY_MAX_SUBSCRIPTIONS"] != "0" {
+		env["CLRD_NTFY_REQUESTS_PER_MINUTE"] != "0" || env["CLRD_NTFY_MAX_SUBSCRIPTIONS"] != "0" || env["CLRD_PROXY_AUTH_HEADER"] != "" {
 		t.Fatalf("server settings: %d %v", code, out)
 	}
 	s2, err := New(Options{DB: filepath.Join(t.TempDir(), "c.db"), BaseURL: "https://u:pw@clrd.example.com/c", RateToken: -1, NtfyImplicitUploads: true})
@@ -806,5 +808,115 @@ func TestIcons(t *testing.T) {
 	call(t, ts, "PUT", "/api/v1/topics/infra", admin, map[string]string{"icon": ""})
 	if _, n := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "infra", "message": "d"}); n["icon"] != "" {
 		t.Fatalf("icon after removal: %v", n)
+	}
+}
+
+func TestTopicStatusIcons(t *testing.T) {
+	_, ts, admin := newTest(t)
+	_, roTok := call(t, ts, "POST", "/api/v1/tokens", admin, map[string]any{"name": "ro", "scopes": []string{ScopeRead}})
+	_, limTok := call(t, ts, "POST", "/api/v1/tokens", admin, map[string]any{"name": "lim", "scopes": []string{ScopeRead, ScopePublish}, "topics": []string{"infra"}})
+	ro, lim := roTok["token"].(string), limTok["token"].(string)
+
+	// Scope and validation checks.
+	for _, tc := range []struct {
+		tok  string
+		body any
+		want int
+	}{
+		{ro, map[string]string{"status_icon": "server"}, 403},
+		{lim, map[string]string{"status_icon": "server"}, 200},
+		{admin, map[string]string{"status_icon": "bogus"}, 400},
+		{admin, map[string]string{"status_icon": "default"}, 400},
+		// Bad status_icon in a mixed body changes nothing.
+		{admin, map[string]any{"icon": "https://example.com/i.png", "status_icon": "bogus"}, 400},
+	} {
+		if code, out := call(t, ts, "PUT", "/api/v1/topics/infra", tc.tok, tc.body); code != tc.want {
+			t.Fatalf("PUT status_icon %v: %d %v", tc.body, code, out)
+		}
+	}
+	if code, _ := call(t, ts, "PUT", "/api/v1/topics/other", lim, map[string]string{"status_icon": "alert"}); code != 403 {
+		t.Fatalf("limited token on other topic: %d", code)
+	}
+	if code, _ := call(t, ts, "PUT", "/api/v1/topics/other", admin, map[string]string{"status_icon": "alert"}); code != 200 {
+		t.Fatalf("admin on other topic: %d", code)
+	}
+
+	// GET /api/v1/topics includes status_icon and did not apply the failed mixed icon.
+	_, topics := call(t, ts, "GET", "/api/v1/topics", admin, nil)
+	got := map[string]map[string]any{}
+	for _, raw := range topics["topics"].([]any) {
+		m := raw.(map[string]any)
+		got[m["topic"].(string)] = m
+	}
+	if got["infra"]["status_icon"] != "server" || got["infra"]["icon"] != "" || got["other"]["status_icon"] != "alert" {
+		t.Fatalf("topics: %v", got)
+	}
+
+	// GET /api/v1/settings filters topic_status_icons by token read scope.
+	_, stAdmin := call(t, ts, "GET", "/api/v1/settings", admin, nil)
+	siAdmin := stAdmin["topic_status_icons"].(map[string]any)
+	if len(siAdmin) != 2 || siAdmin["infra"] != "server" || siAdmin["other"] != "alert" {
+		t.Fatalf("admin settings topic_status_icons: %v", siAdmin)
+	}
+	_, stLim := call(t, ts, "GET", "/api/v1/settings", lim, nil)
+	siLim := stLim["topic_status_icons"].(map[string]any)
+	if len(siLim) != 1 || siLim["infra"] != "server" {
+		t.Fatalf("limited settings topic_status_icons: %v", siLim)
+	}
+
+	// Clearing icon keeps status_icon, and clearing status_icon pushes a live settings update.
+	call(t, ts, "PUT", "/api/v1/topics/infra", admin, map[string]string{"icon": "https://example.com/a.png"})
+	call(t, ts, "PUT", "/api/v1/topics/infra", admin, map[string]string{"icon": ""})
+	_, stAdmin = call(t, ts, "GET", "/api/v1/settings", admin, nil)
+	if stAdmin["topic_status_icons"].(map[string]any)["infra"] != "server" {
+		t.Fatalf("clearing icon dropped status_icon: %v", stAdmin["topic_status_icons"])
+	}
+
+	// Every built-in status icon is accepted.
+	for _, name := range statusIconNames {
+		if code, out := call(t, ts, "PUT", "/api/v1/topics/infra", admin, map[string]string{"status_icon": name}); code != 200 || out["status_icon"] != name {
+			t.Fatalf("status_icon %q: %d %v", name, code, out)
+		}
+	}
+
+	// Connected WebSocket receives updated topic_status_icons when cleared.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/api/v1/ws?since=0", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + admin}},
+	})
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.CloseNow()
+	// Drain until ready.
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("ws read: %v", err)
+		}
+		var msg map[string]any
+		_ = json.Unmarshal(data, &msg)
+		if msg["type"] == "ready" {
+			break
+		}
+	}
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/infra", admin, map[string]string{"status_icon": ""}); code != 200 || out["status_icon"] != "" {
+		t.Fatalf("clear status_icon: %d %v", code, out)
+	}
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("ws read after clear: %v", err)
+		}
+		var msg map[string]any
+		_ = json.Unmarshal(data, &msg)
+		if msg["type"] == "settings" {
+			si := msg["settings"].(map[string]any)["topic_status_icons"].(map[string]any)
+			if _, ok := si["infra"]; ok || si["other"] != "alert" {
+				t.Fatalf("ws settings after clear: %v", si)
+			}
+			break
+		}
 	}
 }

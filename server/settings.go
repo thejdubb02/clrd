@@ -70,6 +70,9 @@ type Settings struct {
 	KeepClearedDays *int `json:"keep_cleared_days"`
 	// TopicKeepClearedDays overrides KeepClearedDays for one topic (#262).
 	TopicKeepClearedDays map[string]int `json:"topic_keep_cleared_days"`
+	// TopicStatusIcons maps topics to built-in monochrome Android status bar
+	// icon names (#1056), filled on reads from the topics table.
+	TopicStatusIcons map[string]string `json:"topic_status_icons"`
 	// ColorRules color matching cards, first match wins (#165, colors.go).
 	ColorRules []ColorRule `json:"color_rules"`
 	// UnlinkIdleBrowsersDays unlinks a signed-in browser unseen this many
@@ -300,6 +303,9 @@ func (s *Server) Settings(ctx context.Context, tok *Token) (Settings, error) {
 	}
 	sounds, err := s.deviceSounds(ctx, s.db)
 	st.Sound = soundOf(sounds, tok.ID)
+	if err == nil {
+		st.TopicStatusIcons, err = s.topicStatusIcons(ctx, tok)
+	}
 	if err == nil {
 		st.Subscriptions, err = s.subSettings(ctx, tok)
 	}

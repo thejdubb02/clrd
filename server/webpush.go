@@ -104,6 +104,9 @@ func (s *Server) pushRoutes() {
 		return nil
 	})
 	s.api("PUT /api/v1/push", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
+		if tok.IsProxy() {
+			return errf(403, "forbidden", "web push is not available for proxy-authenticated sessions")
+		}
 		if err := tok.need(ScopeRead, ""); err != nil {
 			return err
 		}
@@ -248,7 +251,7 @@ func (s *Server) sendPushes(ctx context.Context, e Event) {
 		// Not tokenWhere: a push is not the device being seen.
 		sem <- struct{}{}
 		tok, err := scanToken(s.db.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM tokens WHERE id = ?`, p.tokenID))
-		if err != nil || s.withEnds(ctx, tok) != nil || tok.expired() || s.withUser(ctx, tok) != nil || !tok.may(ScopeRead, n.Topic) || isHidden(ctx, s.db, tok, n) { // cleared for itself, maybe while this waited (#767)
+		if err != nil || tok.IsProxy() || s.withEnds(ctx, tok) != nil || tok.expired() || s.withUser(ctx, tok) != nil || !tok.may(ScopeRead, n.Topic) || isHidden(ctx, s.db, tok, n) { // cleared for itself, maybe while this waited (#767)
 			<-sem
 			continue
 		}

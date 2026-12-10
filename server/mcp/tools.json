@@ -782,7 +782,7 @@
   "name": "end_silence"
  },
  {
-  "description": "Set a topic's icon, its check-in timer, or whether format_check looks at it. With checkin, the topic alerts if nothing arrives for that long (a dead man's switch). \"\" removes the icon or the timer.",
+  "description": "Set a topic's icon, its Android status bar icon, its check-in timer, or whether format_check looks at it. With checkin, the topic alerts if nothing arrives for that long (a dead man's switch). \"\" removes the icon, status icon, or timer.",
   "inputSchema": {
    "properties": {
     "checkin": {
@@ -799,6 +799,10 @@
     },
     "icon": {
      "description": "Image URL, or \"\" to remove",
+     "type": "string"
+    },
+    "status_icon": {
+     "description": "Built-in monochrome Android status bar icon: alert, bell, bolt, calendar, chat, check, code, home, mail, money, server, shield, or \"\" for the default clrd mark",
      "type": "string"
     },
     "topic": {

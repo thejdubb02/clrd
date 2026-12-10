@@ -115,7 +115,7 @@ func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 		return web.Snapshot{}, web.ErrUnauthorized
 	}
 	ctx := r.Context()
-	snap := web.Snapshot{Seq: a.s.CurrentSeq(), Epoch: a.s.Epoch(), Me: tok.Name, MeID: tok.ID} // seq first, so replay cannot skip an event
+	snap := web.Snapshot{Seq: a.s.CurrentSeq(), Epoch: a.s.Epoch(), Me: tok.Name, MeID: tok.ID, ProxyAuth: tok.IsProxy()} // seq first, so replay cannot skip an event
 	// One notification's link (#814): in a topic it may not read, not found too.
 	if q.ID != "" {
 		n, err := a.s.Get(ctx, tok, q.ID)

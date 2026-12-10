@@ -84,9 +84,14 @@ class SyncClient(
     private val flushRetryMs: Long = 30_000,
     private val replayQuietMs: Long = 5_000,
     private val exec: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
+    private val localApi: Api? = null,
 ) {
     enum class Status { CONNECTING, CONNECTED, OFFLINE, BUSY, AUTH_FAILED }
 
+    @Volatile internal var readyLocalApi: Api? = null
+        private set
+    internal fun currentApi() = readyLocalApi ?: api
+    private var streamApi = api
     private var ws: WebSocket? = null
     private var gen = 0 // bumps on every new socket; callbacks from an old one are ignored
     private var attempt = 0
@@ -118,7 +123,7 @@ class SyncClient(
     fun stop() {
         // Set here, not on the thread, so nothing queued after this call can send. The lock waits
         // out a save already past its check, so none lands after a new client has started.
-        synchronized(saveLock) { stopped = true }
+        synchronized(saveLock) { stopped = true; readyLocalApi = null }
         runCatching { exec.execute { gen++; ws?.close(1000, null); ws = null } }
         exec.shutdown()
         sender.shutdown()
@@ -147,7 +152,7 @@ class SyncClient(
                 if (stopped || System.nanoTime() < flushNotBefore) return@execute // a retry is already set for then
                 flushRetry?.cancel(false)
                 try {
-                    flushPending(store, api) { !stopped }
+                    flushPending(store, currentApi()) { !stopped }
                 } catch (e: IOException) {
                     // A rejected token will not fix itself; the next connect reports it as AUTH_FAILED.
                     val wait = maxOf(flushRetryMs, (e as? HttpError)?.retryAfterMs ?: 0)
@@ -158,10 +163,13 @@ class SyncClient(
         }
     }
 
-    private fun connect() {
+    private fun connect(tryLocal: Boolean = true) {
         if (stopped) return
+        readyLocalApi = null
         onStatus(Status.CONNECTING)
-        flushSoon()
+        streamApi = if (tryLocal && localApi?.matchesEpoch(store.epoch()) == true) localApi else api
+        if (stopped) return
+        if (streamApi === api) flushSoon()
         val myGen = ++gen
         replaying = true
         buffer.clear()
@@ -170,7 +178,7 @@ class SyncClient(
         shown.clear()
         replayQuiet = false
         bufferSeq = 0 // or a silent new socket would save the dropped replay's cursor with none of its rows
-        ws = http.newWebSocket(api.wsRequest(store.lastSeq()), object : WebSocketListener() {
+        ws = (if (streamApi === api) http else streamApi.http).newWebSocket(streamApi.wsRequest(store.lastSeq()), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) = onThread(myGen) {
                 // A frame we cannot read must not be skipped: the cursor would move past it. Reconnect and replay.
                 try { handle(text) } catch (e: Exception) { fail(e as? IOException ?: IOException("bad frame", e)) }
@@ -240,6 +248,7 @@ class SyncClient(
                 // belong to another database, which is handled exactly like `reset`.
                 val epoch = o.optString("epoch")
                 val saved = store.epoch()
+                if (streamApi === localApi && epoch != saved) return fail(IOException("local server database changed"))
                 if (epoch.isNotEmpty() && saved.isNotEmpty() && epoch != saved) return reset()
                 if (epoch.isNotEmpty() && saved.isEmpty()) store.saveEpoch(epoch)
                 o.optString("mark_id").takeIf { it.isNotEmpty() }?.let(store::saveMarkId) // absent from a server older than #451
@@ -261,6 +270,10 @@ class SyncClient(
         applyBuffer(quiet = replayQuiet)
         replaying = false
         attempt = 0
+        if (streamApi === localApi) {
+            saved { readyLocalApi = localApi }
+            flushSoon()
+        }
         onStatus(Status.CONNECTED)
     }
 
@@ -288,7 +301,8 @@ class SyncClient(
         ws?.close(1000, null)
         ws = null
         try {
-            val (open, seq, epoch) = api.listOpen()
+            val (open, seq, epoch) = streamApi.listOpen()
+            if (streamApi === localApi && epoch != store.epoch()) return fail(IOException("local server database changed"))
             synchronized(saveLock) {
                 if (stopped) return // a restart while the list was on its way: the new client may have saved newer rows since
                 store.replaceAll(open, seq, epoch)
@@ -304,6 +318,10 @@ class SyncClient(
         ws = null
         gen++
         if (stopped) return
+        if (streamApi === localApi) {
+            connect(tryLocal = false)
+            return
+        }
         if (e is HttpError && e.isAuth) {
             onStatus(Status.AUTH_FAILED) // a bad token will not fix itself; Settings restarts us
             return

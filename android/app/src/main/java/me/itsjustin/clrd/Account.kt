@@ -114,7 +114,23 @@ class Account(private val ctx: Context, val id: Int) {
 
     /** Address and token as one pair, read under the lock [saveServer] writes them under, so a token never meets another address. */
     fun creds() = synchronized(configLock) { serverUrl to token }
-    fun api() = creds().let { (u, t) -> Api(http, u, t) }
+    internal fun publicApi() = creds().let { (u, t) -> Api(http, u, t) }
+    /** The local route once its stream is ready, else a fresh public one, so a certificate pick's new client is used at once (#887). */
+    fun api() = synchronized(configLock) { sync?.readyLocalApi ?: publicApi() }
+
+    internal val localUrl get() = prefs.getString("local_url", "").orEmpty()
+
+    /** A route change preserves the account, its queue and its replay checkpoint. Call on [App.io]. */
+    internal fun saveLocalUrl(url: String) {
+        val old = synchronized(configLock) {
+            if (removed || !configured || url == localUrl) return
+            prefs.edit().putString("local_url", url).apply()
+            sync
+        }
+        old?.stop()
+        synchronized(configLock) { if (sync === old) sync = null }
+        SyncService.start(ctx)
+    }
 
     /** The Send box's send in flight, kept here so a rotation does not forget it (#523), and one per server (#78). */
     val sender by lazy { Sender { app.io.execute(it) } }
@@ -272,6 +288,9 @@ class Account(private val ctx: Context, val id: Int) {
     /** topic_previews (#107): a topic's own preview choice, over [linkPreviews]. */
     val topicPreviews by lazy { MutableStateFlow(onOff(prefs.getString("topic_previews", null)?.let { runCatching { JSONObject(it) }.getOrNull() })) }
 
+    /** topic_status_icons (#1056): a topic's built-in monochrome Android status bar icon name. */
+    val topicStatusIcons by lazy { MutableStateFlow(StatusIcons.parse(prefs.getString("topic_status_icons", null)?.let { runCatching { JSONObject(it) }.getOrNull() })) }
+
     /** The four display switches by their server names, each with its out-of-the-box value. */
     private val display get() = mapOf("render_formatting" to (formatting to true), "autolink" to (autolink to true), "favicons" to (favicons to true), "link_previews" to (linkPreviews to false))
 
@@ -295,6 +314,35 @@ class Account(private val ctx: Context, val id: Int) {
         val (flow, default) = display.getValue(key)
         fun set(v: Boolean) { if (flow.value != v) { flow.value = v; if (key == "render_formatting") RoomStore(app, this).reconcile() } }
         return putSettings(api, JSONObject().put(key, on).toString(), { set(on) }, { prefs.edit().putBoolean(key, on).apply() }) { set(prefs.getBoolean(key, default)) }
+    }
+
+    /** Sets [topic]'s monochrome status bar icon on the server (#1056), updating the shade at once. Null on success, else why not. Call on [App.io]. */
+    fun saveTopicStatusIcon(topic: String, icon: String, api: Api = api()): String? {
+        val pick = StatusIcons.known(icon)
+        fun nextMap(cur: Map<String, String>) = if (pick.isEmpty()) cur - topic else cur + (topic to pick)
+        fun savedMap() = StatusIcons.parse(prefs.getString("topic_status_icons", null)?.let { runCatching { JSONObject(it) }.getOrNull() })
+        return try {
+            val rev = synchronized(configLock) {
+                topicStatusIcons.value = nextMap(topicStatusIcons.value)
+                settingsRev.value
+            }
+            RoomStore(app, this).refreshTopics(setOf(topic))
+            api.put("/api/v1/topics/${android.net.Uri.encode(topic)}", JSONObject().put("status_icon", pick).toString())
+            synchronized(configLock) {
+                if (settingsRev.value == rev) {
+                    val m = nextMap(savedMap())
+                    val o = JSONObject().apply { m.forEach { (k, v) -> put(k, v) } }
+                    prefs.edit().putString("topic_status_icons", o.toString()).apply()
+                    topicStatusIcons.value = m
+                }
+                settingsRev.value++
+            }
+            null
+        } catch (e: Exception) {
+            synchronized(configLock) { topicStatusIcons.value = savedMap() }
+            RoomStore(app, this).refreshTopics(setOf(topic))
+            (e as? HttpError)?.message ?: app.getString(R.string.sound_no_connection)
+        }
     }
 
     /** Shows [body] at once and PUTs it; null when the server took it or this token may not change it ([swipesLocked]), else why not. */
@@ -380,6 +428,15 @@ class Account(private val ctx: Context, val id: Int) {
             prefs.edit().apply { if (t == null) remove("topic_previews") else putString("topic_previews", t.toString()) }.apply()
             topicPreviews.value = onOff(t)
         }
+        if (o.has("topic_status_icons")) {
+            val t = o.optJSONObject("topic_status_icons")
+            val prev = topicStatusIcons.value
+            val next = StatusIcons.parse(t)
+            val changed = (prev.keys + next.keys).filterTo(HashSet()) { prev[it] != next[it] }
+            prefs.edit().apply { if (t == null) remove("topic_status_icons") else putString("topic_status_icons", t.toString()) }.apply()
+            topicStatusIcons.value = next
+            if (changed.isNotEmpty()) app.io.execute { RoomStore(app, this).refreshTopics(changed) }
+        }
         // Every settings message is the whole view, so no subscriptions object means a server without them (#617).
         val sub = o.optJSONObject("subscriptions")
         prefs.edit().apply { if (sub == null) remove("subs") else putString("subs", sub.toString()) }.apply()
@@ -412,7 +469,7 @@ class Account(private val ctx: Context, val id: Int) {
             // Old server's rows, cursor and queue must not reach the new one. Blanking the token
             // and bumping configGen fence the old client (RoomStore.ifMine) and keeps the service from starting
             // one; a crash before the final save leaves the app unconfigured, never mixed.
-            synchronized(configLock) { configGen++; prefs.edit().putInt(CONFIG_GEN, configGen).apply(); token = "" }
+            synchronized(configLock) { configGen++; prefs.edit().putInt(CONFIG_GEN, configGen).remove("local_url").apply(); token = "" }
             drafts.clear() // the old server's typed answers, keyed by its ids (#860)
             val old = sync
             sync = null
@@ -421,7 +478,7 @@ class Account(private val ctx: Context, val id: Int) {
                 db.dao().forget()
                 epoch = ""
                 // The old server's snooze times are not the new one's; defaults until its settings message arrives.
-                prefs.edit().remove("snooze").remove("sound_pending").remove("keep").remove("mark_id").remove("swipes").remove("subs").remove("favicons").remove("render_formatting").remove("autolink").remove("link_previews").remove("topic_previews").apply() // a choice the old server refused is not the new one's
+                prefs.edit().remove("snooze").remove("sound_pending").remove("keep").remove("mark_id").remove("swipes").remove("subs").remove("favicons").remove("render_formatting").remove("autolink").remove("link_previews").remove("topic_previews").remove("topic_status_icons").apply() // a choice the old server refused is not the new one's
                 snooze.value = Snooze()
                 swipes.value = Swipes()
                 favicons.value = true
@@ -429,6 +486,7 @@ class Account(private val ctx: Context, val id: Int) {
                 autolink.value = true
                 linkPreviews.value = false
                 topicPreviews.value = emptyMap()
+                topicStatusIcons.value = emptyMap()
                 swipesLocked.value = false // another token may change them
                 markId.value = ""
                 subs.value = null // the new token's own set arrives with its settings message
