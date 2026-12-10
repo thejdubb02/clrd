@@ -1043,6 +1043,7 @@ func (s *Server) routesSetup() {
 	s.api("PUT /api/v1/topics/{topic}", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
 		var in struct {
 			Icon        *string `json:"icon"`
+			StatusIcon  *string `json:"status_icon"` // built-in monochrome Android status bar icon (#1056), "" for default
 			Checkin     *string `json:"checkin"`
 			FormatCheck *bool   `json:"format_check"` // false turns the format check off for the topic (#320)
 			// DeviceActions lets publishers add http and broadcast actions (#401). Admin only.
@@ -1051,8 +1052,8 @@ func (s *Server) routesSetup() {
 		if err := decodeJSON(r, &in); err != nil {
 			return err
 		}
-		if in.Icon == nil && in.Checkin == nil && in.FormatCheck == nil && in.DeviceActions == nil { // a missing key must not wipe anything
-			return errf(400, "bad_request", `body needs "icon" (a URL, or "" to remove it), "checkin" (like "25h", or "" for off), "format_check" or "device_actions" (true or false)`)
+		if in.Icon == nil && in.StatusIcon == nil && in.Checkin == nil && in.FormatCheck == nil && in.DeviceActions == nil { // a missing key must not wipe anything
+			return errf(400, "bad_request", `body needs "icon" (a URL, or "" to remove it), "status_icon" (a built-in name, or "" for default), "checkin" (like "25h", or "" for off), "format_check" or "device_actions" (true or false)`)
 		}
 		topic, out := r.PathValue("topic"), map[string]any{"topic": r.PathValue("topic")}
 		if in.DeviceActions != nil { // checked first, so a publisher's mixed body changes nothing
@@ -1062,6 +1063,11 @@ func (s *Server) routesSetup() {
 		}
 		if in.Icon != nil { // checked before the timer changes, so a bad icon changes nothing
 			if err := checkImageURL("icon", *in.Icon); err != nil {
+				return err
+			}
+		}
+		if in.StatusIcon != nil { // checked before other fields change, so a bad status_icon changes nothing
+			if err := checkStatusIcon(*in.StatusIcon); err != nil {
 				return err
 			}
 		}
@@ -1084,6 +1090,12 @@ func (s *Server) routesSetup() {
 				return err
 			}
 			out["icon"] = *in.Icon
+		}
+		if in.StatusIcon != nil {
+			if err := s.SetTopicStatusIcon(r.Context(), tok, topic, *in.StatusIcon); err != nil {
+				return err
+			}
+			out["status_icon"] = *in.StatusIcon
 		}
 		if in.FormatCheck != nil {
 			if err := s.SetFormatIgnore(r.Context(), tok, topic, "", "", !*in.FormatCheck); err != nil {

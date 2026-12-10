@@ -113,6 +113,7 @@ BEGIN
   DELETE FROM settings WHERE key = 'appearance:d:' || OLD.id;
 END;
 CREATE TABLE IF NOT EXISTS topics (topic TEXT PRIMARY KEY, icon TEXT NOT NULL DEFAULT '',
+	status_icon TEXT NOT NULL DEFAULT '',
 	checkin_ms INTEGER, checkin_at INTEGER, checkin_late INTEGER NOT NULL DEFAULT 0, device_actions INTEGER NOT NULL DEFAULT 0, approvals INTEGER NOT NULL DEFAULT 0);
 -- Format check findings a user dismissed, by topic, rule and sending token ("" for every one); rule "" turns the check off for the topic (#320).
 CREATE TABLE IF NOT EXISTS format_ignore (topic TEXT NOT NULL, rule TEXT NOT NULL, sender TEXT NOT NULL, PRIMARY KEY (topic, rule, sender));
@@ -452,7 +453,7 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("expires index: %w", err)
 	}
-	for _, col := range []string{"checkin_ms INTEGER", "checkin_at INTEGER", "checkin_late INTEGER NOT NULL DEFAULT 0", "device_actions INTEGER NOT NULL DEFAULT 0"} {
+	for _, col := range []string{"status_icon TEXT NOT NULL DEFAULT ''", "checkin_ms INTEGER", "checkin_at INTEGER", "checkin_late INTEGER NOT NULL DEFAULT 0", "device_actions INTEGER NOT NULL DEFAULT 0"} {
 		if err := addColumn(db, `ALTER TABLE topics ADD COLUMN `+col, "add topics "+col); err != nil {
 			db.Close()
 			return nil, err
@@ -1932,9 +1933,10 @@ func (s *Server) Get(ctx context.Context, tok *Token, id string) (*Notification,
 
 // TopicCount is a topic with how many of its notifications are open.
 type TopicCount struct {
-	Topic string `json:"topic"`
-	Open  int    `json:"open"`
-	Icon  string `json:"icon"`
+	Topic      string `json:"topic"`
+	Open       int    `json:"open"`
+	Icon       string `json:"icon"`
+	StatusIcon string `json:"status_icon,omitempty"`
 	// DeviceActions: http and broadcast actions may be published here (#401).
 	DeviceActions bool `json:"device_actions,omitempty"`
 	// Approvals: a message here has waited for an answer (#623).
@@ -1954,9 +1956,9 @@ func (s *Server) Topics(ctx context.Context, tok *Token) ([]TopicCount, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT topic, SUM(open), MAX(icon), MAX(da), MAX(ap), MAX(at) FROM (
-		SELECT topic, state IN ('active', 'acknowledged', 'snoozed') AND `+notHidden+` AS open, '' AS icon, 0 AS da, 0 AS ap, created_at AS at FROM notifications
-		UNION ALL SELECT topic, 0, icon, device_actions, approvals, NULL FROM topics) GROUP BY topic ORDER BY topic`, tok.ID)
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, SUM(open), MAX(icon), MAX(si), MAX(da), MAX(ap), MAX(at) FROM (
+		SELECT topic, state IN ('active', 'acknowledged', 'snoozed') AND `+notHidden+` AS open, '' AS icon, '' AS si, 0 AS da, 0 AS ap, created_at AS at FROM notifications
+		UNION ALL SELECT topic, 0, icon, status_icon, device_actions, approvals, NULL FROM topics) GROUP BY topic ORDER BY topic`, tok.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -1965,7 +1967,7 @@ func (s *Server) Topics(ctx context.Context, tok *Token) ([]TopicCount, error) {
 	for rows.Next() {
 		var t TopicCount
 		var at sql.NullInt64
-		if err := rows.Scan(&t.Topic, &t.Open, &t.Icon, &t.DeviceActions, &t.Approvals, &at); err != nil {
+		if err := rows.Scan(&t.Topic, &t.Open, &t.Icon, &t.StatusIcon, &t.DeviceActions, &t.Approvals, &at); err != nil {
 			return nil, err
 		}
 		if at.Valid {
@@ -2023,8 +2025,8 @@ func (s *Server) SetTopicIcon(ctx context.Context, tok *Token, topic, icon strin
 	if err := checkImageURL("icon", icon); err != nil {
 		return err
 	}
-	if icon == "" { // keep the row while it holds a check-in or the device actions switch
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0`, topic); err != nil {
+	if icon == "" { // keep the row while it holds a status icon, check-in or the device actions switch
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND status_icon = '' AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0`, topic); err != nil {
 			return err
 		}
 		_, err := s.db.ExecContext(ctx, `UPDATE topics SET icon = '' WHERE topic = ?`, topic)
@@ -2033,6 +2035,65 @@ func (s *Server) SetTopicIcon(ctx context.Context, tok *Token, topic, icon strin
 	_, err := s.db.ExecContext(ctx, `INSERT INTO topics (topic, icon) VALUES (?, ?)
 		ON CONFLICT(topic) DO UPDATE SET icon = excluded.icon`, topic, icon)
 	return err
+}
+
+// statusIconNames are the built-in monochrome Android status bar icons (#1056).
+// "" means the default clrd mark.
+var statusIconNames = []string{"alert", "bell", "bolt", "calendar", "chat", "check", "code", "home", "mail", "money", "server", "shield"}
+
+func checkStatusIcon(name string) error {
+	if name == "" || slices.Contains(statusIconNames, name) {
+		return nil
+	}
+	return errf(400, "bad_request", `unknown status_icon %q, use "" for default or one of: %s`, name, strings.Join(statusIconNames, ", "))
+}
+
+// SetTopicStatusIcon sets the monochrome Android status bar icon for topic
+// (#1056). "" returns to the default clrd mark. Connected clients learn of the
+// change through the settings stream message.
+func (s *Server) SetTopicStatusIcon(ctx context.Context, tok *Token, topic, icon string) error {
+	if err := validTopic(topic); err != nil {
+		return err
+	}
+	if err := tok.need(ScopePublish, topic); err != nil {
+		return err
+	}
+	if err := checkStatusIcon(icon); err != nil {
+		return err
+	}
+	if icon == "" {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND icon = '' AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0`, topic); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE topics SET status_icon = '' WHERE topic = ?`, topic); err != nil {
+			return err
+		}
+	} else if _, err := s.db.ExecContext(ctx, `INSERT INTO topics (topic, status_icon) VALUES (?, ?)
+		ON CONFLICT(topic) DO UPDATE SET status_icon = excluded.status_icon`, topic, icon); err != nil {
+		return err
+	}
+	s.settingsChanged.fire()
+	return nil
+}
+
+// topicStatusIcons returns the non-empty per-topic status bar icons tok may read.
+func (s *Server) topicStatusIcons(ctx context.Context, tok *Token) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, status_icon FROM topics WHERE status_icon != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var topic, icon string
+		if err := rows.Scan(&topic, &icon); err != nil {
+			return nil, err
+		}
+		if tok.may(ScopeRead, topic) {
+			out[topic] = icon
+		}
+	}
+	return out, rows.Err()
 }
 
 // checkinID is the external_id of clrd's own missed check-in alert.
