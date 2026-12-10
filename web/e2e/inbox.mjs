@@ -2676,6 +2676,88 @@ try {
       console.log('ok: under a sub-path the inbox and sign-in code requests stay inside it and a setting saves');
     } finally { srv2?.kill(); }
   }
+
+  // Live refreshes keep localized timestamps, and a permalink keeps its
+  // card visible as the notification moves to another view.
+  {
+    const p = await page.context().newPage();
+    let socket;
+    await p.routeWebSocket('**/api/v1/ws?*', ws => { socket = ws; });
+    await p.goto(base + '/app/settings');
+    const time = p.locator('[data-live=linked] time').first();
+    const localized = await time.getAttribute('title');
+    await time.evaluate(el => { el.title = 'Awaiting refresh'; });
+    socket.send(JSON.stringify({ type: 'devices' }));
+    await until(p, () => document.querySelector('[data-live=linked] time')?.title !== 'Awaiting refresh');
+    assert.equal(await time.getAttribute('title'), localized, 'the live update replaced localized time with UTC text');
+
+    const n = await api(phone, '/api/v1/notifications', { topic: 'permalink', message: 'live card' });
+    await p.goto(base + '/app/n/' + n.id);
+    const c = p.locator('article[data-id]');
+    await c.evaluate(el => {
+      window.leftPermalink = false;
+      new MutationObserver(() => {
+        if (el.classList.contains('is-leaving')) window.leftPermalink = true;
+      }).observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+    const snoozed = await api(phone, '/api/v1/notifications/' + n.id + '/snooze', { for: '1h' });
+    socket.send(JSON.stringify({ type: 'state', seq: snoozed.seq, notification: snoozed }));
+    await p.locator('article[data-state=snoozed]').waitFor();
+    assert.equal(await p.evaluate(() => window.leftPermalink), false, 'the permalink card left before coming back snoozed');
+    assert.match(await p.locator('[data-back]').getAttribute('href'), /^\/app\/snoozed\?/);
+
+    // Two switches can save at once. The first reply must not unload the
+    // second request, and the completed group reloads only once.
+    await api(phone, '/api/v1/notifications', { topic: 'subscription-test', message: 'topic switch' });
+    await p.goto(base + '/app/settings');
+    let releaseSecond, bothRequested;
+    const second = new Promise(resolve => { releaseSecond = resolve; });
+    const both = new Promise(resolve => { bothRequested = resolve; });
+    let requests = 0;
+    await p.route('**/api/v1/subscriptions', async route => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      if (++requests === 1) await both;
+      else { bothRequested(); await second; }
+      await route.fulfill({ json: {} });
+    });
+    let navigated = false;
+    p.on('framenavigated', () => { navigated = true; });
+    await p.locator('[data-sub="permalink"] [name=on]').click();
+    await p.locator('[data-sub="subscription-test"] [name=on]').click();
+    await both;
+    await p.waitForTimeout(500); // the first reply has arrived, the second is held
+    const early = navigated;
+    const done = early ? Promise.resolve() : p.waitForEvent('framenavigated', { timeout: 3000 });
+    releaseSecond();
+    await done;
+    assert.equal(requests, 2);
+    assert.equal(early, false, 'first subscription save reloaded while the second was outstanding');
+
+    const a = await api(phone, '/api/v1/notifications', { topic: 'overlap', message: 'First overlap' });
+    await api(phone, '/api/v1/notifications', { topic: 'overlap', message: 'Second overlap' });
+    await p.evaluate(() => localStorage.setItem('clrd.stack', '1'));
+    await p.goto(base + '/app');
+    let finishClear, bothClears;
+    const finish = new Promise(resolve => { finishClear = resolve; });
+    const started = new Promise(resolve => { bothClears = resolve; });
+    let clears = 0;
+    await p.route('**/api/v1/notifications/clear', async route => {
+      if (++clears === 1) await started;
+      else { bothClears(); await finish; }
+      await route.fulfill({ status: 403, json: {} });
+    });
+    await p.locator('[data-stack="overlap"] [data-act=clear-stack]').click();
+    await p.locator('[data-act=clear-all]').click();
+    await p.locator('[data-toast]').filter({ hasText: 'The server refused that' }).waitFor();
+    const remote = await api(phone, '/api/v1/notifications/' + a.id + '/dismiss');
+    socket.send(JSON.stringify({ type: 'state', seq: remote.seq, notification: remote }));
+    await p.waitForTimeout(500);
+    const waiting = await p.locator(`[data-id="${a.id}"]`).count();
+    finishClear();
+    assert.equal(waiting, 1, 'the first clear released an ID still held by the second');
+    await p.evaluate(() => localStorage.removeItem('clrd.stack'));
+    await p.close();
+  }
 } finally {
   await browser?.close();
   server.kill();

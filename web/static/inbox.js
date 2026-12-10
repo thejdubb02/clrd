@@ -17,6 +17,7 @@
     workers?.register(B + '/static/inbox-worker.js', { scope: B + '/app' }).catch(() => {});
   }
 
+  const permalink = /\/app\/n\/[^/]+$/.test(location.pathname);
   const show = { inbox: ['active', 'acknowledged'], snoozed: ['snoozed'], cleared: ['dismissed', 'resolved'] }[shell.dataset.view] || [];
   const $ = s => document.querySelector(s);
   const list = $('[data-list]'), empty = $('main [data-empty]'), clearAll = $('[data-act=clear-all]');
@@ -115,7 +116,7 @@
   const stackTpl = $('[data-stack-tpl]'), unfolded = new Set();
   // The ids of a Clear all waiting for its reply. Until it comes, live events
   // and refreshes leave the screen alone, so the stacks fade as one (#387).
-  const clearing = new Set();
+  const clearing = new Map();
   let stacking = false;
   try { stacking = localStorage.getItem('clrd.stack') === '1'; } catch {}
   const stackOn = () => stacking && !new URLSearchParams(location.search).has('topic');
@@ -587,7 +588,7 @@
       if (r.status === 401) return location.reload(); // signed out: show the sign-in page
       // One notification's page: 404 means it was deleted (pruned, no event) or
       // its topic is no longer ours. Show the server's gone page; no retry (#826).
-      if (r.status === 404 && /\/app\/n\/[^/]+$/.test(location.pathname)) return cards().length && location.reload();
+      if (r.status === 404 && permalink) return cards().length && location.reload();
       if (!r.ok) throw r.status;
       const html = await r.text();
       if (mine !== gen) return;
@@ -606,7 +607,11 @@
     document.title = doc.title; // the open count in the tab
     document.querySelectorAll('[data-live]').forEach(cur => {
       const next = doc.querySelector(`[data-live="${cur.dataset.live}"]`);
-      if (next && !cur.contains(document.activeElement) && !next.isEqualNode(cur)) cur.replaceWith(document.adoptNode(next)); // same colors: no reload flash
+      if (!next || cur.contains(document.activeElement)) return;
+      localize(next);
+      const status = next.querySelector('[data-tidy-status]');
+      if (status) status.textContent = cur.querySelector('[data-tidy-status]')?.textContent || '';
+      if (!next.isEqualNode(cur)) cur.replaceWith(document.adoptNode(next)); // same colors: no reload flash
     });
     const nextList = doc.querySelector('[data-list]');
     if (!list || !nextList) return tidy();
@@ -666,7 +671,7 @@
     if (m.seq > seq) seq = m.seq;
     const c = card(n.id);
     if (c && m.seq <= Number(c.dataset.seq)) return;
-    if (c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
+    if (!permalink && c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
     refresh();
   }
 
@@ -915,6 +920,7 @@
     say(await subsWhy(r));
   });
   const subsForm = $('[data-subs-form]');
+  let subsSaves = 0, subsReload = false;
   if (subsForm) {
     $('[data-subs-save]').hidden = true; // each switch saves as it changes
     subsForm.addEventListener('change', async e => {
@@ -923,11 +929,15 @@
       if (c.name === 'on' && !c.checked && 'approvals' in c.dataset && !approvalsOff(c.value)) { c.checked = true; return; }
       const body = c.name === 'new_topics' ? { new_topics: c.checked } : { topics: { [c.value]: c.checked } };
       c.disabled = true;
+      subsSaves++;
       const r = await subsPut(body);
-      if (r && r.ok) return location.reload();
-      c.disabled = false;
-      c.checked = !c.checked;
-      $('[data-subs-hint]').textContent = await subsWhy(r);
+      if (r?.ok || r?.status === 401) subsReload = true;
+      else {
+        c.disabled = false;
+        c.checked = !c.checked;
+        $('[data-subs-hint]').textContent = await subsWhy(r);
+      }
+      if (--subsSaves === 0 && subsReload) location.reload();
     });
     $('[data-subs-q]')?.addEventListener('input', e => {
       const q = e.target.value.trim().toLowerCase();
@@ -1329,18 +1339,27 @@
       // server would also clear that topic's snoozed notifications.
       const s = act === 'clear-stack' && b.closest('[data-stack]');
       const ids = cards().filter(c => !s || c.dataset.topic === s.dataset.stack).map(c => c.dataset.id);
+      const stacks = s ? [s] : [...list.querySelectorAll('[data-stack]')];
       const unlock = lockCardAction(b); // one tap, one clear
-      ids.forEach(id => clearing.add(id)); // two clears at once share it
+      ids.forEach(id => clearing.set(id, (clearing.get(id) || 0) + 1));
       const r = ids.length && await post('/api/v1/notifications/clear', { ids, via: 'web_bulk' });
       unlock();
-      const done = () => ids.forEach(id => clearing.delete(id));
-      if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id)); return; } // they never left, so nothing slides in (#656)
+      const done = () => ids.forEach(id => {
+        const remaining = clearing.get(id) - 1;
+        if (remaining) clearing.set(id, remaining); else clearing.delete(id);
+      });
+      if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id) || clearing.has(id)); return; } // they never left, so nothing slides in (#656)
       const n = (await r.json().catch(() => ({}))).cleared;
       if (!s && b === document.activeElement) $('#main').focus();
       // Clear all takes every stack with it, so none shrinks card by card.
       // Each one goes a little after the one above it (SPEC 10.1).
       const order = nav(), lag = el => Math.min(Math.max(order.indexOf(el), 0), 8) * 40;
-      for (const st of s ? [s] : list.querySelectorAll('[data-stack]')) { unfolded.delete(st.dataset.stack); leave(st, 'Cleared', lag(st)); }
+      const untouched = new Set(cards().filter(c => !ids.includes(c.dataset.id)).map(c => c.dataset.topic));
+      for (const st of stacks) {
+        if (!st.isConnected || untouched.has(st.dataset.stack)) continue;
+        unfolded.delete(st.dataset.stack);
+        leave(st, 'Cleared', lag(st));
+      }
       ids.forEach(id => leave(card(id), 'Cleared', lag(card(id))));
       done();
       // Undo only when we know every id was ours to clear; otherwise it could
@@ -1616,7 +1635,10 @@
         tries = 0; if (m.seq > seq) seq = m.seq; live(true); ready = true;
         syncAlerts();
       }
-      else if (m.type === 'reset') reset();
+      else if (m.type === 'reset') {
+        if (subsSaves) subsReload = true; // the first saved switch must not abort another PUT
+        else reset();
+      }
       else if (m.type === 'devices') refresh(); // a device connected, caught up or dropped: redraw the dots (#295)
       else if (m.type === 'settings') {
         // Settings changed on another device: the cards and the forms are stale.
@@ -1647,7 +1669,7 @@
         // A card that comes in live while this tab is in front slides in (SPEC 10.1).
         // Its old copy may still be leaving (a snooze that ended at once), or
         // be about to with a Clear all's reply: that one does not count (#611, #656).
-        if (ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
+        if (!permalink && ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
           && show.includes(m.notification.state) && (clearing.has(m.notification.id) || !cards().some(c => c.dataset.id === m.notification.id))) arrived.push(m.notification.id);
         onEvent(m);
       }
