@@ -924,8 +924,13 @@
   const ttab = $('[data-topic-table]'), tstatus = $('[data-topic-status]');
   const settingsPut = body => fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
   const firstPick = sel => { sel.value = [...sel.options].find(o => o.defaultSelected).value; };
-  // A save reloads the page; the status it names says Saved once it is back.
-  const saved = status => { store('clrd-saved', status.getAttributeNames().find(a => a.startsWith('data-'))); location.reload(); };
+  // A save reloads the page on the saved setting (not the group a search or an
+  // old hash would open); the status it names says Saved once it is back.
+  const saved = status => {
+    store('clrd-saved', status.getAttributeNames().find(a => a.startsWith('data-')));
+    history.replaceState(null, '', '#' + status.closest('[data-setting]').id);
+    location.reload();
+  };
   try {
     const k = sessionStorage.getItem('clrd-saved');
     store('clrd-saved', null);
