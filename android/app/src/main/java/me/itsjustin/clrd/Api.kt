@@ -34,6 +34,21 @@ data class OpenList(val rows: List<Notif>, val seq: Long, val epoch: String)
 class Api(internal val http: OkHttpClient, baseUrl: String, private val token: String) {
     val base = baseUrl.trimEnd('/')
 
+    /** The address was explicitly saved by the user. Never follow it to another address or downgrade TLS. */
+    internal fun local(address: String) = Api(
+        http.newBuilder().followRedirects(false).followSslRedirects(false).build(),
+        address, token,
+    )
+
+    /** Prove reachability and database identity before opening the local stream. */
+    internal fun matchesEpoch(epoch: String): Boolean {
+        if (epoch.isEmpty()) return false
+        val probe = Api(http.newBuilder().callTimeout(2, java.util.concurrent.TimeUnit.SECONDS).build(), base, token)
+        return runCatching {
+            JSONObject(probe.get("/api/v1/notifications?state=open&limit=1")).optString("epoch") == epoch
+        }.getOrDefault(false)
+    }
+
     fun post(path: String, body: String = "{}"): String =
         call(req(path).post(body.toRequestBody(JSON)))
 

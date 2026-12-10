@@ -114,7 +114,23 @@ class Account(private val ctx: Context, val id: Int) {
 
     /** Address and token as one pair, read under the lock [saveServer] writes them under, so a token never meets another address. */
     fun creds() = synchronized(configLock) { serverUrl to token }
-    fun api() = creds().let { (u, t) -> Api(http, u, t) }
+    internal fun publicApi() = creds().let { (u, t) -> Api(http, u, t) }
+    /** The local route once its stream is ready, else a fresh public one, so a certificate pick's new client is used at once (#887). */
+    fun api() = synchronized(configLock) { sync?.readyLocalApi ?: publicApi() }
+
+    internal val localUrl get() = prefs.getString("local_url", "").orEmpty()
+
+    /** A route change preserves the account, its queue and its replay checkpoint. Call on [App.io]. */
+    internal fun saveLocalUrl(url: String) {
+        val old = synchronized(configLock) {
+            if (removed || !configured || url == localUrl) return
+            prefs.edit().putString("local_url", url).apply()
+            sync
+        }
+        old?.stop()
+        synchronized(configLock) { if (sync === old) sync = null }
+        SyncService.start(ctx)
+    }
 
     /** The Send box's send in flight, kept here so a rotation does not forget it (#523), and one per server (#78). */
     val sender by lazy { Sender { app.io.execute(it) } }
@@ -453,7 +469,7 @@ class Account(private val ctx: Context, val id: Int) {
             // Old server's rows, cursor and queue must not reach the new one. Blanking the token
             // and bumping configGen fence the old client (RoomStore.ifMine) and keeps the service from starting
             // one; a crash before the final save leaves the app unconfigured, never mixed.
-            synchronized(configLock) { configGen++; prefs.edit().putInt(CONFIG_GEN, configGen).apply(); token = "" }
+            synchronized(configLock) { configGen++; prefs.edit().putInt(CONFIG_GEN, configGen).remove("local_url").apply(); token = "" }
             drafts.clear() // the old server's typed answers, keyed by its ids (#860)
             val old = sync
             sync = null

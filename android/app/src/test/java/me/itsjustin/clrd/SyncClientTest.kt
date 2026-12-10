@@ -118,6 +118,77 @@ class SyncClientTest {
             .also { it.start() }
     }
 
+    @Test fun switchesAddressesWithoutLosingTheReplayCursor() {
+        MockWebServer().use { local ->
+            local.start()
+            store.saveEpoch("same")
+            store.apply(listOf(notif("first", "active", 4)), 4)
+            val localBase = local.url("/").toString()
+            local.enqueue(MockResponse().setBody("""{"epoch":"same"}"""))
+            local.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send(ev(5, "second", "active"))
+                    webSocket.send("""{"type":"ready","epoch":"same","seq":5}""")
+                }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
+            }))
+            onConnect = { _, ws ->
+                ws.send(ev(6, "third", "active"))
+                ws.send("""{"type":"ready","epoch":"same","seq":6}""")
+            }
+            val api = Api(http, server.url("/").toString(), "tok")
+            client = SyncClient(http, api, store, localApi = api.local(localBase)).also { it.start() }
+            try {
+                await { client!!.currentApi().base == localBase.trimEnd('/') }
+                val probe = local.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)!!
+                assertEquals("/api/v1/notifications?state=open&limit=1", probe.bare)
+                val stream = local.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)!!
+                assertEquals("4", stream.requestUrl!!.queryParameter("since"))
+                assertEquals("Bearer tok", stream.getHeader("Authorization"))
+                local.enqueue(MockResponse().setResponseCode(404))
+                client!!.kick(force = true)
+                await { store.lastSeq() == 6L }
+                assertEquals(listOf("5"), wsSince)
+                assertEquals(setOf("first", "second", "third"), store.rows.keys)
+                assertEquals(listOf("first", "second", "third"), store.applies.flatten().map { it.id })
+                assertEquals(api.base, client!!.currentApi().base)
+            } finally {
+                client?.stop()
+            }
+        }
+    }
+
+    @Test fun fallsBackWhenLocalWebSocketFailsAfterProbe() {
+        MockWebServer().use { local ->
+            local.start()
+            store.saveEpoch("same")
+            store.apply(emptyList(), 4)
+            local.enqueue(MockResponse().setBody("""{"epoch":"same"}"""))
+            local.enqueue(MockResponse().setResponseCode(403))
+            onConnect = { _, ws -> ws.send("""{"type":"ready","epoch":"same","seq":4}""") }
+            val api = Api(http, server.url("/").toString(), "tok")
+            client = SyncClient(http, api, store, onStatus = { statuses += it }, localApi = api.local(local.url("/").toString())).also { it.start() }
+            await { SyncClient.Status.CONNECTED in statuses }
+            assertEquals(listOf("4"), wsSince)
+            assertTrue(SyncClient.Status.AUTH_FAILED !in statuses)
+            assertEquals(api.base, client!!.currentApi().base)
+        }
+    }
+
+    @Test fun localProbeRejectsDifferentDatabaseAndRedirects() {
+        MockWebServer().use { local ->
+            local.start()
+            val api = Api(http, server.url("/").toString(), "tok").local(local.url("/").toString())
+            local.enqueue(MockResponse().setBody("""{"epoch":"other"}"""))
+            local.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/redirect")))
+            assertTrue(!api.matchesEpoch("expected"))
+            assertTrue(!api.matchesEpoch("expected"))
+            assertEquals(0, server.requestCount)
+            assertTrue(!api.matchesEpoch(""))
+            assertEquals(2, local.requestCount)
+        }
+    }
+
     @Test fun aMarkFoldedIntoTheReplayKeepsItsSeq() { // so the answer to our own ack, sent before the mark, cannot drop it
         val mark = """"marks":[{"by":"stew","mark":"seen"}],"seq":7}"""
         onConnect = { n, ws ->

@@ -30,20 +30,21 @@ class SyncService : Service() {
         // Called again on every app launch: an already running sync keeps its real status, not "Connecting".
         all.forEach { if (it.sync == null) it.status.value = SyncClient.Status.CONNECTING }
         foreground()
-        // One connection per server (#78). Store and credentials are read together, so a Settings switch cannot
-        // pair one server's store with another's API.
-        val ready = all.mapNotNull { a -> synchronized(a.configLock) { if (a.configured) Triple(a, RoomStore(app, a), a.api()) else null } }
-        if (ready.isEmpty()) {
+        if (all.none { it.configured }) {
             stopSelf()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RESTART) all.forEach { a -> a.sync?.stop()?.also { a.sync = null } }
-        for ((a, store, api) in ready) synchronized(a.configLock) { // a server removed meanwhile gets no client
-            if (a.sync != null || a.removed) return@synchronized
+        // Read the store, credentials and optional local route together for each account.
+        for (a in all) synchronized(a.configLock) {
+            if (a.sync != null || a.removed || !a.configured) return@synchronized
+            val store = RoomStore(app, a)
+            val api = a.publicApi()
+            val local = localServerAddress(a.localUrl)?.takeIf { it.isNotEmpty() }?.let(api::local)
             app.io.execute { store.reconcile() } // the tray is empty after a reboot; refill it quietly
             // The API's own client: a certificate pick between two reads must not split them (#887).
             val gen = a.configGen // a client stopped by a sign-out or new sign-in has no say after it (#1007)
-            a.sync = SyncClient(api.http, api, store, onStatus = { status(a, it, gen) }, onSettings = store::settings, onDevices = { app.devicesChanged.value++ }).also { it.start() }
+            a.sync = SyncClient(api.http, api, store, onStatus = { status(a, it, gen) }, onSettings = store::settings, onDevices = { app.devicesChanged.value++ }, localApi = local).also { it.start() }
         }
         if (netCallback == null) {
             netCallback = object : ConnectivityManager.NetworkCallback() {
@@ -51,6 +52,12 @@ class SyncService : Service() {
                     val moved = lastNet != null && lastNet != network // the socket may still sit on the old network
                     lastNet = network
                     app.accounts.forEach { it.sync?.kick(force = moved) }
+                }
+
+                override fun onLost(network: Network) {
+                    if (lastNet != network) return
+                    // Retire the local route even while Android has no replacement default network.
+                    app.accounts.forEach { if (it.localUrl.isNotEmpty()) it.sync?.kick(force = true) }
                 }
             }.also { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(it) }
         }

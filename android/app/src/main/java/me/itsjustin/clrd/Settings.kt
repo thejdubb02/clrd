@@ -20,7 +20,7 @@ internal val SETTINGS = listOf(
     Setting(R.string.section_inbox, "drop-cleared", R.string.drop_cleared, R.string.drop_cleared_explain, listOf("hide", "cleared tab", "remove")),
     Setting(R.string.section_display, "formatting", R.string.formatting_settings, R.string.formatting_explain, listOf("markdown", "bold", "links", "site icon", "favicon", "preview")),
     Setting(R.string.section_display, "appearance", R.string.appearance, R.string.appearance_explain, listOf("theme", "dark mode", "light mode", "colors", "system")),
-    Setting(R.string.section_devices, "server", R.string.server, R.string.server_explain, listOf("server", "address", "url", "token", "sign in", "log in")),
+    Setting(R.string.section_devices, "server", R.string.server, R.string.server_explain, listOf("server", "address", "url", "local", "wifi", "wi-fi", "token", "sign in", "log in")),
     Setting(R.string.section_devices, "servers", R.string.servers, R.string.servers_explain, listOf("server", "add server", "another server", "switch", "remove")),
     Setting(R.string.section_devices, "devices", R.string.devices_title, R.string.devices_explain, listOf("phone", "browser", "unlink", "sign out", "approve", "may approve", "activity")),
     Setting(R.string.section_devices, "link-phone", R.string.link_phone, R.string.link_phone_explain, listOf("qr", "scan", "pair", "code", "add phone")),
