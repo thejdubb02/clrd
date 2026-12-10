@@ -21,7 +21,8 @@
 server 16362000
 # Measured 2026-11-23: apk 2,110,792 with card motion (#598), main 2,091,964 (+18,828, after dropping animateItem and reusing two strings).
 # Measured 2026-11-30: apk 2,059,431 with native libraries stored compressed (main was 2,101,763). Stored uncompressed they sat on 16 KB pages, so a few hundred bytes of code moved every library a whole page and broke the budget. Lowered to that plus about 13,000.
-apk 2072500
+# Measured 2026-12-10 (#1072) in CI: apk 2,073,461 with the Android account, tray and sync fixes on top of pinned and full-screen alerts (#1065, 2,072,189). Raised by 5,000: the fixes plus about 4,000 of room.
+apk 2077500
 # The four desktop lines are set about 2% above the measured size.
 # Measured 2026-11-23: desktop 4,416,696 (Linux x86_64 release binary, tray and window, #162).
 desktop 4505000

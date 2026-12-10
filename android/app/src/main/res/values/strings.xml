@@ -88,6 +88,7 @@
     <string name="test_ok">Connected. Syncing now.</string>
     <string name="test_token_rejected">Server reached, but it rejected the token.</string>
     <string name="test_http_error">Server answered %1$d.</string>
+    <string name="server_url_invalid">Enter a valid http or https server address.</string>
     <string name="test_unreachable">Could not reach the server: %1$s</string>
     <string name="battery_explain">This phone may pause clrd in the background, and then clears from other devices arrive late.</string>
     <string name="battery_button">Let clrd run in the background</string>

@@ -41,12 +41,15 @@ class Api(internal val http: OkHttpClient, baseUrl: String, private val token: S
     )
 
     /** Prove reachability and database identity before opening the local stream. */
-    internal fun matchesEpoch(epoch: String): Boolean {
-        if (epoch.isEmpty()) return false
+    internal fun matchesEpoch(epoch: String): Boolean =
+        epoch.isNotEmpty() && runCatching { probeEpoch() == epoch }.getOrDefault(false)
+
+    /** A bounded read for sends without a ready stream. Preserve HTTP errors and their Retry-After. */
+    internal fun probeEpoch(): String {
         val probe = Api(http.newBuilder().callTimeout(2, java.util.concurrent.TimeUnit.SECONDS).build(), base, token)
-        return runCatching {
-            JSONObject(probe.get("/api/v1/notifications?state=open&limit=1")).optString("epoch") == epoch
-        }.getOrDefault(false)
+        val body = probe.get("/api/v1/notifications?state=open&limit=1")
+        return try { JSONObject(body).optString("epoch") }
+        catch (e: org.json.JSONException) { throw IOException("unreadable server database identity", e) }
     }
 
     fun post(path: String, body: String = "{}"): String =

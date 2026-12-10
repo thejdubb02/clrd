@@ -138,6 +138,7 @@ interface NotifDao {
         clearAll()
         rows.forEach { put(it) }
         if (keepNewer) pruneAnswers() else clearAnswers() // a restored or other database counts seqs anew
+        if (!sameDb) clearPending() // queued actions address rows in the previous database
         putMeta(Meta("seq", seq))
         return rows
     }

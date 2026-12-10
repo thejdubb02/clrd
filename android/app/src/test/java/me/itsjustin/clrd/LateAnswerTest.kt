@@ -63,6 +63,10 @@ class LateAnswerTest {
         assertNull(clearAnswersLate { RoomStore(app).replaceAll(emptyList(), 7, "") }) // the new client's reload no longer has it
     }
 
+    @Test fun anAnswerFromTheOldDatabaseIsIgnoredEvenWithAHigherSequence() {
+        assertNull(clearAnswersLate { RoomStore(app).replaceAll(emptyList(), 2, "replacement") })
+    }
+
     @Test fun aNewerAnswerIsSaved() {
         assertEquals(Notif.DISMISSED, clearAnswersLate {}!!.state)
     }

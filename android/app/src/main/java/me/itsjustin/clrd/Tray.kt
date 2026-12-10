@@ -166,7 +166,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
         gone.forEach(nm::deleteNotificationChannel)
         // Android never lets an app change a channel's badge setting after creation, so the old channel is replaced.
         nm.deleteNotificationChannel("service")
-        val had = ours.any { it.id in gone && it.id[1] == '5' && it.canBypassDnd() }
+        val oldUrgent = Sounds.channel(5, acct.sound)
+        val newUrgent = Sounds.channel(5, sound)
+        val had = ours.any {
+            it.id[1] == '5' && (it.id in gone || (it.id == oldUrgent && oldUrgent != newUrgent)) && it.canBypassDnd()
+        }
         // A notice still up went with its old channel above; it comes back on the new one while the pass is still off.
         return dndLost(sound, had) && (had || noticeUp)
     }
