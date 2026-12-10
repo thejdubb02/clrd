@@ -1,0 +1,1 @@
+- Android shows the full-screen alert for a priority 5 alert it missed while offline, when the alert is under five minutes old, and closes the alert screen as soon as the alert is acknowledged, cleared or resolved on another device. The server now refuses a tray swipe that would clear a pinned notification, so older app builds can no longer clear a pin by swiping it.

@@ -671,10 +671,29 @@ class TrayRaceTest {
         assertEquals(pinned, bg { dao.get("p") })
         bg { store.apply(listOf(pinned.copy(seq = 2)), 2) }
         assertNull("a replay must keep a pin hidden in this shade", tray("p"))
-        bg { store.apply(listOf(pinned.copy(seq = 3)), 3, again = true, liveAlert = true) }
+        bg { store.apply(listOf(pinned.copy(seq = 3)), 3, again = true, alerts = setOf("p")) }
         assertNotNull(tray("p"))
         bg { store.apply(listOf(pinned.copy(seq = 4, state = Notif.RESOLVED, pinned = false)), 4) }
         assertNull(tray("p"))
+    }
+
+    @Test fun anUrgentAlertClosesWhenItsCardIsNoLongerActive() { // #1067: cleared or acked on another device
+        fun alert(id: String) = org.robolectric.Robolectric.buildActivity(
+            UrgentAlertActivity::class.java,
+            Intent(app, UrgentAlertActivity::class.java).putExtra(Tray.EXTRA_ID, id),
+        ).setup().get()
+        val store = RoomStore(app)
+        val acked = alert("a")
+        bg { store.apply(listOf(row("other", Notif.DISMISSED, 1)), 1) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("another card's change leaves it up", acked.isFinishing)
+        bg { store.apply(listOf(row("a", Notif.ACKNOWLEDGED, 2)), 2) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(acked.isFinishing)
+        val cleared = alert("c")
+        bg { store.apply(listOf(row("c", Notif.RESOLVED, 3)), 3) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(cleared.isFinishing)
     }
 
     @Test fun oneGestureThatClearsManyOnlyHidesThemHere() { // #265: one bundle swipe fired 6 deletes across 3 topics

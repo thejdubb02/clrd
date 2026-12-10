@@ -250,8 +250,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
 
     fun apply(step: TrayStep) {
         when (step) {
-            is TrayStep.Cancel -> nm.cancel(tag(step.id), 0)
-            is TrayStep.Show -> post(step.n, step.silent, step.again, step.liveAlert)
+            is TrayStep.Cancel -> { nm.cancel(tag(step.id), 0); UrgentAlertActivity.close(tag(step.id)) }
+            is TrayStep.Show -> {
+                if (step.n.state != Notif.ACTIVE) UrgentAlertActivity.close(tag(step.n.id)) // acked here or elsewhere (#1067)
+                post(step.n, step.silent, step.again, step.liveAlert)
+            }
         }
         summaries()
     }
@@ -271,7 +274,8 @@ class Tray(private val ctx: Context, private val acct: Account) {
             .take(if (App.of(ctx).stack) 32 else 40).toList()
         val wantIds = want.map { tag(it.n.id) }.toSet()
         val showing = nm.activeNotifications.filter { it.id == 0 && owns(it.tag, tagPrefix) }.map { it.tag }.toSet()
-        showing.filter { it !in wantIds }.forEach { nm.cancel(it, 0) }
+        showing.filter { it !in wantIds }.forEach { nm.cancel(it, 0); UrgentAlertActivity.close(it) }
+        want.filter { it.n.state != Notif.ACTIVE }.forEach { UrgentAlertActivity.close(tag(it.n.id)) }
         want.forEach { post(it.n, silent = true) } // reposting a showing one updates it (state, buttons) without a sound
         summaries()
     }
@@ -396,8 +400,10 @@ class Tray(private val ctx: Context, private val acct: Account) {
         ) {
             val alert = Intent(ctx, UrgentAlertActivity::class.java)
                 .setData(inbox().data)
+                .putExtra(EXTRA_ID, tag(n.id)) // so a clear on any device closes it (#1067)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            b.setFullScreenIntent(PendingIntent.getActivity(ctx, 0, alert, PendingIntent.FLAG_IMMUTABLE), true)
+            // One per card: PendingIntents match without extras, so a shared one would keep the first card's id.
+            b.setFullScreenIntent(PendingIntent.getActivity(ctx, tag(n.id).hashCode(), alert, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT), true)
         }
         // Pictures never hold up a post: one not loaded yet is fetched in the background, then the tray is redrawn.
         val images = App.of(ctx).images

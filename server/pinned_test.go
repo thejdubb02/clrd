@@ -31,6 +31,23 @@ func TestPinnedNotification(t *testing.T) {
 	}
 }
 
+func TestPinnedRefusesTraySwipe(t *testing.T) {
+	_, ts, admin := newTest(t)
+	const publish = "/api/v1/notifications"
+	_, n := call(t, ts, "POST", publish, admin, map[string]any{"topic": "on-call", "pinned": true})
+	path := publish + "/" + n["id"].(string) + "/dismiss"
+	if code, body := call(t, ts, "POST", path, admin, map[string]any{"via": "tray_swipe"}); code != 409 {
+		t.Fatalf("tray swipe on a pin: got %d %v, want 409", code, body)
+	}
+	if code, body := call(t, ts, "POST", path, admin, map[string]any{"via": "api"}); code != 200 || body["state"] != "dismissed" {
+		t.Fatalf("deliberate clear of a pin: %d %v", code, body)
+	}
+	_, plain := call(t, ts, "POST", publish, admin, map[string]any{"topic": "on-call"})
+	if code, _ := call(t, ts, "POST", publish+"/"+plain["id"].(string)+"/dismiss", admin, map[string]any{"via": "tray_swipe"}); code != 200 {
+		t.Fatalf("tray swipe on an unpinned row: got %d, want 200", code)
+	}
+}
+
 func TestPinnedPublishOnlyResponse(t *testing.T) {
 	s, ts, admin := newTest(t)
 	const path = "/api/v1/notifications"
