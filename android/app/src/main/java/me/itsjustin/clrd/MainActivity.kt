@@ -1687,7 +1687,12 @@ internal fun SenderSettings(app: App, resumes: Int, state: androidx.compose.runt
                 val state = stateLabel(n.optString("state"))?.let { ctx.getString(it) }.orEmpty()
                 Text(ctx.getString(R.string.device_log_line, at, n.optString("topic"), state).trimEnd(), style = Mono, color = b.slate, fontSize = 12.sp)
             }
-            SenderRules(app, d) { reload++ }
+            SenderRules(app, d) { updated ->
+                if (open == id) {
+                    detail = updated.put("log", d.optJSONArray("log"))
+                    reload++
+                }
+            }
         }
     }
 }
@@ -1737,19 +1742,21 @@ internal fun parseRoutes(text: String): org.json.JSONObject? {
  * Each control sends only its own field, so a screen loaded before someone else's change never undoes theirs.
  */
 @Composable
-internal fun SenderRules(app: App, d: org.json.JSONObject, changed: () -> Unit) {
+internal fun SenderRules(app: App, d: org.json.JSONObject, changed: (org.json.JSONObject) -> Unit) {
     val b = LocalBrand.current
     val ctx = LocalContext.current
     val rules = d.optJSONObject("rules") ?: org.json.JSONObject()
     val path = "/api/v1/senders/${android.net.Uri.encode(d.optString("id"))}"
     var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember(d) { mutableStateOf(false) } // stays on until the reloaded sender arrives, so a control never shows stale rules
-    val send: (() -> Unit) -> Unit = { call ->
+    var busy by remember(d) { mutableStateOf(false) }
+    val send: (() -> String) -> Unit = { call ->
         busy = true
         error = null
         app.io.execute {
-            runCatching(call).onSuccess { changed() }
-                .onFailure { error = ctx.getString(R.string.rules_failed, it.message); busy = false }
+            // Mutation responses already include the updated rules, even if reloading the log fails.
+            runCatching { org.json.JSONObject(call()) }.onSuccess(changed)
+                .onFailure { error = ctx.getString(R.string.rules_failed, it.message) }
+            busy = false
         }
     }
     val api = app.api()
@@ -2234,7 +2241,9 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val statusIcons by a.topicStatusIcons.collectAsState()
     val iconTopics = remember(topics, serverTopics.value, statusIcons) { (topics + serverTopics.value + statusIcons.keys).distinct().sorted() }
     var subsGone by remember(saved) { mutableStateOf(false) }
+    val alertTopics = (topics + subs?.topics?.keys.orEmpty() + a.fullScreenTopics).distinct().sorted()
     val open = mapOf(
+        "full-screen-alerts" to (app.configured && alertTopics.isNotEmpty()),
         "subscriptions" to (app.configured && subs != null && !subsGone),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
         "status-icons" to (app.configured && iconTopics.isNotEmpty()),
@@ -2270,8 +2279,12 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
         )
         Button(
             onClick = {
-                result = ctx.getString(R.string.testing)
                 val newUrl = serverAddress(url)
+                if (newUrl.toHttpUrlOrNull() == null) {
+                    result = ctx.getString(R.string.server_url_invalid)
+                    return@Button
+                }
+                result = ctx.getString(R.string.testing)
                 url = newUrl
                 val newToken = token.trim()
                 app.io.execute {
@@ -2280,12 +2293,11 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                     // An edit may not take another server's address either (#860): a pairing link for it would find the wrong slot.
                     // Kept at its own address, a slot saves even if another already shares it from before #860 (#921).
                     if ((adding || serverAddress(newUrl) != serverAddress(a.serverUrl)) && app.accountAt(newUrl, if (adding) -1 else a.id) != null) { result = ctx.getString(R.string.server_already, newUrl); return@execute }
-                    // Another server is tried first and kept only once it answers, so a typo adds nothing (#78).
-                    if (!adding) a.saveServer(newUrl, newToken)
-                    // /api/v1/topics needs the read scope, so this checks the URL and the token together.
+                    // Test the candidate before replacing a sign-in and its local inbox or queue.
                     result = try {
-                        (if (adding) Api(app.http, newUrl, newToken) else a.publicApi()).get("/api/v1/topics")
-                        if (adding) app.saveTo(newUrl, newToken) // shows it, so this screen is drawn again for it
+                        val body = Api(if (adding) app.http else a.http, newUrl, newToken).get("/api/v1/topics")
+                        org.json.JSONObject(body).getJSONArray("topics")
+                        if (adding) app.saveTo(newUrl, newToken) else a.saveServer(newUrl, newToken)
                         SyncService.start(ctx, restart = true)
                         ctx.getString(R.string.test_ok)
                     } catch (e: HttpError) {
@@ -2293,9 +2305,6 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                     } catch (e: Exception) {
                         ctx.getString(R.string.test_unreachable, e.message)
                     }
-                    // Saved even though the test failed: the save stopped this server's sync, so start it again to
-                    // connect once the network is back. No restart, so the other servers stay connected.
-                    if (!adding && result != ctx.getString(R.string.test_ok)) SyncService.start(ctx)
                 }
             },
             colors = ButtonDefaults.buttonColors(containerColor = b.ink, contentColor = b.paper),
@@ -2369,6 +2378,22 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                 Title(R.string.subs_title)
                 Explain(R.string.subs_explain)
                 SubscriptionSettings(app, resumes) { subsGone = true }
+            }
+            "full-screen-alerts" -> {
+                var selected by remember(a.configGen) { mutableStateOf(a.fullScreenTopics) }
+                Title(R.string.full_screen_alerts)
+                if (!remember(resumes) { Tray.fullScreenAllowed(ctx.getSystemService(android.app.NotificationManager::class.java)) }) TextButton(onClick = {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${ctx.packageName}"))) }
+                }) { Text(stringResource(R.string.sound_open_settings), color = b.ink) }
+                alertTopics.forEach { t ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(t, color = b.ink, modifier = Modifier.weight(1f))
+                        Switch(checked = t in selected, onCheckedChange = { on ->
+                            selected = if (on) selected + t else selected - t
+                            a.fullScreenTopics = selected
+                        })
+                    }
+                }
             }
             "muted-topics" -> {
                 Title(R.string.topics)

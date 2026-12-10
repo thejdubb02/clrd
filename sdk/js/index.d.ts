@@ -94,7 +94,7 @@ export declare class ClrdError extends Error {
 }
 
 export declare class Client {
-  constructor(opts?: { url?: string; token?: string; fetch?: typeof fetch });
+  constructor(opts?: { url?: string; token?: string; timeoutMs?: number; fetch?: typeof fetch });
   url: string;
   send(topic: string, message: string, opts?: SendOptions): Promise<Notification>;
   resolve(topic: string, externalId: string): Promise<Notification>;

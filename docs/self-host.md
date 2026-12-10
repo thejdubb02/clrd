@@ -175,7 +175,7 @@ browsers. Ctrl or Cmd+K still opens the command palette. Agents can send
 | `CLRD_LISTEN` | `:8080` | Address to listen on. |
 | `CLRD_DB` | `/data/clrd.db` if it exists, else `~/.local/share/clrd/clrd.db` (or under `$XDG_DATA_HOME`) | SQLite file. Its folder must be writable (WAL files live next to it). |
 | `CLRD_BASE_URL` | unset: links use the address the browser opened clrd on | Public URL, used in the setup and phone pairing links. Set it to your https URL behind a proxy; a proxy that rewrites the host or drops the port then still works for clrd's own pages. A path in it (`https://example.com/clrd`) serves everything under that path. |
-| `CLRD_RETENTION` | `720h` | How long dismissed and resolved rows, and the event log, are kept. This is the starting value: once someone sets "Keep cleared messages" in Settings (or `keep_cleared_days` over the API or MCP), that setting wins, and a topic can have its own value (in Settings under "By topic", or `topic_keep_cleared_days`). Open messages stay by default. |
+| `CLRD_RETENTION` | `720h` | How long dismissed and resolved rows, and the event log, are kept. This is the starting value: once someone sets "Keep cleared messages" in Settings (or `keep_cleared_days` over the API or MCP), that setting wins, and a topic can have its own value (in the Keep cleared column of Settings > Notifications > Topics, or `topic_keep_cleared_days`). Open messages stay by default. |
 | `CLRD_NTFY_CACHE_TOPICS` | unset | Comma-separated exact topic names whose active and acknowledged notifications age out after `CLRD_RETENTION` since their last update. The hourly prune leaves snoozed and delayed messages alone until they wake. |
 | `CLRD_NTFY_IMPLICIT_UPLOADS` | `off` | Set to `on` to accept unnamed large or binary ntfy publishes as attachments. File limits and authorization still apply. |
 | `CLRD_NTFY_TEMPLATE_DIR` | unset | Existing directory of operator-managed ntfy `.yml` templates, read on publish. See [named templates](migrate-from-ntfy.md#named-templates). |
@@ -282,10 +282,14 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    client_max_body_size 16m;
     proxy_buffering off;
     proxy_read_timeout 1h;
 }
 ```
+
+The nginx body limit above allows the default 15 MB attachment plus request
+metadata. Raise it alongside `CLRD_ATTACHMENT_MAX_MB` if you allow larger files.
 
 ### Under a sub-path
 
@@ -293,8 +297,9 @@ To serve clrd at `https://example.com/clrd/` instead of its own host name, put
 the path in `CLRD_BASE_URL` (`https://example.com/clrd`). Every page, link,
 asset, API route and the WebSocket then live under `/clrd/`, and the sign-in
 cookie is scoped to it. The proxy can pass the path through or strip it; both
-work. The path cannot start with `/api`. In Caddy, `handle /clrd/*` with the same `reverse_proxy` line; in nginx,
-the same block as `location /clrd/`. In the Android app, enter the full
+work. The path cannot start with `/api`. In Caddy, match both the base address and its children with
+`@clrd path /clrd /clrd/*`, then use `handle @clrd` with the same
+`reverse_proxy` line. In nginx, use the same block as `location /clrd/`. In the Android app, enter the full
 address with the path.
 
 ### Sign in from a login proxy

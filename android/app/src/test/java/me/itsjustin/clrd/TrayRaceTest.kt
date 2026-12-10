@@ -333,6 +333,17 @@ class TrayRaceTest {
         assertEquals("new", store.epoch())
     }
 
+    @Test fun anotherDatabaseDropsPendingActionsBeforeReconcilingTheTray() {
+        val store = RoomStore(app)
+        bg {
+            store.saveEpoch("old")
+            dao.addPending(Pending(1, "a", "dismiss"))
+            store.replaceAll(listOf(row("a", Notif.ACTIVE, 3)), 9, "new")
+        }
+        assertTrue(bg { dao.pending().isEmpty() })
+        assertNotNull(tray("a"))
+    }
+
     @Test fun resetUpdatesAShowingItem() {
         val store = RoomStore(app)
         bg { store.apply(listOf(row("a", Notif.ACTIVE, 1)), 1) }
@@ -644,6 +655,26 @@ class TrayRaceTest {
         assertEquals(Notif.ACTIVE, bg { dao.openNow().single().state })
         app.tray.reconcile(bg { dao.openNow() }, emptySet())
         assertNull("a resync must not bring it back", tray("a"))
+    }
+
+    @Test fun aPinnedSwipeOnlyHidesItHereEvenWithShadeClearsOn() {
+        val store = RoomStore(app)
+        val pinned = row("p", Notif.ACTIVE, 1).copy(pinned = true)
+        app.shadeClears = true
+        bg { store.apply(listOf(pinned), 1) }
+        assertTrue(tray("p")!!.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        tray("p")!!.deleteIntent.send()
+        nm.cancel("p", 0)
+        shadowOf(Looper.getMainLooper()).idleFor(App.LONE_MS + 1, TimeUnit.MILLISECONDS)
+        drainIo()
+        assertEquals(emptyList<Pending>(), bg { dao.pending() })
+        assertEquals(pinned, bg { dao.get("p") })
+        bg { store.apply(listOf(pinned.copy(seq = 2)), 2) }
+        assertNull("a replay must keep a pin hidden in this shade", tray("p"))
+        bg { store.apply(listOf(pinned.copy(seq = 3)), 3, again = true, liveAlert = true) }
+        assertNotNull(tray("p"))
+        bg { store.apply(listOf(pinned.copy(seq = 4, state = Notif.RESOLVED, pinned = false)), 4) }
+        assertNull(tray("p"))
     }
 
     @Test fun oneGestureThatClearsManyOnlyHidesThemHere() { // #265: one bundle swipe fired 6 deletes across 3 topics

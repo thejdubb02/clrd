@@ -1863,3 +1863,30 @@ func TestHooksOutGitHubCloseResolves(t *testing.T) {
 		call(t, ts, "POST", "/api/v1/notifications/"+id+"/reopen", admin, nil)
 	}
 }
+
+func TestHookRecordsSuccessDuringShutdown(t *testing.T) {
+	s, ts, admin := newTest(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/example", admin, map[string]any{"url": "https://receiver.example/hook"}); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at)
+		VALUES ('ops', 'example', 1, 'state', '{}', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.hookAllowList(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.hookHTTP.Store(&http.Client{Transport: slackTestTransport(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: http.NoBody}, nil
+	})})
+	if err := s.deliverHooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := s.db.QueryRow(`SELECT status FROM hook_deliveries`).Scan(&status); err != nil || status != "ok" {
+		t.Fatalf("delivered hook: status %q, err %v", status, err)
+	}
+}

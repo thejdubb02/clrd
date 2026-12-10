@@ -276,6 +276,14 @@ func TestSendDevices(t *testing.T) {
 	}
 }
 
+func TestSendPinned(t *testing.T) {
+	f := &fakeAPI{}
+	callTool(t, New(f), "send", map[string]any{"topic": "ci", "message": "m", "pinned": true})
+	if _, b := f.last(); b["pinned"] != true {
+		t.Fatalf("pin missing from publish request: %v", b)
+	}
+}
+
 func TestBigNumberArgs(t *testing.T) {
 	f := &fakeAPI{}
 	h := New(f)
@@ -412,5 +420,15 @@ func TestProtocolVersionHeader(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("version %q: got %d, want %d", v, rec.Code, want)
 		}
+	}
+}
+
+func TestWaitForReplyClampsBeforeConverting(t *testing.T) {
+	evs := make(chan server.Event, 1)
+	evs <- ev(8, "01J", "acknowledged")
+	f := &fakeAPI{state: "active", subs: []chan server.Event{evs}}
+	text, isErr := callTool(t, New(f), "wait_for_reply", map[string]any{"id": "01J", "timeout_s": 1e10})
+	if isErr || !strings.Contains(text, `"reply":"acknowledged"`) {
+		t.Fatalf("got %s", text)
 	}
 }

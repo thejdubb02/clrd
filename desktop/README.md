@@ -9,8 +9,9 @@ is not released yet: there is nothing to install from here today.
   `docs/SPEC.md` section 3: it reads the event stream over a WebSocket,
   replays from its last sequence number after a drop, and starts over from
   the open list, shown quietly, when the server sends `reset` or its epoch
-  changes. The
-  device token is sent only as an `Authorization` header, never in a URL.
+  changes. A single reset reconnects immediately, with backoff if the next
+  stream resets before it is ready. Plain HTTP server addresses can use
+  bracketed IPv6 literals such as `http://[::1]:8080`. The device token is sent only as an `Authorization` header, never in a URL.
 
   It also holds everything else that touches the OS or the server: system
   notifications, the device link flow, the token in the OS keychain

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -21,10 +22,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** What the phone tray should do for one notification. Pure, so it is unit tested on the JVM. */
 sealed interface TrayStep {
     /** [again]: a `repeat` event, so it alerts even while it is still showing. */
-    data class Show(val n: Notif, val silent: Boolean, val again: Boolean = false) : TrayStep
+    data class Show(val n: Notif, val silent: Boolean, val again: Boolean = false, val liveAlert: Boolean = false) : TrayStep
     data class Cancel(val id: String) : TrayStep
 
     companion object {
+        fun fullScreen(n: Notif, alerting: Boolean, topics: Set<String>, allowed: Boolean) =
+            alerting && allowed && n.priority == 5 && n.state == Notif.ACTIVE && !n.silenced && n.topic in topics
+
         /**
          * active: show and alert. acknowledged: keep showing, quietly, with who acked it.
          * snoozed: hide (the server re-activates it later, which shows it again).
@@ -50,7 +54,7 @@ data class TrayButton(val label: String = "", val res: Int = 0, val url: String?
          * Android shows 3 buttons at most. The sender's replies come first (at most 3, until someone answers),
          * then up to 2 sender links (http and https only) or device actions (copy, HTTP and broadcast), then ours fill what is left in this order:
          * Ack (unless acked already), Clear, Snooze.
-         * A swipe still clears, so Clear is never the only way out. Pure, so it is unit tested on the JVM.
+         * The app inbox also offers Clear. Pure, so it is unit tested on the JVM.
          */
         fun pick(n: Notif): List<TrayButton> {
             val objs = objs(n)
@@ -163,7 +167,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
         gone.forEach(nm::deleteNotificationChannel)
         // Android never lets an app change a channel's badge setting after creation, so the old channel is replaced.
         nm.deleteNotificationChannel("service")
-        val had = ours.any { it.id in gone && it.id[1] == '5' && it.canBypassDnd() }
+        val oldUrgent = Sounds.channel(5, acct.sound)
+        val newUrgent = Sounds.channel(5, sound)
+        val had = ours.any {
+            it.id[1] == '5' && (it.id in gone || (it.id == oldUrgent && oldUrgent != newUrgent)) && it.canBypassDnd()
+        }
         // A notice still up went with its old channel above; it comes back on the new one while the pass is still off.
         return dndLost(sound, had) && (had || noticeUp)
     }
@@ -244,7 +252,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
     fun apply(step: TrayStep) {
         when (step) {
             is TrayStep.Cancel -> nm.cancel(tag(step.id), 0)
-            is TrayStep.Show -> post(step.n, step.silent, step.again)
+            is TrayStep.Show -> post(step.n, step.silent, step.again, step.liveAlert)
         }
         summaries()
     }
@@ -258,10 +266,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
         val open = rows.map { it.id }.toSet()
         acct.keepHidden { it in open } // closed rows need no hiding
         dndLost() // a pass turned back on in Android's settings takes the #380 notice with it on the next sync or launch
-        val want = rows.map { TrayStep.plan(it, muted) }.filterIsInstance<TrayStep.Show>()
-            .sortedByDescending { it.n.createdAt }.take(if (App.of(ctx).stack) 32 else 40)
         val hidden = acct.trayHidden // a sync can repost a row just before its swipe is saved: the next pass takes it out (#994)
-        val wantIds = want.filter { it.n.id !in hidden }.map { tag(it.n.id) }.toSet()
+        val want = rows.asSequence().filter { it.id !in hidden }.map { TrayStep.plan(it, muted) }.filterIsInstance<TrayStep.Show>()
+            .sortedWith(compareByDescending<TrayStep.Show> { it.n.pinned }.thenByDescending { it.n.createdAt })
+            .take(if (App.of(ctx).stack) 32 else 40).toList()
+        val wantIds = want.map { tag(it.n.id) }.toSet()
         val showing = nm.activeNotifications.filter { it.id == 0 && owns(it.tag, tagPrefix) }.map { it.tag }.toSet()
         showing.filter { it !in wantIds }.forEach { nm.cancel(it, 0) }
         want.forEach { post(it.n, silent = true) } // reposting a showing one updates it (state, buttons) without a sound
@@ -348,17 +357,18 @@ class Tray(private val ctx: Context, private val acct: Account) {
         }
     }
 
-    private fun post(n: Notif, silent: Boolean, again: Boolean = false) {
+    private fun post(n: Notif, silent: Boolean, again: Boolean = false, liveAlert: Boolean = false) {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val app = App.of(ctx)
         if (n.id in acct.trayHidden) { // hidden by a bulk clear on this phone (#265): only a new alert brings it back
-            if (silent) return
+            if (silent || (n.pinned && !liveAlert && !again)) return
             acct.keepHidden { it != n.id }
         }
         val text = Md.tray(n.message, n.isMarkdown && acct.formatting.value)
-        val b = NotificationCompat.Builder(ctx, Sounds.channel(n.priority, acct.sound))
+        val channel = Sounds.channel(n.priority, acct.sound)
+        val b = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[n.topic]))
             .setContentTitle(n.title.ifEmpty { n.topic })
             .setContentText(text)
@@ -377,10 +387,19 @@ class Tray(private val ctx: Context, private val acct: Account) {
             .setOnlyAlertOnce(!again) // updates to a showing notification stay quiet; a repeat rings again (#259)
             .setSilent(silent || n.silenced) // a server silence matched it (#328): show, no sound or vibration
             .setAutoCancel(false)
+            .setOngoing(n.pinned)
             .setContentIntent(open(n))
             .setDeleteIntent(action(n, ACTION_DISMISS)) // a swipe only hides it on this phone (App.trayHidden)
         if (n.priority >= 5) b.setColor(0xFFC2410C.toInt())
-        if (app.stack) b.setGroup(group + n.topic)
+        if (app.stack && !n.pinned) b.setGroup(group + n.topic)
+        if (liveAlert && TrayStep.fullScreen(n, !silent, acct.fullScreenTopics, fullScreenAllowed(nm)) &&
+            (nm.getNotificationChannel(channel)?.importance ?: 0) >= NotificationManager.IMPORTANCE_HIGH
+        ) {
+            val alert = Intent(ctx, UrgentAlertActivity::class.java)
+                .setData(inbox().data)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            b.setFullScreenIntent(PendingIntent.getActivity(ctx, 0, alert, PendingIntent.FLAG_IMMUTABLE), true)
+        }
         // Pictures never hold up a post: one not loaded yet is fetched in the background, then the tray is redrawn.
         val images = App.of(ctx).images
         n.icon.takeIf { it.isNotEmpty() }?.let { url ->
@@ -456,6 +475,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
                     .apply { if (index != null) appendQueryParameter("i", "$index").appendQueryParameter("seq", "${n.seq}") }.build(),
             )
             .putExtra(EXTRA_ID, n.id)
+            .putExtra(EXTRA_PINNED, n.pinned)
             .putExtra(EXTRA_SERVER, server)
             .putExtra(EXTRA_REPLY, reply)
             .putExtra(EXTRA_SEQ, n.seq)
@@ -486,7 +506,11 @@ class Tray(private val ctx: Context, private val acct: Account) {
         const val OPEN = "clrd://open"
         const val SUMMARY_ID = 1
         const val DND_ID = 2 // the tray rebuild cancels only ids 0 and 1, so it never touches this notice
+        fun fullScreenAllowed(manager: NotificationManager) =
+            Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
+
         const val EXTRA_ID = "id"
+        const val EXTRA_PINNED = "pinned"
         const val EXTRA_SERVER = "server"
         const val EXTRA_REPLY = "reply"
         const val EXTRA_SEQ = "seq"

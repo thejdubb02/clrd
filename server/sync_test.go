@@ -607,3 +607,17 @@ func TestEpochRestore(t *testing.T) {
 		restored.Close()
 	}
 }
+
+func TestPollDoesNotAdvancePastPublishedHead(t *testing.T) {
+	s, ts, admin := newTest(t)
+	head := s.CurrentSeq()
+	if code, body := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]string{"topic": "ops", "message": "test"}); code != 200 {
+		t.Fatalf("publish: %d %v", code, body)
+	}
+	// The database can commit events before the writer publishes the head.
+	s.seq.Store(head)
+	code, page := call(t, ts, "GET", fmt.Sprintf("/api/v1/events?since=%d", head), admin, nil)
+	if code != 200 || page["seq"] != float64(head) || len(page["events"].([]any)) != 0 {
+		t.Fatalf("poll advanced beyond the published head: %d %v", code, page)
+	}
+}

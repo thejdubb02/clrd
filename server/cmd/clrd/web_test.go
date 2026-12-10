@@ -1143,6 +1143,30 @@ func TestNotificationLink(t *testing.T) {
 	}
 }
 
+func TestPinnedWebInbox(t *testing.T) {
+	s, ts, raw := realServer(t)
+	ctx, tok := t.Context(), mustTok(t, s, raw)
+	pin, err := s.Publish(ctx, tok, server.PublishInput{Topic: "home", Message: "older pinned notification", Pinned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(t, ts, raw, "home", "newer regular notification")
+	c := browser()
+	_, page, _ := fetch(t, c, ts.URL+"/app")
+	code, page := submit(t, c, ts.URL, page, raw, "test browser")
+	pinned, regular := strings.Index(page, "older pinned notification"), strings.Index(page, "newer regular notification")
+	if code != 200 || !strings.Contains(page, "data-pinned") || pinned < 0 || regular <= pinned {
+		t.Fatalf("expected the older pin above the newer card, status %d, pin %d, regular %d", code, pinned, regular)
+	}
+	if n := act(t, c, ts.URL, pin.ID, "dismiss"); n.State != server.Dismissed || n.Pinned {
+		t.Fatalf("clear did not remove the pin: %+v", n)
+	}
+	_, page, _ = fetch(t, c, ts.URL+"/app")
+	if strings.Contains(page, "older pinned notification") || !strings.Contains(page, "newer regular notification") {
+		t.Fatal("inbox still shows the cleared pin or lost the regular notification")
+	}
+}
+
 // Issue #1054: a browser behind a listed login proxy signs into the web inbox
 // from the configured header with no second login, scoped to that user's grants.
 func TestWebProxyAuth(t *testing.T) {
@@ -1207,5 +1231,23 @@ func TestWebProxyAuth(t *testing.T) {
 	code, body, _ = send(t, http.DefaultClient, req)
 	if code != 200 || strings.Contains(body, `data-push`) || strings.Contains(body, `id="link-phone"`) {
 		t.Fatalf("/app/settings for proxy user: got %d, want 200 without Web Push or Link a phone controls", code)
+	}
+}
+
+func TestLocalURLUsesIPv6Listener(t *testing.T) {
+	if got, err := localURL(server.Options{Listen: "[::1]:8081"}); err != nil || got != "http://[::1]:8081" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := localURL(server.Options{Listen: "invalid"}); err == nil {
+		t.Fatal("invalid listen address accepted")
+	}
+}
+
+func TestSignInLinkDecodesImportedToken(t *testing.T) {
+	const token = "tk_test"
+	basic := base64.StdEncoding.EncodeToString([]byte("publisher:" + token))
+	auth := base64.RawURLEncoding.EncodeToString([]byte("Basic " + basic))
+	if got := linkToken(auth); got != token {
+		t.Fatal("Basic sign-in link did not read the imported token")
 	}
 }

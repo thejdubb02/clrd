@@ -104,6 +104,9 @@ try {
     ['snoozed', '/app/snoozed'],
     ['cleared', '/app/cleared'],
     ['settings', '/app/settings'],
+    // Settings shows one group at a time: check each, with every Learn more
+    // and Add form open.
+    ...['notifications', 'inbox', 'display', 'devices', 'integrations', 'about'].map(g => [`settings-${g}`, `/app/settings#g-${g}`, { open: true }]),
     ['signin', '/app', { signedOut: true }],
     ['signin-error', '/app?error=token&name=work+laptop', { signedOut: true }],
   ];
@@ -146,6 +149,7 @@ try {
         const r = await page.goto(url, { waitUntil: 'networkidle' });
         if (opts.optional && r.status() === 404) { await page.close(); return; }
         await page.evaluate(() => document.fonts.ready);
+        if (opts.open) await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         if (size === 'phone' && wide > 0) failures.push(`${name} ${scheme} ${size}: ${wide}px wider than the screen`);
         // 401 and 404 pages log a failed resource load on purpose; anything else is a fault.

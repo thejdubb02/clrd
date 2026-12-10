@@ -75,8 +75,11 @@ jobs:
         # Only the embeds differ from the plain build, which already ran with
         # -race, so this pass skips it (#922).
         run: go test -tags packed -count=1 ./...
-      - name: static build and size budget
-        # Same flags as the Dockerfile, so this is the size people download.
+      - name: Container build and size budget
         run: |
-          CGO_ENABLED=0 go build -tags packed -trimpath -ldflags="-s -w -X github.com/thejdubb02/clrd.Commit=$GITHUB_SHA -X github.com/thejdubb02/clrd.Built=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o "$RUNNER_TEMP/clrd" ./server/cmd/clrd
+          docker build --tag clrd-ci --build-arg CLRD_COMMIT="$GITHUB_SHA" \
+            --build-arg CLRD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
+          container=$(docker create clrd-ci)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/local/bin/clrd" "$RUNNER_TEMP/clrd"
           .github/size-check.sh server "$RUNNER_TEMP/clrd" packed/CHANGELOG.md.gz

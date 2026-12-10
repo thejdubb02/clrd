@@ -18,7 +18,9 @@ await c.mark(n.id, "actioned", { note: "filed #5" }); // others see it; it clear
 await c.list({ topic: "infra" });
 ```
 
-Errors throw `ClrdError` with `.status` and `.code`.
+HTTP errors throw `ClrdError` with `.status` and `.code`.
+Requests, including reading the response, time out after 10 seconds. Set
+`timeoutMs` on the client to use a different deadline.
 
 Send options include an HTTP(S) `icon`, an external `attachment` with
 `url` and optional `name`, and copy actions such as

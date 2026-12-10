@@ -1,5 +1,5 @@
 // Package web serves the clrd landing page, the docs and the inbox. Every page
-// is rendered on the server; static/inbox.js only adds live updates.
+// is rendered on the server. static/inbox.js adds live updates and interactive settings.
 //
 // The server mounts Handler as its GET fallback and implements API. See
 // README.md in this directory for the seam.
@@ -59,6 +59,7 @@ var staticHash = func() map[string]string {
 
 // Notification mirrors docs/SPEC.md section 2.
 type Notification struct {
+	Pinned      bool        `json:"pinned,omitempty"`
 	ID          string      `json:"id"`
 	Topic       string      `json:"topic"`
 	ExternalID  string      `json:"external_id,omitempty"`
@@ -466,6 +467,8 @@ type RulesForm struct {
 
 type rulesFormKey struct{}
 
+type hookFormKey struct{}
+
 // secretKey carries a rotated token's new secret to the page it is shown on.
 type secretKey struct{}
 
@@ -641,6 +644,7 @@ type Snapshot struct {
 	SubTopics                         []SubTopic
 	CanSilence                        bool       // the token may start a silence (it can publish)
 	Hooks                             []Hook     // outgoing webhooks (#238), Settings and admin only
+	HookDraft                         Hook       // values for the Add form after a refused save
 	CanHooks                          bool       // the token may manage webhooks (admin)
 	CanKeep                           bool       // the token has admin, so it may set how long cleared messages are kept
 	CanApprove                        bool       // the token may change who may approve: allowed, all topics (#329)
@@ -734,6 +738,9 @@ type Hook struct {
 	// InboundSecret signs GitHub's issue events to a github hook (#849).
 	InboundSecret string         `json:"inbound_secret"`
 	Deliveries    []HookDelivery `json:"-"` // newest first
+	Form          *Hook          `json:"-"` // the edit form after a refused save
+	FormError     string         `json:"-"`
+	AddForm       bool           `json:"-"`
 }
 
 // HookEvents are the events a hook can send, with their names on the page.
@@ -1081,14 +1088,6 @@ func templates(base string) *template.Template {
 		"snoozeLabel": snoozeLabel,
 		"left":        timeLeft,
 		"hookEvents":  func() any { return HookEvents },
-		// newHook is the add form's blank webhook: every event ticked.
-		"newHook": func() Hook {
-			h := Hook{}
-			for _, e := range HookEvents {
-				h.Events = append(h.Events, e.Name)
-			}
-			return h
-		},
 		"newTemplate": func() Template { return Template{} },
 		"has":         func(list []string, s string) bool { return slices.Contains(list, s) },
 		"add":         func(a, b int) int { return a + b },
@@ -1158,19 +1157,48 @@ func (s Snapshot) PreviewsOn(topic string) bool {
 	return s.LinkPreviews
 }
 
-// KeepTopics lists, sorted, the topics for Settings' keep by topic: every
-// topic with notifications plus any with its own keep but none left (#336).
-func (s Snapshot) KeepTopics() []string {
-	var out []string
-	for _, t := range s.Topics {
-		out = append(out, t.Name)
+// TopicRow is one row of the Settings topic table: every per-topic setting
+// for one topic together.
+type TopicRow struct {
+	Name  string
+	Sub   *SubTopic // subscription state; nil unless Filtered
+	Topic *Topic    // nil for a topic with no notifications here: no icon or preview controls
+	Keep  bool      // shows the keep select: CanKeep and the topic has notifications or its own keep (#336)
+}
+
+// TopicRows lists, sorted by name, every topic the Settings topic table
+// shows: the subscribable topics, the topics with notifications, and any
+// topic with its own keep but no notifications left.
+func (s Snapshot) TopicRows() []TopicRow {
+	rows := map[string]*TopicRow{}
+	row := func(name string) *TopicRow {
+		r := rows[name]
+		if r == nil {
+			r = &TopicRow{Name: name}
+			rows[name] = r
+		}
+		return r
 	}
-	for t := range s.TopicKeepClearedDays {
-		if !slices.Contains(out, t) {
-			out = append(out, t)
+	if s.Filtered {
+		for i := range s.SubTopics {
+			row(s.SubTopics[i].Topic).Sub = &s.SubTopics[i]
 		}
 	}
-	sort.Strings(out)
+	for i := range s.Topics {
+		r := row(s.Topics[i].Name)
+		r.Topic = &s.Topics[i]
+		r.Keep = s.CanKeep
+	}
+	if s.CanKeep {
+		for t := range s.TopicKeepClearedDays {
+			row(t).Keep = true
+		}
+	}
+	out := make([]TopicRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
@@ -1624,6 +1652,27 @@ func Handler(api API, baseURL string) http.Handler {
 			if fm, ok := r.Context().Value(rulesFormKey{}).(*RulesForm); ok && snap.Sender != nil && status == 200 {
 				snap.Sender.Form, status = fm, http.StatusBadRequest
 			}
+			if snap.CanHooks {
+				snap.HookDraft.AddForm = true
+				for _, event := range HookEvents {
+					snap.HookDraft.Events = append(snap.HookDraft.Events, event.Name)
+				}
+			}
+			if draft, ok := r.Context().Value(hookFormKey{}).(Hook); ok {
+				if !snap.CanHooks {
+					http.Error(w, draft.FormError, http.StatusBadRequest)
+					return
+				}
+				status = http.StatusBadRequest
+				i := slices.IndexFunc(snap.Hooks, func(h Hook) bool { return h.Topic == draft.Topic && h.Name == draft.Name })
+				if !draft.AddForm && i >= 0 {
+					draft.HasSecret = snap.Hooks[i].HasSecret
+					snap.Hooks[i].Form = &draft
+				} else {
+					draft.AddForm = true
+					snap.HookDraft = draft
+				}
+			}
 			if sec, ok := r.Context().Value(secretKey{}).(string); ok && snap.Sender != nil {
 				snap.Sender.Secret = sec
 			}
@@ -1963,7 +2012,13 @@ func Handler(api API, baseURL string) http.Handler {
 			err = api.SaveHook(r, topic, name, strings.TrimSpace(f.Get("url")), f["events"], kind, body, f.Get("secret"), f.Get("clear_secret") != "")
 		}
 		if err != nil && !errors.Is(err, ErrUnauthorized) {
-			http.Error(w, "Not saved: "+err.Error()+". Go back and try again.", http.StatusBadRequest)
+			if f.Get("delete") != "" {
+				http.Error(w, "Not saved: "+err.Error()+". Go back and try again.", http.StatusBadRequest)
+				return
+			}
+			draft := Hook{Topic: topic, Name: name, URL: f.Get("url"), Events: f["events"], Kind: f.Get("kind"), Body: f.Get("body"),
+				FormError: err.Error(), AddForm: f.Has("add")}
+			app("settings")(w, r.WithContext(context.WithValue(r.Context(), hookFormKey{}, draft)))
 			return
 		}
 		http.Redirect(w, r, "/app/settings#hooks-h", http.StatusSeeOther)

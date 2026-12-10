@@ -33,7 +33,7 @@ These builds are signed with the project's own key, not a debug key and not F-Dr
 - `SyncService` is a foreground service holding a WebSocket to `/api/v1/ws?since=<last seq>` (docs/SPEC.md section 3). It reconnects with jittered exponential backoff (1 s up to 60 s) and right away when the network comes back.
 - Events replayed after a reconnect are merged per notification until the server sends `ready`, so a phone that was offline does not buzz for alerts that were already cleared elsewhere.
 - Rows live in a Room database with the last applied seq, written in the same transaction.
-- Every tap (Ack, Snooze, Clear, swipe) is saved to a local queue first, applied on screen at once, then sent. Anything that could not be sent goes out before the next WebSocket connect, so an action taken offline is not lost.
+- Every inbox action (Ack, Snooze, Clear, inbox swipe) is saved to a local queue first, applied on screen at once, then sent. Queued actions retry once the app confirms it is connected to the same server database. A replacement database drops actions addressed to the previous one.
 - Each open notification is one system notification with `tag` = notification id. Swiping it away only hides it on this phone (#265). A `dismissed` or `resolved` event from the server cancels it.
 - Channels by priority: p1 min, p2 low, p3 default, p4 and p5 high.
 - Sound (Settings, docs/SPEC.md section 2.2): Android fixes a channel's sound when it is created, so each sound has its own set of channels (`p3-chime`, `p5-alert`). `default` keeps the plain `p1` to `p5`, so phones that never pick a sound see no change. Picking a sound creates its channels, deletes the others and reposts open notifications quietly. The six sound files are copied in from `assets/sounds` at build time. If the phone's own notification settings changed the sound or turned a channel down, Settings says so and links there.
@@ -43,12 +43,29 @@ These builds are signed with the project's own key, not a debug key and not F-Dr
 - **Foreground service type `specialUse`.** `dataSync` is capped at 6 hours a day on Android 15 and cannot start at boot, and clrd needs to be connected all the time. The F-Droid build is not subject to Play policy; a Play build would need to justify this type.
 - **Plain http is allowed** so home servers on a LAN work. Settings warns when the URL is `http://`, since the token is then sent unencrypted.
 - **No backup of app data.** The server token stays on the phone: `allowBackup` is off and the data extraction rules exclude everything.
-- **Changing server or token starts clean.** Cached rows, the replay position and any actions not yet sent are dropped, so nothing from one server reaches another.
+- **Adding servers keeps signed-out entries.** A server with a cleared token stays in the list when you add a different address.
+- **Changing server or token starts clean after a successful connection test.** Cached rows, the replay position and any actions not yet sent are dropped, so nothing from one server reaches another.
 - **No tracking.** No analytics, no crash reporting, no Google Play Services, no Firebase. The only network peer is the server you configure.
 - **Linking an existing server uses its saved client certificate.** The link dialog and its check number survive rotation.
 - **Agent invites belong to one server sign-in.** Drafts and generated links stay in memory and are only shown with that sign-in.
 - **Token edits stay in memory.** Rotation discards unsaved token edits and reloads the saved sign-in.
 - **Tray links open in the browser.** Clicking a notification with an invalid or oversized link opens the inbox.
+
+### Full-screen alerts and pins
+
+In Settings, open **Priority 5 alerts over the lock screen** and enable the topics you want to
+wake the phone for. Only new priority 5 alerts use this option. Muted topics
+and silenced alerts never open full screen. On Android 14 and newer, use
+**Open Android full-screen settings** to grant access. Without access, urgent
+alerts use the normal high-priority notification. The lock-screen alert
+keeps the message contents private until you unlock and open the inbox.
+
+A pinned alert stays in the shade until it is cleared or resolved, unless
+you snooze it or mute its topic. On Android 14 and later, you can swipe an
+ongoing alert away while the phone is unlocked. That swipe hides it on
+this phone only, even with **Swipe clears everywhere** on. The next live
+alert for it can show it again. On Android 13 and earlier, and on the lock
+screen, Android protects ongoing entries from swipes.
 
 ## Reproducible builds
 

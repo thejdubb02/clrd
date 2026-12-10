@@ -1,6 +1,6 @@
 // clrd inbox: live updates on top of the server-rendered page. No framework.
-// The page works without this file; it adds the buttons, the WebSocket, relative
-// times, the command palette (Ctrl or Cmd+K) with its shortcuts, and Undo.
+// The inbox can be read without this file. It adds live sync, interactive
+// settings, relative times, the command palette and Undo.
 (() => {
   // A server under a sub-path (CLRD_BASE_URL) puts it in data-base; every
   // site path below goes through fetch or B.
@@ -17,6 +17,7 @@
     workers?.register(B + '/static/inbox-worker.js', { scope: B + '/app' }).catch(() => {});
   }
 
+  const permalink = /\/app\/n\/[^/]+$/.test(location.pathname);
   const show = { inbox: ['active', 'acknowledged'], snoozed: ['snoozed'], cleared: ['dismissed', 'resolved'] }[shell.dataset.view] || [];
   const $ = s => document.querySelector(s);
   const list = $('[data-list]'), empty = $('main [data-empty]'), clearAll = $('[data-act=clear-all]');
@@ -115,13 +116,13 @@
   const stackTpl = $('[data-stack-tpl]'), unfolded = new Set();
   // The ids of a Clear all waiting for its reply. Until it comes, live events
   // and refreshes leave the screen alone, so the stacks fade as one (#387).
-  const clearing = new Set();
+  const clearing = new Map();
   let stacking = false;
   try { stacking = localStorage.getItem('clrd.stack') === '1'; } catch {}
   const stackOn = () => stacking && !new URLSearchParams(location.search).has('topic');
   const byTopic = cs => { const m = new Map(); for (const c of cs) m.set(c.dataset.topic, [...(m.get(c.dataset.topic) || []), c]); return m; };
-  // Where the cards go with stacking on: each topic's cards together, at its newest one's place.
-  const stackOrder = cs => stackOn() ? [...byTopic(cs).values()].flat() : cs;
+  const isPinned = c => c.hasAttribute('data-pinned');
+  const stackOrder = cs => stackOn() ? [...cs.filter(isPinned), ...byTopic(cs.filter(c => !isPinned(c))).values()].flat() : cs;
   // Focus inside a stack, as the topic and which button, so a rebuild can put it back.
   const stackFocus = () => {
     const el = document.activeElement, s = el && el.closest && el.closest('[data-stack]:not(.is-leaving)');
@@ -143,7 +144,7 @@
   function restack(focus = stackFocus()) {
     if (!list || !stackTpl) return;
     list.querySelectorAll('[data-stack]:not(.is-leaving)').forEach(s => s.remove());
-    const groups = byTopic(cards());
+    const groups = byTopic(cards().filter(c => !isPinned(c)));
     cards().forEach(c => { c.hidden = false; });
     if (!stackOn()) return;
     for (const [t, g] of groups) {
@@ -195,6 +196,9 @@
     if (!draftPalette && !savingPalette) {
       colors.show(st);
       renderPalette();
+      for (const field of paletteForm?.elements || []) {
+        if (asLoaded.has(field)) asLoaded.set(field, fieldNow(field));
+      }
     }
   }
   function renderPalette() {
@@ -350,17 +354,23 @@
     }
   }
 
-  // Settings search (#575): match the typed text in a setting's label, its
-  // description or its keywords; hide the rest. Enter goes to the first match.
+  // Settings: one group at a time, picked in the side list; the URL hash names
+  // it, so an old link to a setting (#devices, #sound) opens its group. Search
+  // (#575) matches a setting's label, description, Learn more text and
+  // keywords across every group; Enter goes to the first match. Without
+  // JavaScript every group shows.
   const sq = $('[data-settings-q]');
   if (sq) {
-    const sets = [...document.querySelectorAll('[data-setting]')].map(s => [s, `${s.querySelector('h3').textContent} ${[...s.querySelectorAll(':scope > p')].map(p => p.textContent).join(' ')} ${s.dataset.keywords}`.toLowerCase()]);
+    const sets = [...document.querySelectorAll('[data-setting]')].map(s => [s, `${s.querySelector('h3').textContent} ${[...s.querySelectorAll(':scope > p, :scope > details.more')].map(p => p.textContent).join(' ')} ${s.dataset.keywords}`.toLowerCase()]);
+    const groups = [...document.querySelectorAll('[data-settings-group]')], links = [...document.querySelectorAll('[data-settings-nav] a')];
     const none = $('[data-settings-none]'), said = $('[data-settings-n]');
     const shown = s => s.style.display !== 'none' && !s.hidden; // hidden: not on this device
+    let group = groups[0];
     const filter = () => {
       const t = sq.value.trim().toLowerCase();
       for (const [s, text] of sets) s.style.display = text.includes(t) ? '' : 'none';
-      for (const g of document.querySelectorAll('[data-settings-group]')) g.style.display = !t || sets.some(([s]) => g.contains(s) && shown(s)) ? '' : 'none';
+      for (const g of groups) g.style.display = (t ? sets.some(([s]) => g.contains(s) && shown(s)) : g === group) ? '' : 'none';
+      for (const a of links) t || a.hash.slice(1) !== group.getAttribute('aria-labelledby') ? a.removeAttribute('aria-current') : a.setAttribute('aria-current', 'true');
       const n = sets.filter(([s]) => shown(s)).length;
       none.hidden = !t || n > 0;
       $('[data-settings-term]').textContent = sq.value.trim();
@@ -376,11 +386,24 @@
       const hit = sets.find(([s]) => shown(s))?.[0];
       if (!hit) return;
       history.replaceState(null, '', '#' + hit.id);
+      group = hit.closest('[data-settings-group]'); // clearing the search stays here
       hit.tabIndex = -1;
       hit.focus();
     });
     $('[data-settings-clear]').addEventListener('click', () => { sq.value = ''; filter(); sq.focus(); });
-    addEventListener('hashchange', () => { if (sq.value) { sq.value = ''; filter(); } }); // a link to a setting the search hid
+    // The browser cannot scroll to a target in a hidden group, so it scrolls once the group shows.
+    const go = () => {
+      let el = null;
+      try { if (location.hash) el = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch {}
+      group = el?.closest('[data-settings-group]') || groups[0];
+      sq.value = '';
+      filter();
+      el?.scrollIntoView();
+    };
+    addEventListener('hashchange', go);
+    // A refused webhook add comes back at /app/hooks: open the group that shows its error.
+    if (document.querySelector('[data-hook-error]')) history.replaceState(null, '', B + '/app/settings#webhooks');
+    go();
   }
 
   // Sound for a new notification while the page is open (#282, SPEC 2.2).
@@ -460,7 +483,16 @@
       try {
         const reg = await workers.register(`${pushScope}sw.js`);
         const w = reg.installing || reg.waiting || reg.active; // ready never settles: this page is outside the worker's scope
-        if (w.state !== 'activated') await new Promise((ok, no) => w.addEventListener('statechange', () => w.state === 'activated' ? ok() : w.state === 'redundant' && no()));
+        if (!w || w.state === 'redundant') throw new Error();
+        if (w.state !== 'activated') await new Promise((resolve, reject) => {
+          const changed = () => {
+            if (w.state !== 'activated' && w.state !== 'redundant') return;
+            w.removeEventListener('statechange', changed);
+            if (w.state === 'activated') resolve(); else reject(new Error());
+          };
+          w.addEventListener('statechange', changed);
+          changed();
+        });
         const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) });
         if (!(await save(s)).ok) { await s.unsubscribe(); throw new Error(); }
         show(true, 'On. New notifications show on this device.');
@@ -509,7 +541,7 @@
       c.remove();
       if (!clearing.size) restack();
       else {
-        const t = c.dataset.topic, g = cards().filter(x => x.dataset.topic === t);
+        const t = c.dataset.topic, g = cards().filter(x => !isPinned(x) && x.dataset.topic === t);
         const s = list.querySelector(`[data-stack="${CSS.escape(t)}"]:not(.is-leaving)`);
         if (s && !g.some(x => clearing.has(x.dataset.id))) {
           if (g.length > 1) fill(s, g);
@@ -575,7 +607,7 @@
       if (r.status === 401) return location.reload(); // signed out: show the sign-in page
       // One notification's page: 404 means it was deleted (pruned, no event) or
       // its topic is no longer ours. Show the server's gone page; no retry (#826).
-      if (r.status === 404 && /\/app\/n\/[^/]+$/.test(location.pathname)) return cards().length && location.reload();
+      if (r.status === 404 && permalink) return cards().length && location.reload();
       if (!r.ok) throw r.status;
       const html = await r.text();
       if (mine !== gen) return;
@@ -594,7 +626,11 @@
     document.title = doc.title; // the open count in the tab
     document.querySelectorAll('[data-live]').forEach(cur => {
       const next = doc.querySelector(`[data-live="${cur.dataset.live}"]`);
-      if (next && !cur.contains(document.activeElement) && !next.isEqualNode(cur)) cur.replaceWith(document.adoptNode(next)); // same colors: no reload flash
+      if (!next || cur.contains(document.activeElement)) return;
+      localize(next);
+      const status = next.querySelector('[data-tidy-status]');
+      if (status) status.textContent = cur.querySelector('[data-tidy-status]')?.textContent || '';
+      if (!next.isEqualNode(cur)) cur.replaceWith(document.adoptNode(next)); // same colors: no reload flash
     });
     const nextList = doc.querySelector('[data-list]');
     if (!list || !nextList) return tidy();
@@ -654,7 +690,7 @@
     if (m.seq > seq) seq = m.seq;
     const c = card(n.id);
     if (c && m.seq <= Number(c.dataset.seq)) return;
-    if (c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
+    if (!permalink && c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
     refresh();
   }
 
@@ -902,24 +938,89 @@
     if (r && r.status === 401) return location.reload();
     say(await subsWhy(r));
   });
-  const subsForm = $('[data-subs-form]');
-  if (subsForm) {
-    $('[data-subs-save]').hidden = true; // each switch saves as it changes
-    subsForm.addEventListener('change', async e => {
-      const c = e.target;
-      if (c.type !== 'checkbox') return;
-      if (c.name === 'on' && !c.checked && 'approvals' in c.dataset && !approvalsOff(c.value)) { c.checked = true; return; }
-      const body = c.name === 'new_topics' ? { new_topics: c.checked } : { topics: { [c.value]: c.checked } };
-      c.disabled = true;
-      const r = await subsPut(body);
-      if (r && r.ok) return location.reload();
-      c.disabled = false;
-      c.checked = !c.checked;
-      $('[data-subs-hint]').textContent = await subsWhy(r);
+  // Settings: the per-topic table. Every control saves as it changes, in
+  // place; without JavaScript only the subscribe switches show, with a Save button.
+  const ttab = $('[data-topic-table]'), tstatus = $('[data-topic-status]');
+  const settingsPut = body => fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  const firstPick = sel => { sel.value = [...sel.options].find(o => o.defaultSelected).value; };
+  // A save that reloads the page reloads it on the saved setting (not the group
+  // a search or an old hash would open); the status it names says Saved once it is back.
+  // With an unsaved edit elsewhere it saves in place instead, so the edit survives.
+  const saved = (status, form) => {
+    for (const e of form.elements) if (asLoaded.has(e)) asLoaded.set(e, fieldNow(e));
+    if (edited().size) { lock(false); status.textContent = 'Saved.'; return; }
+    store('clrd-saved', status.getAttributeNames().find(a => a.startsWith('data-')));
+    history.replaceState(null, '', '#' + status.closest('[data-setting]').id);
+    location.reload();
+  };
+  try {
+    const k = sessionStorage.getItem('clrd-saved');
+    store('clrd-saved', null);
+    if (k) document.querySelector(`[${k}]`).textContent = 'Saved.';
+  } catch { /* storage off, or the setting is gone */ }
+  let subsSaves = 0, subsReload = false, subsSignedOut = false;
+  if (ttab) {
+    $('[data-subs-save]')?.setAttribute('hidden', '');
+    ttab.addEventListener('submit', e => e.preventDefault());
+    // Enter in an icon box saves it (change fires on blur) instead of submitting.
+    ttab.addEventListener('keydown', e => { if (e.key === 'Enter' && 'ticon' in e.target.dataset) { e.preventDefault(); e.target.blur(); } });
+    ttab.addEventListener('change', async e => {
+      const c = e.target, t = c.dataset.topic;
+      if (c.type === 'checkbox') {
+        if (c.name === 'on' && !c.checked && 'approvals' in c.dataset && !approvalsOff(c.value)) { c.checked = true; return; }
+        const body = c.name === 'new_topics' ? { new_topics: c.checked } : { topics: { [c.value]: c.checked } };
+        c.disabled = true;
+        subsSaves++;
+        const r = await subsPut(body);
+        if (r?.ok) {
+          c.disabled = false;
+          rememberSaved(c);
+          subsReload = true;
+        } else if (r?.status === 401) {
+          subsSignedOut = subsReload = true;
+        } else {
+          c.disabled = false;
+          c.checked = !c.checked;
+          tstatus.textContent = await subsWhy(r);
+        }
+        if (--subsSaves === 0 && subsReload) {
+          subsReload = false;
+          if (subsSignedOut || (!edited().size && !sq?.value)) location.reload();
+          else refresh();
+        }
+      } else if ('ticon' in c.dataset) {
+        const r = await fetch(`/api/v1/topics/${encodeURIComponent(t)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon: c.value.trim() }) }).catch(() => null);
+        if (r && r.ok) {
+          c.defaultValue = c.value;
+          asLoaded.set(c, fieldNow(c));
+          tstatus.textContent = `Saved the icon for ${t}.`;
+          return;
+        }
+        tstatus.textContent = await subsWhy(r);
+      } else if ('tpreview' in c.dataset) {
+        lock(true);
+        const r = await settingsPut({ topic_previews: { [t]: c.value ? c.value === 'on' : null } }); // null: back to the default
+        if (r?.ok) return finishSettingsField(r, c, tstatus);
+        firstPick(c);
+        lock(false);
+        tstatus.textContent = await subsWhy(r);
+      } else if ('keepDays' in c.dataset) {
+        // A topic's own keep (#323). Default drops it, so the topic follows
+        // Cleared messages; that can delete too, so it is checked the same way.
+        const days = c.value === '' ? null : Number(c.value);
+        const undo = msg => { firstPick(c); lock(false); tstatus.textContent = msg; };
+        lock(true);
+        const n = await clearedGone(days ?? 'default', t);
+        if (n == null) return undo('Not saved: could not check how many messages this deletes.'); // never delete without the count
+        if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} in ${t} within the hour. Save?`)) return undo('');
+        const r = await settingsPut({ topic_keep_cleared_days: { [t]: days } });
+        if (r?.ok) return finishSettingsField(r, c, tstatus);
+        undo(await subsWhy(r));
+      }
     });
     $('[data-subs-q]')?.addEventListener('input', e => {
       const q = e.target.value.trim().toLowerCase();
-      subsForm.querySelectorAll('tr[data-sub]').forEach(tr => { tr.hidden = !tr.dataset.sub.toLowerCase().includes(q); });
+      ttab.querySelectorAll('tr[data-sub]').forEach(tr => { tr.hidden = !tr.dataset.sub.toLowerCase().includes(q); });
     });
   }
 
@@ -929,11 +1030,46 @@
   const disp = $('[data-display-settings]');
   const keep = $('[data-keep-settings]');
   const sil = $('[data-silence-form]');
-  const tkeep = $('[data-topic-keep]');
   const swp = $('[data-swipe-settings]');
   const crf = $('[data-color-rules]');
-  const forms = [snz, disp, keep, sil, tkeep, crf, swp];
+  const forms = [snz, disp, keep, sil, ttab, crf, swp];
   const lock = on => forms.forEach(f => f && [...f.elements].forEach(c => { c.disabled = on; }));
+  // A form that is locked takes no second submit (Enter and change can both fire).
+  document.addEventListener('submit', e => { if (forms.includes(e.target) && e.target.elements[0]?.disabled) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  // Swipe, snooze and cleared messages save as they change, with no Save
+  // button. A menu saves when picked (Custom days waits for the number); a
+  // typed box saves on Enter or when focus leaves the form, so moving from
+  // Times to Default does not reload the page mid-edit. A swipe action picked
+  // in one place leaves any other place it held, as the server allows it once.
+  const typed = f => [...f.querySelectorAll('input')].some(i => !i.closest('[hidden]') && i.value !== i.defaultValue);
+  for (const f of [swp, snz, keep]) {
+    if (!f) continue;
+    f.addEventListener('change', e => {
+      const v = e.target.value;
+      if (e.target.tagName !== 'SELECT' || v === 'custom') return;
+      if (f === swp && v) f.querySelectorAll('select').forEach(s => { if (s !== e.target && s.value === v) s.value = ''; });
+      f.requestSubmit();
+    });
+    f.addEventListener('focusout', e => { if (!f.contains(e.relatedTarget) && typed(f)) f.requestSubmit(); });
+  }
+  const rememberSaved = field => {
+    if (field.type === 'checkbox') field.defaultChecked = field.checked;
+    else if (field.options) [...field.options].forEach(option => { option.defaultSelected = option.selected; });
+    asLoaded.set(field, fieldNow(field));
+  };
+  const finishSettingsField = async (r, field, status) => {
+    const st = await r.json().catch(() => null);
+    if (st) {
+      if ('topic_keep_cleared_days' in st) shell.dataset.tkeep = topicValues(st.topic_keep_cleared_days);
+      if ('render_formatting' in st) {
+        shell.dataset.fmt = `${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}`;
+        shell.dataset.tprev = topicValues(st.topic_previews);
+      }
+    }
+    rememberSaved(field);
+    lock(false);
+    status.textContent = 'Saved.';
+  };
   // Settings: swipe buttons (#161), three places per side. A sign-in that may
   // not change settings gets 403, and the form then stays read-only.
   swp?.querySelectorAll('[data-side]').forEach(d => d.replaceChildren(...[0, 1, 2].map(i => {
@@ -948,11 +1084,11 @@
     const pick = side => [...swp.querySelectorAll(`select[name=${side}]`)].map(s => s.value).filter(Boolean);
     const status = $('[data-swipe-status]');
     lock(true);
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ swipe_start: pick('start'), swipe_end: pick('end') }) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    const r = await settingsPut({ swipe_start: pick('start'), swipe_end: pick('end') });
+    if (r && r.ok) return saved(status, swp);
     if (r && r.status === 403) forms.pop(); // swp is last: lock(false) leaves it disabled
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
+    status.textContent = await subsWhy(r);
   });
   snz && snz.addEventListener('submit', async e => {
     e.preventDefault();
@@ -961,10 +1097,10 @@
     if (times.includes(snz.default.value)) body.snooze_default = snz.default.value; // otherwise the server keeps or picks the first
     const status = $('[data-snooze-status]');
     lock(true);
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    const r = await settingsPut(body);
+    if (r && r.ok) return saved(status, snz);
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
+    status.textContent = await subsWhy(r);
   });
 
   // Settings: color rules (#165). The list is edited here and saved whole;
@@ -1017,38 +1153,29 @@
   }
 
   // Settings: how long cleared messages are kept (#250). Before a save that
-  // deletes anything, say how many go and ask.
-  keep && keep.days.addEventListener('change', () => { $('[data-keep-custom]').hidden = keep.days.value !== 'custom'; });
+  // deletes anything, say how many go and ask. No count, no save.
+  async function clearedGone(days, topic) {
+    const q = new URLSearchParams({ keep_cleared_days: days });
+    if (topic) q.set('topic', topic);
+    const c = await fetch(`/api/v1/counts?${q}`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
+    return c && (c.would_remove || 0);
+  }
+  const keepCustom = () => { $('[data-keep-custom]').hidden = keep.days.value !== 'custom'; };
+  keep && keep.days.addEventListener('change', keepCustom);
   keep && keep.addEventListener('submit', async e => {
     e.preventDefault();
     const custom = keep.days.value === 'custom', days = Number(custom ? keep.custom.value : keep.days.value);
     const status = $('[data-keep-status]');
     if (!Number.isInteger(days) || days < (custom ? 1 : 0) || days > 36500) { status.textContent = 'Enter a whole number of days, 1 to 36500.'; return; }
+    const undo = msg => { firstPick(keep.days); keep.custom.value = keep.custom.defaultValue; keepCustom(); lock(false); status.textContent = msg; };
     lock(true);
-    const c = await fetch(`/api/v1/counts?keep_cleared_days=${days}`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
-    if (!c) { lock(false); status.textContent = 'Not saved: could not check how many messages this deletes.'; return; } // never delete without the count
-    const n = c.would_remove || 0;
-    if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} within the hour. Keep cleared messages for ${days} day${days === 1 ? '' : 's'}?`)) { lock(false); return; }
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keep_cleared_days: days }) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    const n = await clearedGone(days);
+    if (n == null) return undo('Not saved: could not check how many messages this deletes.');
+    if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} within the hour. Keep cleared messages for ${days} day${days === 1 ? '' : 's'}?`)) return undo('');
+    const r = await settingsPut({ keep_cleared_days: days });
+    if (r && r.ok) return saved(status, keep);
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
-  });
-
-  // Settings: a topic's own keep (#323), saved on change. Default drops it, so
-  // the topic follows the period above; that can delete too, so it is checked the same way.
-  tkeep && tkeep.addEventListener('change', async e => {
-    const sel = e.target, t = sel.dataset.topic, status = $('[data-topic-keep-status]');
-    const days = sel.value === '' ? null : Number(sel.value);
-    const undo = msg => { sel.value = [...sel.options].find(o => o.defaultSelected).value; lock(false); status.textContent = msg; };
-    lock(true);
-    const c = await fetch(`/api/v1/counts?keep_cleared_days=${days ?? 'default'}&topic=${encodeURIComponent(t)}`, { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).catch(() => null);
-    if (!c) return undo('Not saved: could not check how many messages this deletes.'); // never delete without the count
-    const n = c.would_remove || 0;
-    if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} in ${t} within the hour. Save?`)) return undo('');
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic_keep_cleared_days: { [t]: days } }) }).catch(() => null);
-    if (r && r.ok) return location.reload();
-    undo(r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.');
+    status.textContent = await subsWhy(r);
   });
 
   // Settings: silences (docs/silences.md). Start one, or end one early.
@@ -1126,27 +1253,13 @@
 
   // Settings: message display switches, each saved on its own.
   disp && disp.addEventListener('change', async e => {
-    const sw = e.target, status = $('[data-display-status]'), t = sw.dataset.topic;
-    const body = t ? { topic_previews: { [t]: sw.value ? sw.value === 'on' : null } } : { [sw.name]: sw.checked }; // null: back to the default
+    const sw = e.target, status = $('[data-display-status]');
     lock(true);
-    const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-    if (r && r.ok) return location.reload();
-    if (t) sw.value = [...sw.options].find(o => o.defaultSelected).value; else sw.checked = !sw.checked;
+    const r = await settingsPut({ [sw.name]: sw.checked });
+    if (r?.ok) return finishSettingsField(r, sw, status);
+    sw.checked = !sw.checked;
     lock(false);
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
-  });
-
-  // Settings: a topic's icon (#199), saved when the box loses focus or on Enter.
-  const ticons = $('[data-topic-icons]');
-  // Enter is caught on keydown: with several URL boxes and no submit button the
-  // browser does not submit the form.
-  ticons && ticons.addEventListener('submit', e => e.preventDefault());
-  ticons && ticons.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
-  ticons && ticons.addEventListener('change', async e => {
-    const box = e.target, status = $('[data-topic-icon-status]');
-    const r = await fetch(`/api/v1/topics/${encodeURIComponent(box.dataset.topic)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon: box.value.trim() }) }).catch(() => null);
-    if (r && r.ok) { box.defaultValue = box.value; status.textContent = `Saved the icon for ${box.dataset.topic}.`; return; }
-    status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
+    status.textContent = await subsWhy(r);
   });
 
   // An icon that fails to load (gone, host down) is hidden, not shown broken (#199), so no gap is left (#309).
@@ -1214,6 +1327,15 @@
   if (added) history.replaceState(null, '', added.dataset.added);
   // Settings, webhook body template (#495): show what a delivery would send.
   // The server renders it against a sample event and sends nothing (#241).
+  const hookError = $('[data-hook-error]');
+  $('[data-hooks]')?.addEventListener('change', e => {
+    const kind = e.target;
+    if (!kind.matches('select[name=kind]')) return;
+    const body = kind.form.querySelector('[data-hook-body]');
+    const secret = kind.form.querySelector('[data-hook-secret]');
+    body.disabled = body.hidden = !!kind.value;
+    secret.disabled = secret.hidden = kind.value === 'discord';
+  });
   document.querySelectorAll('[data-hook-preview]').forEach(d => { d.hidden = false; });
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-hook-preview] button');
@@ -1311,19 +1433,28 @@
       // A stack sends the ids it holds, not its topic: clearing a topic on the
       // server would also clear that topic's snoozed notifications.
       const s = act === 'clear-stack' && b.closest('[data-stack]');
-      const ids = cards().filter(c => !s || c.dataset.topic === s.dataset.stack).map(c => c.dataset.id);
+      const ids = cards().filter(c => !s || (!isPinned(c) && c.dataset.topic === s.dataset.stack)).map(c => c.dataset.id);
+      const stacks = s ? [s] : [...list.querySelectorAll('[data-stack]')];
       const unlock = lockCardAction(b); // one tap, one clear
-      ids.forEach(id => clearing.add(id)); // two clears at once share it
+      ids.forEach(id => clearing.set(id, (clearing.get(id) || 0) + 1));
       const r = ids.length && await post('/api/v1/notifications/clear', { ids, via: 'web_bulk' });
       unlock();
-      const done = () => ids.forEach(id => clearing.delete(id));
-      if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id)); return; } // they never left, so nothing slides in (#656)
+      const done = () => ids.forEach(id => {
+        const remaining = clearing.get(id) - 1;
+        if (remaining) clearing.set(id, remaining); else clearing.delete(id);
+      });
+      if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id) || clearing.has(id)); return; } // they never left, so nothing slides in (#656)
       const n = (await r.json().catch(() => ({}))).cleared;
       if (!s && b === document.activeElement) $('#main').focus();
       // Clear all takes every stack with it, so none shrinks card by card.
       // Each one goes a little after the one above it (SPEC 10.1).
       const order = nav(), lag = el => Math.min(Math.max(order.indexOf(el), 0), 8) * 40;
-      for (const st of s ? [s] : list.querySelectorAll('[data-stack]')) { unfolded.delete(st.dataset.stack); leave(st, 'Cleared', lag(st)); }
+      const untouched = new Set(cards().filter(c => !ids.includes(c.dataset.id)).map(c => c.dataset.topic));
+      for (const st of stacks) {
+        if (!st.isConnected || untouched.has(st.dataset.stack)) continue;
+        unfolded.delete(st.dataset.stack);
+        leave(st, 'Cleared', lag(st));
+      }
       ids.forEach(id => leave(card(id), 'Cleared', lag(card(id))));
       done();
       // Undo only when we know every id was ours to clear; otherwise it could
@@ -1573,10 +1704,13 @@
   // another device reloads the page only while no field has an unsaved edit (#182, #883).
   // Settings forms only, not a card's snooze box. ponytail: rows a script adds or removes
   // later are not tracked, except color rules, which are compared whole.
+  const topicValues = topics => Object.entries(topics || {}).sort().map(([k, v]) => `${k}=${v};`).join('');
   const fieldNow = e => /^(checkbox|radio)$/.test(e.type) ? e.checked : e.value;
-  const asLoaded = new Map([...document.querySelectorAll('[data-settings-group] form')].flatMap(f => [...f.elements]).filter(e => !/^(submit|button|reset|file|fieldset)$/.test(e.type)).map(e => [e, fieldNow(e)]));
+  const asLoaded = new Map([...document.querySelectorAll('[data-settings-group] form')].flatMap(f => [...f.elements]).filter(e => !/^(submit|button|reset|file|fieldset)$/.test(e.type) && !e.matches('#palette-code, [data-template-payload], [data-template-headers]')).map(e => [e, fieldNow(e)]));
   const edited = () => {
     const ed = new Set([...asLoaded].filter(([e, v]) => e.isConnected && fieldNow(e) !== v).map(([e]) => e.form));
+    if (draftPalette && paletteForm) ed.add(paletteForm);
+    if (hookError) ed.add(hookError.closest('form'));
     if (crf && crKey(crRules()) !== crSaved) ed.add(crf); // a color rule added or removed (#165)
     return ed;
   };
@@ -1598,7 +1732,10 @@
         tries = 0; if (m.seq > seq) seq = m.seq; live(true); ready = true;
         syncAlerts();
       }
-      else if (m.type === 'reset') reset();
+      else if (m.type === 'reset') {
+        if (subsSaves) subsReload = true; // the first saved switch must not abort another PUT
+        else reset();
+      }
       else if (m.type === 'devices') refresh(); // a device connected, caught up or dropped: redraw the dots (#295)
       else if (m.type === 'settings') {
         // Settings changed on another device: the cards and the forms are stale.
@@ -1610,13 +1747,16 @@
         if (crf && st.color_rules && crKey(st.color_rules) !== crSaved) $('[data-color-status]').textContent = 'Color rules changed on another device. Saving here replaces that change.';
         if (st.sound) { serverSound = st.sound; if (soundSel && !localSound()) soundSel.value = st.sound; } // set here, on another device or by an agent (#297)
         const stale = () => {
+          // Pages without notification cards or Settings forms have nothing
+          // to reload here. A reload could lose a one-time secret or draft.
+          if (!list && shell.dataset.view !== 'settings') return;
           const ed = edited();
           if (!ed.size) return reset();
           ed.forEach(f => { const n = f && [...f.querySelectorAll('[role=status]')].pop(); if (n) n.textContent = 'Settings changed on another device. Saving here replaces that change.'; });
         };
         if (st.snooze_default && [st.snooze_default, ...(st.snooze_intervals || [])].join(',') !== shell.dataset.snooze) stale();
-        else if ('keep_cleared_days' in st && (`${st.keep_cleared_days}` !== shell.dataset.keep || Object.entries(st.topic_keep_cleared_days || {}).sort().map(([k, v]) => `${k}=${v};`).join('') !== shell.dataset.tkeep)) stale();
-        else if ('render_formatting' in st &&(`${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}` !== shell.dataset.fmt || Object.entries(st.topic_previews || {}).sort().map(([k, v]) => `${k}=${v};`).join('') !== shell.dataset.tprev)) stale();
+        else if ('keep_cleared_days' in st && (`${st.keep_cleared_days}` !== shell.dataset.keep || topicValues(st.topic_keep_cleared_days) !== shell.dataset.tkeep)) stale();
+        else if ('render_formatting' in st &&(`${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}` !== shell.dataset.fmt || topicValues(st.topic_previews) !== shell.dataset.tprev)) stale();
         else if ('swipe_start' in st && [st.swipe_start, st.swipe_end].map(s => (s || []).map(a => `${a} `).join('')).join('|') !== `${shell.dataset.swipeStart}|${shell.dataset.swipeEnd}`) stale(); // the buttons would be stale too
       }
       else if (m.notification) {
@@ -1626,7 +1766,7 @@
         // A card that comes in live while this tab is in front slides in (SPEC 10.1).
         // Its old copy may still be leaving (a snooze that ended at once), or
         // be about to with a Clear all's reply: that one does not count (#611, #656).
-        if (ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
+        if (!permalink && ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
           && show.includes(m.notification.state) && (clearing.has(m.notification.id) || !cards().some(c => c.dataset.id === m.notification.id))) arrived.push(m.notification.id);
         onEvent(m);
       }

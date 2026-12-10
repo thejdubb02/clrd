@@ -41,6 +41,7 @@ A **notification**:
   "title": "Nightly backup failed",
   "message": "restic exited 1 after 4m 12s.",
   "format": "markdown",        // or "text"; section 2.1. Missing in old events = markdown
+  "pinned": true,             // optional, true while the row has a pin
   "priority": 4,               // 1..5, ntfy scale. 5 = urgent (Signal orange)
   "tags": ["backup"],
   "click": "https://...",      // optional
@@ -127,6 +128,27 @@ as emoji but leave the tag emoji out, since ntfy apps add those themselves.
   and clears `reply`. With `"reopen": true` an acknowledged row also goes
   back to `active` in the same write. After it is final, a new publish
   makes a new row.
+
+**Pins (#1055):** publish with `"pinned": true` through the native API
+or MCP `send` to keep a notification pinned until it is cleared or resolved.
+The pin survives updates by external ID and acknowledgment. Snoozing hides
+the alert until it wakes, keeping its pin. Clearing or resolving removes the
+pin, and reopening a cleared row does not bring the pin back. The web inbox
+shows pins above other cards, outside topic stacks. A live-only message
+cannot be pinned.
+
+Android posts pinned shade notifications as ongoing. Android 13 and below
+and the lock screen protect these from swiping. Android 14 and later allow
+swiping them away while unlocked. That swipe only hides the shade entry on
+that phone, even with Swipe clears everywhere enabled. The server pin and
+other devices stay unchanged.
+
+**Full-screen alerts (#1055):** Android can show new priority 5 alerts over
+the lock screen for topics selected under Settings, Priority 5 alerts over the lock screen.
+No topics are selected by default. The selection belongs to this phone
+and server. Android 14 and later require the phone's full-screen alert
+access. Without it the app posts its regular high-priority notification.
+Muted and silenced alerts never launch a full-screen alert.
 
 **Silences:** a silence mutes a topic, a tag, or a tag within a topic until a
 set time (`POST /api/v1/silences`). Notifications still arrive, sync and show;
@@ -1614,7 +1636,8 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   again. The phone's own "Swipe clears everywhere" setting (off by default, #271) makes a lone
   swipe a clear, sent with `via` `tray_swipe`: Android sends the same delete for a swipe, a stack or
   bundle swipe and Clear all, so the app waits one second and clears only when no other row left the
-  shade within one second of it. A stack swipe and Clear all on several rows still only hide. Buttons ACK, SNOOZE (for `snooze_default`), CLEAR are deliberate taps and do sync.
+  shade within one second of it. Pinned notifications always only hide on a shade swipe.
+  A stack swipe and Clear all on several rows still only hide. Buttons ACK, SNOOZE (for `snooze_default`), CLEAR are deliberate taps and do sync.
 - Incoming `dismissed`/`resolved` event -> `NotificationManager.cancel(tag)`. That is the headline feature.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
 - Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
@@ -1784,33 +1807,45 @@ moves it to another section. Each setting has a plain label, a one-line
 description and the keywords below. Its id is the anchor on web
 (`/app/settings#sound`) and the key Android uses to scroll to it.
 
+On web a side list of the sections sits beside the settings on a wide
+screen and above them as a row of links on a phone. One section shows at a
+time. A link to a setting id (`#sound`, `#devices`) or a heading inside one
+opens its section, so old links keep working. Each setting shows one short
+sentence; anything longer sits under "Learn more". Settings save as they
+change and say "Saved." where the form was; a typed box saves on Enter or
+when focus leaves its setting. Forms that work without JavaScript still post
+as before.
+
 Search sits at the top. It matches when the typed text, trimmed and ignoring
-case, appears in the label, the description or a keyword. Matching settings
-show under their section name; a section with no match hides. Nothing
-matching shows "No settings match" with the typed text and a way to clear it.
-Search only ever lists what this device can open: a setting the signed-in
-token may not use is left out of the page, not greyed in the results. With
-JavaScript off the web page shows every section and no search box.
+case, appears in the label, the description, the Learn more text or a
+keyword, in any section. Matching settings show under their section name; a
+section with no match hides. Clearing the search goes back to the section
+that was open. Nothing matching shows "No settings match" with the typed
+text and a way to clear it. Search only ever lists what this device can
+open: a setting the signed-in token may not use is left out of the page, not
+greyed in the results. With JavaScript off the web page shows every section
+and no search box.
 
 | Section | Id | Label | Keywords | Where |
 |---|---|---|---|---|
 | Notifications | `sound` | Sound | sound, chime, ring, audio, volume | both |
 | Notifications | `push` | Browser notifications | push, system notification, pop up, desktop, alert | web |
-| Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic | both |
+| Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar | both. Web: one table, a row per topic, with Subscribed, Keep cleared, Previews and Icon columns |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
+| Notifications | `full-screen-alerts` | Priority 5 alerts over the lock screen | urgent, full-screen, alarm | Android, per topic and phone |
 | Notifications | `muted-topics` | Muted topics | mute, topic, pop up, quiet | Android |
 | Notifications | `status-icons` | Status bar icons | status, icon, status bar, topic, small icon | Android |
 | Notifications | `battery` | Battery | battery, background, delayed, killed, optimization | Android |
 | Inbox | `stack` | Stack by topic | group, fold, bundle, collapse | both |
-| Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, commands, accessibility | web |
+| Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, keyboard, commands, accessibility | web |
 | Inbox | `swipe` | Swipe buttons | swipe, gesture, slide, buttons | both |
 | Inbox | `full-swipe` | Full swipe acts | swipe, fast, gesture, one move | Android |
 | Inbox | `snooze` | Snooze times | later, remind, postpone, default time | both |
 | Inbox | `keep-cleared` | Cleared messages | delete, keep, retention, history, days | web |
 | Inbox | `drop-cleared` | Remove cleared items | hide, cleared tab, remove | Android |
 | Display | `formatting` | Message text | markdown, formatting, links, preview, site icons | web |
-| Display | `topic-icons` | Topic icons | icon, image, avatar, picture | web |
+| Notifications | `topic-icons` | Topic icons | icon, image, avatar, picture | web: the Icon column of the Topics table |
 | Display | `format` | Message format check | format, markdown check, broken, warning | web, only with findings |
 | Display | `appearance` | Appearance | theme, dark mode, light mode, colors, system | both: System, Light or Dark, kept per device |
 | Display | `color-rules` | Color rules | color, colour, highlight, severity, priority, tint, bar, gradient | web, only where the token may change them |
@@ -1822,8 +1857,8 @@ JavaScript off the web page shows every section and no search box.
 | Devices | `add-agent` | Add an agent | agent, ai, bot, invite, mcp, token | web, admin only |
 | Integrations | `senders` | Senders | sender, rules, bot, agent, allow | both, only where the token may manage senders |
 | Integrations | `test-send` | Send a test notification | test, curl, publish, try, api | web |
-| Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration | web, admin only |
-| Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web |
+| Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration, discord, slack, github | web, admin only. Adding one sits behind "Add a webhook" |
+| Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web. Adding one sits behind "Add a template" |
 | About | `about` | Version | version, what's new, changelog, release, update, build | both. Web: the running version, What's new, and the per-browser switch for the after-update note (section 5.2). Android: this app's version and the shown server's side by side with a plain line when one is newer, What's new from the server or, when it cannot be reached, the released versions built into the app, and the phone's switch for its after-update note |
 
 The Android version line stays at the foot of the page, outside the sections.
