@@ -22,6 +22,14 @@ import (
 	"github.com/coder/websocket"
 )
 
+func TestInvalidListenReturnsError(t *testing.T) {
+	s, err := New(Options{Listen: "invalid", DB: filepath.Join(t.TempDir(), "clrd.db")})
+	if err == nil {
+		s.Close()
+		t.Fatal("invalid listen address accepted")
+	}
+}
+
 // newTest starts a server on a temp database and returns it with an admin token.
 func newTest(t *testing.T) (*Server, *httptest.Server, string) {
 	t.Helper()

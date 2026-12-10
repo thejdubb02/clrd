@@ -23,6 +23,7 @@ struct Inner {
     online: bool,
     epoch: String,
     seq: u64,
+    forced_resets: usize,
     floor: u64, // events at or below this are pruned
     events: Vec<(u64, Value)>,
     rows: BTreeMap<String, Value>,
@@ -91,6 +92,10 @@ impl Fake {
             }
         });
         fake
+    }
+
+    pub fn force_resets(&self, count: usize) {
+        self.inner.lock().unwrap().forced_resets = count;
     }
 
     pub fn publish(&self, id: &str, extra: Value) {
@@ -392,7 +397,8 @@ fn serve(mut conn: TcpStream, inner: Arc<Mutex<Inner>>) {
         {
             // Replay and subscribe under one lock, so no event falls between.
             let mut i = inner.lock().unwrap();
-            if since > i.seq || since < i.floor {
+            if i.forced_resets > 0 || since > i.seq || since < i.floor {
+                i.forced_resets = i.forced_resets.saturating_sub(1);
                 let _ = ws.send(Message::text(json!({"type": "reset"}).to_string()));
             } else {
                 for (seq, ev) in &i.events {

@@ -317,8 +317,8 @@ func (s *Server) deliverHooks(ctx context.Context) error {
 				return
 			}
 			code, sendErr := s.sendHook(ctx, j)
-			if ctx.Err() != nil {
-				return // shutting down: try again next start
+			if ctx.Err() != nil && (sendErr != nil || code < 200 || code >= 300) {
+				return // shutting down with no successful result: try again next start
 			}
 			if j.kind == "github" && (sendErr != nil || code < 200 || code > 299) {
 				if p, _ := githubHooksPaused(ctx, s.db); p {

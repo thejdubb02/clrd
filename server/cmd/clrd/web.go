@@ -95,7 +95,7 @@ func linkToken(a string) string {
 		return strings.TrimSpace(v)
 	}
 	if u, p, ok := (&http.Request{Header: http.Header{"Authorization": {"Basic " + v}}}).BasicAuth(); ok && strings.EqualFold(scheme, "Basic") {
-		if strings.HasPrefix(p, "clrd_") {
+		if strings.HasPrefix(p, "clrd_") || strings.HasPrefix(p, "tk_") {
 			return p
 		}
 		return u
@@ -180,7 +180,7 @@ func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 		if !want[st] {
 			continue
 		}
-		rows, err := a.s.List(ctx, tok, server.ListQuery{State: st, Topics: topics, Q: q.Q, Limit: webLimit, All: q.Topic != ""})
+		rows, err := a.s.List(ctx, tok, server.ListQuery{State: st, Topics: topics, Q: q.Q, Limit: webLimit, PinnedFirst: st != server.Dismissed && st != server.Resolved, All: q.Topic != ""})
 		if err != nil {
 			return snap, err
 		}
@@ -190,7 +190,13 @@ func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 		}
 		snap.Items = append(snap.Items, items...)
 	}
-	sort.Slice(snap.Items, func(i, j int) bool { return snap.Items[i].CreatedAt.After(snap.Items[j].CreatedAt) })
+	sort.Slice(snap.Items, func(i, j int) bool {
+		a, b := snap.Items[i], snap.Items[j]
+		if a.Pinned != b.Pinned {
+			return a.Pinned
+		}
+		return a.CreatedAt.After(b.CreatedAt)
+	})
 	tc, err := a.s.Topics(ctx, tok)
 	if err != nil {
 		return snap, err

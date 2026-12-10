@@ -121,6 +121,9 @@ offline catches up the moment it reconnects.
   sections with a search box that also finds a setting by keywords such as
   "do not disturb", and an About section shows the running version and
   what changed in each version, with a dismissible What's new note after an update.
+- **Pinned and urgent alerts.** Pinned cards stay at the top of the web inbox
+  until cleared or resolved. Android can show priority 5 alerts full screen
+  for topics you select. [Android alert settings](android/README.md#full-screen-alerts-and-pins).
 - **Android app.** Kotlin, no Google Play Services, so it runs on GrapheneOS
   and LineageOS on Android 8 or newer. It can receive from several servers.
   Reply, copy and link buttons in the tray, notifications stacked by

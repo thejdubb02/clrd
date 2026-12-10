@@ -373,7 +373,12 @@ impl Server {
         // Every address the name resolves to, in order: the first may be an
         // IPv6 route that goes nowhere while the next one works.
         let mut tcp = Err(retry("server address did not resolve"));
-        for addr in (host, port).to_socket_addrs().map_err(retry)? {
+        // URI authorities bracket IPv6 literals; the socket API takes the bare address.
+        let socket_host = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        for addr in (socket_host, port).to_socket_addrs().map_err(retry)? {
             tcp = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(retry);
             if tcp.is_ok() {
                 break;
@@ -405,8 +410,8 @@ impl Server {
 
 type Stream = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
 
-/// Reads one socket until it fails or `stop` is set. `Ok(true)` asks for an
-/// immediate reconnect (the open list was just fetched after a reset).
+/// Reads one socket until it fails or `stop` is set. `Ok(true)` asks for a
+/// reconnect after fetching the open list on a reset.
 fn follow<S: Sink>(
     server: &Server,
     engine: &Mutex<Engine<S>>,
@@ -485,6 +490,7 @@ pub fn run<S: Sink>(
     mut on_status: impl FnMut(Status),
 ) -> Result<(), Error> {
     let mut attempt = 0u32;
+    let mut reset_retry = false;
     while !stop.load(Ordering::Relaxed) {
         on_status(Status::Connecting);
         let mut connected = false;
@@ -493,16 +499,21 @@ pub fn run<S: Sink>(
             on_status(s);
         };
         let asked = match follow(server, engine, stop, &mut status) {
-            Ok(true) => {
+            Ok(true) if connected || !reset_retry => {
+                reset_retry = true;
                 attempt = 0;
                 continue;
             }
+            Ok(true) => None, // the immediate reconnect also reset
             Ok(false) => break,
             Err(Error::Auth) => {
                 on_status(Status::AuthFailed);
                 return Err(Error::Auth);
             }
-            Err(Error::Retry(_, asked)) => asked,
+            Err(Error::Retry(_, asked)) => {
+                reset_retry = false;
+                asked
+            }
         };
         on_status(Status::Offline);
         if connected {
@@ -529,6 +540,18 @@ pub fn run<S: Sink>(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn streams_from_an_ipv6_literal() {
+        let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let peer = std::thread::spawn(move || {
+            let (conn, _) = listener.accept().unwrap();
+            tungstenite::accept(conn).unwrap();
+        });
+        assert!(Server::new(&base, "t").stream(0).is_ok());
+        peer.join().unwrap();
+    }
 
     #[test]
     fn a_redirected_sign_out_is_not_reported_as_done() {

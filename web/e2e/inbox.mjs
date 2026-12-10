@@ -82,6 +82,39 @@ try {
 
   await checkCommandPalette(page);
 
+  // A settings broadcast changes shortcuts in place on sender pages. It
+  // must leave an unfinished service form alone.
+  {
+    const draft = await page.context().newPage();
+    let socket;
+    await draft.routeWebSocket('**/api/v1/ws?*', ws => { socket = ws; });
+    await draft.goto(base + '/app/senders/add');
+    const name = draft.locator('#as-name');
+    await name.fill('unfinished service');
+    assert.ok(socket, 'sender page opened a settings stream');
+    const reloaded = draft.waitForEvent('framenavigated', { timeout: 500 }).then(() => true, () => false);
+    socket.send(JSON.stringify({ type: 'settings', settings: {
+      single_key_shortcuts: false, snooze_default: '2h', snooze_intervals: ['2h'],
+    } }));
+    assert.equal(await reloaded, false, 'remote settings reloaded the sender form');
+    await draft.locator('[data-inbox][data-no-single-key]').waitFor({ state: 'attached', timeout: 3000 });
+    assert.equal(await name.inputValue(), 'unfinished service');
+
+    // Saving a theme in place does not leave the Settings form dirty.
+    await draft.goto(base + '/app/settings');
+    await draft.route('**/api/v1/settings', route => route.fulfill({ json: { theme: 'high-contrast' } }));
+    await draft.locator('#palette-pick').selectOption('high-contrast');
+    await draft.getByRole('button', { name: 'Save theme' }).click();
+    await draft.locator('[data-palette-status]').filter({ hasText: 'Theme saved.' }).waitFor();
+    const applied = draft.waitForEvent('framenavigated', { timeout: 3000 });
+    socket.send(JSON.stringify({ type: 'settings', settings: {
+      snooze_default: '2h', snooze_intervals: ['2h'],
+    } }));
+    await applied;
+    await draft.close();
+  }
+
+
   // Empty first run: one tip card, send-a-test first; Next moves on, and Copy
   // holds this instance's own address.
   const tip = page.locator('[data-tip]:visible');
@@ -777,7 +810,13 @@ try {
   await setp.goto(`${base}/app/settings#formatting`);
   const iconSw = setp.getByRole('switch', { name: 'Show site icons next to links' });
   assert.ok(await iconSw.isChecked());
-  await Promise.all([setp.waitForEvent('load'), iconSw.click()]); // saved, then the page reloads
+  // Saved in place, without a reload, so other drafts on the page survive.
+  const displaySaved = async act => {
+    await setp.locator('[data-display-status]').evaluate(e => { e.textContent = ''; });
+    await act();
+    await setp.locator('[data-display-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 });
+  };
+  await displaySaved(() => iconSw.click());
   assert.equal(await setp.getByRole('switch', { name: 'Show site icons next to links' }).isChecked(), false, 'switch not saved');
   await mp.locator('[data-fmt="true,true,false,false"]').waitFor({ state: 'attached' });
   assert.equal(await fbody.locator('img.favicon').count(), 0, 'site icon still shown with the setting off');
@@ -794,7 +833,7 @@ try {
   assert.equal(asked.length, 0, 'preview fetched with previews off');
   await setp.goto(`${base}/app/settings#topics`);
   await setp.locator('#tp-infra').selectOption('on');
-  await setp.waitForEvent('load');
+  await setp.locator('[data-topic-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 }); // saved in place, no reload
   assert.equal(await setp.locator('#tp-infra').inputValue(), 'on', 'topic preview not saved');
   await mp.locator('[data-tprev="infra=true;"]').waitFor({ state: 'attached' });
   const prev = mp.locator('article.card', { hasText: 'Formatted' }).locator('a.preview');
@@ -1399,13 +1438,19 @@ try {
     assert.deepEqual(await topicKeep(), {}, 'and saves nothing');
     let msg = '';
     kp.once('dialog', d => { msg = d.message(); d.accept(); });
-    await Promise.all([kp.waitForEvent('load'), sel.selectOption('7')]);
+    // Saved in place, without a reload.
+    const keepSaved = async value => {
+      await kp.locator('[data-topic-status]').evaluate(e => { e.textContent = ''; });
+      await sel.selectOption(value);
+      await kp.locator('[data-topic-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 });
+    };
+    await keepSaved('7');
     assert.match(msg, /deletes 3 cleared messages in keepy/, 'asks with the count');
     assert.deepEqual(asked, ['?keep_cleared_days=1&topic=keepy', '?keep_cleared_days=7&topic=keepy'], 'the preview is for that topic only');
     assert.deepEqual(await topicKeep(), { keepy: 7 }, 'Yes saves it');
     assert.equal(await sel.inputValue(), '7', 'and the page shows it');
     kp.once('dialog', d => d.accept());
-    await Promise.all([kp.waitForEvent('load'), sel.selectOption('')]);
+    await keepSaved('');
     assert.deepEqual(await topicKeep(), {}, 'Default drops it');
     assert.equal(asked.at(-1), '?keep_cleared_days=default&topic=keepy', 'Default previews the exact global keep, not whole days (#336)');
     await ctx.close();
@@ -2197,6 +2242,17 @@ try {
     assert.deepEqual(await pp.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(r => new URL(r.scope).pathname)), ['/app'], 'the push worker registered before opting in');
     assert.equal(await subscribed(), false);
 
+    // A registration can already be redundant when its promise settles.
+    await pp.evaluate(() => {
+      navigator.serviceWorker.register = async () => ({
+        installing: Object.assign(new EventTarget(), { state: 'redundant' }),
+      });
+    });
+    await btn.click();
+    await pp.locator('[data-push-hint]').filter({ hasText: 'Could not turn notifications on' }).waitFor({ timeout: 3000 });
+    assert.equal(await btn.isEnabled(), true, 'an already failed worker left the control disabled');
+    await pp.evaluate(() => { delete navigator.serviceWorker.register; window.asked = 0; });
+
     const swe = ctx.waitForEvent('serviceworker');
     await btn.click();
     await ready('Turn off notifications');
@@ -2644,6 +2700,125 @@ try {
       await ctx.close();
       console.log('ok: under a sub-path the inbox and sign-in code requests stay inside it and a setting saves');
     } finally { srv2?.kill(); }
+  }
+
+  // The destination kind controls the fields. A rejected form keeps the
+  // entered destination but does not echo the authentication secret.
+  {
+    const ctx = await browser.newContext({ timezoneId: 'America/Chicago' });
+    assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: token('review-hook-form') } })).ok());
+    const p = await ctx.newPage();
+    await p.goto(base + '/app/settings#webhooks');
+    const form = p.locator('[data-hook-add]');
+    const kind = form.getByLabel('Kind');
+    await kind.selectOption('discord');
+    assert.equal(await form.getByLabel('Body template').isVisible(), false);
+    assert.equal(await form.getByLabel('Secret', { exact: true }).isVisible(), false);
+    await kind.selectOption('github');
+    await form.getByLabel('Topic').fill('draft-hooks');
+    await form.getByLabel('Name').fill('bad-destination');
+    await form.getByLabel('URL').fill('https://example.invalid/not-github');
+    await form.getByLabel('Secret', { exact: true }).fill('fixture-secret');
+    await form.getByRole('button', { name: 'Add webhook' }).click();
+    await form.locator('[data-hook-error]').waitFor();
+    assert.equal(await form.getByLabel('URL').inputValue(), 'https://example.invalid/not-github');
+    assert.equal(await form.getByLabel('Name').inputValue(), 'bad-destination');
+    assert.equal(await form.getByLabel('Secret', { exact: true }).inputValue(), '');
+
+    await p.goto(base + '/app/settings#formatting');
+    const times = p.locator('[data-snooze-settings] [name=times]');
+    await times.fill('12m, 1h');
+    const settingsSearch = p.getByLabel('Search settings');
+    await settingsSearch.fill('message text');
+    await p.getByLabel('Show Markdown formatting').click();
+    await p.locator('[data-display-status]').filter({ hasText: 'Saved.' }).waitFor({ timeout: 3000 });
+    assert.equal(await settingsSearch.inputValue(), 'message text');
+    assert.equal(await times.inputValue(), '12m, 1h', 'saving display settings lost the snooze draft');
+    await ctx.close();
+  }
+
+  // Live refreshes keep localized timestamps, and a permalink keeps its
+  // card visible as the notification moves to another view.
+  {
+    const ctx = await browser.newContext({ timezoneId: 'America/Chicago' });
+    assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: token('review-live-refresh') } })).ok());
+    const p = await ctx.newPage();
+    let socket;
+    await p.routeWebSocket('**/api/v1/ws?*', ws => { socket = ws; });
+    await p.goto(base + '/app/settings');
+    const time = p.locator('[data-live=linked] time').first();
+    const localized = await time.getAttribute('title');
+    await time.evaluate(el => { el.title = 'Awaiting refresh'; });
+    socket.send(JSON.stringify({ type: 'devices' }));
+    await until(p, () => document.querySelector('[data-live=linked] time')?.title !== 'Awaiting refresh');
+    assert.equal(await time.getAttribute('title'), localized, 'the live update replaced localized time with UTC text');
+
+    const n = await api(phone, '/api/v1/notifications', { topic: 'permalink', message: 'live card' });
+    await p.goto(base + '/app/n/' + n.id);
+    const c = p.locator('article[data-id]');
+    await c.evaluate(el => {
+      window.leftPermalink = false;
+      new MutationObserver(() => {
+        if (el.classList.contains('is-leaving')) window.leftPermalink = true;
+      }).observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+    const snoozed = await api(phone, '/api/v1/notifications/' + n.id + '/snooze', { for: '1h' });
+    socket.send(JSON.stringify({ type: 'state', seq: snoozed.seq, notification: snoozed }));
+    await p.locator('article[data-state=snoozed]').waitFor();
+    assert.equal(await p.evaluate(() => window.leftPermalink), false, 'the permalink card left before coming back snoozed');
+    assert.match(await p.locator('[data-back]').getAttribute('href'), /^\/app\/snoozed\?/);
+
+    // Two switches can save at once. The first reply must not unload the
+    // second request, and the completed group reloads only once.
+    await api(phone, '/api/v1/notifications', { topic: 'subscription-test', message: 'topic switch' });
+    await p.goto(base + '/app/settings');
+    let releaseSecond, bothRequested;
+    const second = new Promise(resolve => { releaseSecond = resolve; });
+    const both = new Promise(resolve => { bothRequested = resolve; });
+    let requests = 0;
+    await p.route('**/api/v1/subscriptions', async route => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      if (++requests === 1) await both;
+      else { bothRequested(); await second; }
+      await route.fulfill({ json: {} });
+    });
+    let navigated = false;
+    p.on('framenavigated', () => { navigated = true; });
+    await p.locator('[data-sub="permalink"] [name=on]').click();
+    await p.locator('[data-sub="subscription-test"] [name=on]').click();
+    await both;
+    await p.waitForTimeout(500); // the first reply has arrived, the second is held
+    const early = navigated;
+    const done = early ? Promise.resolve() : p.waitForEvent('framenavigated', { timeout: 3000 });
+    releaseSecond();
+    await done;
+    assert.equal(requests, 2);
+    assert.equal(early, false, 'first subscription save reloaded while the second was outstanding');
+
+    const a = await api(phone, '/api/v1/notifications', { topic: 'overlap', message: 'First overlap' });
+    await api(phone, '/api/v1/notifications', { topic: 'overlap', message: 'Second overlap' });
+    await p.evaluate(() => localStorage.setItem('clrd.stack', '1'));
+    await p.goto(base + '/app');
+    let finishClear, bothClears;
+    const finish = new Promise(resolve => { finishClear = resolve; });
+    const started = new Promise(resolve => { bothClears = resolve; });
+    let clears = 0;
+    await p.route('**/api/v1/notifications/clear', async route => {
+      if (++clears === 1) await started;
+      else { bothClears(); await finish; }
+      await route.fulfill({ status: 403, json: {} });
+    });
+    await p.locator('[data-stack="overlap"] [data-act=clear-stack]').click();
+    await p.locator('[data-act=clear-all]').click();
+    await p.locator('[data-toast]').filter({ hasText: 'The server refused that' }).waitFor();
+    const remote = await api(phone, '/api/v1/notifications/' + a.id + '/dismiss');
+    socket.send(JSON.stringify({ type: 'state', seq: remote.seq, notification: remote }));
+    await p.waitForTimeout(500);
+    const waiting = await p.locator(`[data-id="${a.id}"]`).count();
+    finishClear();
+    assert.equal(waiting, 1, 'the first clear released an ID still held by the second');
+    await p.evaluate(() => localStorage.removeItem('clrd.stack'));
+    await ctx.close();
   }
 } finally {
   await browser?.close();

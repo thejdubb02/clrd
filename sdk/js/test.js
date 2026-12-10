@@ -147,3 +147,27 @@ test("event polling drops stale history on reset or epoch change, and propagates
   const denied = new Client({ url, fetch: async () => Response.json({ code: "forbidden" }, { status: 403 }) });
   await assert.rejects(denied.pollEvents(head), { status: 403, code: "forbidden" });
 });
+
+test("rejects a successful response containing HTML", async () => {
+  const client = new Client({ url, fetch: async () => new Response("<html>Sign in</html>") });
+  await assert.rejects(client.pollEvents(), { name: "ClrdError", status: 200 });
+});
+
+test("timeouts also bound response body reads", async () => {
+  const client = new Client({
+    url,
+    timeoutMs: 5,
+    fetch: async (_url, options) => ({
+      ok: true,
+      status: 200,
+      text: () => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve("{}"), 100);
+        options.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(options.signal.reason);
+        }, { once: true });
+      }),
+    }),
+  });
+  await assert.rejects(client.list(), { name: "TimeoutError" });
+});

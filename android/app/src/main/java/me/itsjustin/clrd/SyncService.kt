@@ -158,7 +158,7 @@ class ActionReceiver : BroadcastReceiver() {
         if (intent.action == Tray.ACTION_DISMISS) { // a swipe or Clear all: hide here only (#265), unless a lone swipe clears (#271)
             if (!acct.hide(listOf(id), gen)) return
             app.leftShade(1)
-            if (app.shadeClears) app.swiped(id, server, acct, gen)
+            if (app.shadeClears && !intent.getBooleanExtra(Tray.EXTRA_PINNED, false)) app.swiped(id, server, acct, gen)
             return
         }
         if (intent.action == Tray.ACTION_DEVICE) { // a sender's copy, HTTP or broadcast button

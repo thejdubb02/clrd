@@ -92,6 +92,7 @@ class SyncClientTest {
                         else if (path.contains("noact")) MockResponse().setResponseCode(403).setBody("""{"error":"token lacks the act scope","code":"forbidden"}""")
                         else if (path.contains("denied")) MockResponse().setResponseCode(403).setBody("""{"error":"no","code":"approve_denied"}""")
                         else if (path.contains("badtext")) MockResponse().setResponseCode(400).setBody("""{"error":"text over 1000 characters","code":"bad_request"}""")
+                        else if (path.contains("asked-invalid") && posts.count { it == path } == 1) MockResponse().setResponseCode(202).setBody("""{"id":"prompt","created_at":"invalid"}""")
                         else if (path.contains("asked")) MockResponse().setResponseCode(202).setBody(notifJson("prompt", "active", 7))
                         else MockResponse().setBody(answer(path))
                     }
@@ -218,6 +219,24 @@ class SyncClientTest {
         assertTrue(exec.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals("dismissed", store.rows["a"]!!.state)
         assertEquals(9L, store.lastSeq())
+    }
+
+    @Test fun stopDiscardsScheduledReplayAndRetryWork() {
+        val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        onConnect = { _, ws -> ws.send(ev(1, "waiting", "active")) }
+        start(replayQuietMs = 3_600_000, exec = exec)
+        await { serverSockets.isNotEmpty() }
+        client!!.stop()
+        assertTrue(exec.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test fun invalidApprovalPromptIsRetried() {
+        store.queue += Pending(1, "asked-invalid", "reply", """{"reply":"yes","seq":4}""")
+        current = { notifJson(it, "active", 4) }
+        start()
+        await { store.queue.isEmpty() }
+        assertEquals(2, posts.size)
+        assertEquals(listOf("confirm"), store.outcomes)
     }
 
     @Test fun replayIsCoalescedAndSeqSaved() {
@@ -692,11 +711,15 @@ class SyncClientTest {
         assertEquals("""{"via":"app"}""", server.takeRequest().body.readUtf8())
     }
 
-    @Test fun aFailedPartialSaveIsRetried() {
+    @Test fun aFailedReplaySaveIsRetriedFromTheSameCursor() {
         store.failOnce = true
-        onConnect = { n, ws -> if (n == 1) ws.send(ev(1, "a", "active")) } // and no `ready` yet
-        start(replayQuietMs = 100)
+        onConnect = { _, ws ->
+            ws.send(ev(1, "a", "active"))
+            ws.send("""{"type":"ready","seq":1}""")
+        }
+        start()
         await { store.rows["a"] != null }
+        assertEquals(listOf("0", "0"), wsSince)
     }
 
     @Test fun aShowAfterAHideInTheReplayIsAFreshAlert() { // #589
@@ -724,40 +747,81 @@ class SyncClientTest {
         assertEquals(listOf(false), store.quiet.toList())
     }
 
-    @Test fun aQuietPartialSaveMakesNoShow() { // #589: a replay saved quietly stays quiet
-        onConnect = { n, ws ->
-            if (n == 1) {
-                ws.send(ev(1, "w", "snoozed"))
-                ws.send(ev(2, "w", "active"))
-            } // and no `ready` yet
-        }
-        start(replayQuietMs = 100)
-        await { store.rows["w"]?.state == "active" }
-        assertEquals(emptyMap<String, Long>(), store.shown.first())
+    @Test fun aStandaloneSendRequiresTheSameDatabase() {
+        store.epoch = "original"
+        store.queue += Pending(1, "a", "dismiss")
+        val api = Api(http, server.url("/").toString(), "tok")
+        open = { """{"notifications":[],"seq":0,"epoch":"replacement"}""" }
+        assertTrue(runCatching { flushPending(store, api) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(posts.isEmpty())
+        assertEquals(1, store.queue.size)
+
+        open = { """{"notifications":[],"seq":0,"epoch":"original"}""" }
+        flushPending(store, api)
+        assertEquals(listOf("/api/v1/notifications/a/dismiss"), posts)
+        assertTrue(store.queue.isEmpty())
     }
 
-    @Test fun aFullReplayBufferIsSavedQuietly() {
+    @Test fun anUnverifiedDatabaseCannotReceiveOldPendingActions() {
+        store.epoch = "original"
+        store.queue += Pending(1, "a", "dismiss")
+        start()
+        await { serverSockets.isNotEmpty() }
+        Thread.sleep(200)
+        assertTrue(posts.isEmpty())
+        serverSockets.last().send("""{"type":"ready","seq":0,"epoch":"original"}""")
+        await { store.queue.isEmpty() }
+        assertEquals(listOf("/api/v1/notifications/a/dismiss"), posts)
+    }
+
+    @Test fun aFullReplayBufferFromAnotherDatabaseUsesTheOpenListWithoutSavingItsRows() {
+        store.epoch = "original"
+        open = { """{"notifications":[${notifJson("fresh", "active", 501)}],"seq":501,"epoch":"replacement"}""" }
         onConnect = { n, ws ->
             if (n == 1) {
                 (1..500L).forEach { ws.send(ev(it, "r$it", "active")) }
-                ws.send(ev(501, "last", "active"))
-                ws.send("""{"type":"ready","seq":501}""")
             }
+            ws.send("""{"type":"ready","seq":501,"epoch":"replacement"}""")
         }
         start()
         await { SyncClient.Status.CONNECTED in statuses }
-        assertEquals(listOf(true, true), store.quiet) // the rest of a replay that was already saved quietly stays quiet
+        assertEquals(2, lists.size) // the epoch probe, then the open list
+        assertTrue(store.applies.flatten().none { it.id.startsWith("r") })
+        assertEquals(setOf("fresh"), store.rows.keys)
     }
 
-    @Test fun aSlowReplayIsSavedQuietlyAndOnlyReadyMeansInSync() {
-        onConnect = { n, ws -> if (n == 1) ws.send(ev(1, "a", "active")) } // and no `ready` yet
-        start(replayQuietMs = 100)
-        await { store.rows["a"] != null }
-        Thread.sleep(300)
-        assertTrue(store.quiet.all { it })
-        assertTrue("$statuses", SyncClient.Status.CONNECTED !in statuses)
-        serverSockets.last().send("""{"type":"ready","seq":1}""")
+    @Test fun aFullReplayBufferFromOurDatabaseIsSavedQuietlyAndKeepsHistory() {
+        store.epoch = "same"
+        store.rows["old"] = Notif.fromJson(org.json.JSONObject(notifJson("old", "dismissed", 1)))
+        open = { """{"notifications":[],"seq":1,"epoch":"same"}""" }
+        onConnect = { n, ws ->
+            if (n == 1) (2..501L).forEach { ws.send(ev(it, "r$it", "active")) }
+            ws.send("""{"type":"ready","seq":501,"epoch":"same"}""")
+        }
+        start()
         await { SyncClient.Status.CONNECTED in statuses }
+        assertEquals(1, lists.size) // the epoch probe only: no reset
+        assertEquals(1, serverSockets.size)
+        assertEquals(Notif.DISMISSED, store.rows["old"]?.state)
+        assertEquals(500, store.rows.keys.count { it.startsWith("r") })
+        assertTrue(store.quiet.all { it })
+    }
+
+    @Test fun aSlowReplayStaysQuietAndDoesNotSaveBeforeReady() {
+        onConnect = { n, ws -> if (n == 1) {
+            ws.send(ev(1, "a", "snoozed"))
+            ws.send(ev(2, "a", "active"))
+        } }
+        start(replayQuietMs = 100)
+        await { serverSockets.isNotEmpty() }
+        Thread.sleep(300)
+        assertTrue(store.applies.isEmpty())
+        assertTrue("$statuses", SyncClient.Status.CONNECTED !in statuses)
+        serverSockets.last().send("""{"type":"ready","seq":2}""")
+        await { SyncClient.Status.CONNECTED in statuses }
+        assertEquals(Notif.ACTIVE, store.rows["a"]?.state)
+        assertEquals(listOf(true), store.quiet)
+        assertEquals(emptyMap<String, Long>(), store.shown.single())
     }
 
     @Test fun aReplayDroppedBeforeASaveDoesNotMoveTheCursor() {
@@ -838,7 +902,7 @@ class SyncClientTest {
         val again = CopyOnWriteArrayList<Boolean>()
         val answers = CopyOnWriteArrayList<Boolean>()
         val shown = CopyOnWriteArrayList<Map<String, Long>>()
-        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>) {
+        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, liveAlert: Boolean) {
             if (failOnce) { failOnce = false; throw IllegalStateException("disk full") }
             applies += notifs
             this.shown += shown

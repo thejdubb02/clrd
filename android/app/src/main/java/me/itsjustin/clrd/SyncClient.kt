@@ -26,7 +26,7 @@ interface Store {
      * [shown] (#589): cards a replay hid and then showed again, with the seq of the show. A fresh alert, even
      * while showing, unless that show is this phone's own change.
      */
-    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap())
+    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), liveAlert: Boolean = false)
 
     /**
      * Said just before [apply] for a live event, never for a replay (#598): the inbox may move these cards.
@@ -69,8 +69,9 @@ private val sharedSendLock = Any()
  * Every connect opens `/api/v1/ws?since=<last seq>` and sends queued user actions alongside, on their
  * own thread, so a send that hangs or keeps failing never holds back events from other devices.
  * Replayed events are coalesced per notification until `ready`, so a phone that was
- * offline does not buzz for things that were already cleared elsewhere. A replay too long to
- * hold (500 rows, or 5 s) is saved in parts without a sound; only `ready` reports "in sync".
+ * offline does not buzz for things that were already cleared elsewhere. Slow replays stay quiet.
+ * A replay at the 500-row memory limit is saved quietly in parts once a probe confirms the epoch;
+ * another database resets to its open list. Otherwise the replay reaches the store only after `ready`.
  * Socket state is touched only on [exec], one thread, so there are no locks.
  */
 class SyncClient(
@@ -103,6 +104,7 @@ class SyncClient(
     private var flushNotBefore = 0L // System.nanoTime(); a busy server's Retry-After for sends, touched only on [sender]
     private var connectNotBefore = 0L // the same for the socket, touched only on [exec]
 
+    @Volatile private var streamConfirmed = false
     private var replaying = false
     private val buffer = LinkedHashMap<String, Notif>()
     private val marks = LinkedHashMap<String, Notif>() // replayed marks on cards not in [buffer]: saved quietly with it, after `ready` checks the epoch
@@ -110,6 +112,7 @@ class SyncClient(
     // #589: cards a buffered event hid, and the seq of the event that showed each one again (a fresh alert on `ready`).
     private val hid = HashSet<String>()
     private val shown = HashMap<String, Long>()
+    private var replayEpochOk = false // this socket's database was probed and is ours, so a full buffer may be saved
     private var replayQuiet = false // part of this replay was already saved quietly, so the rest is too
 
     /** Runs on the sync thread unless stopped. Once stop() has run, calls are dropped, never thrown. */
@@ -124,7 +127,14 @@ class SyncClient(
         // Set here, not on the thread, so nothing queued after this call can send. The lock waits
         // out a save already past its check, so none lands after a new client has started.
         synchronized(saveLock) { stopped = true; readyLocalApi = null }
-        runCatching { exec.execute { gen++; ws?.close(1000, null); ws = null } }
+        runCatching {
+            exec.execute {
+                gen++
+                ws?.close(1000, null)
+                ws = null
+                exec.shutdownNow() // drop delayed reconnects and replay timers after closing on the owning thread
+            }
+        }
         exec.shutdown()
         sender.shutdown()
     }
@@ -152,7 +162,9 @@ class SyncClient(
                 if (stopped || System.nanoTime() < flushNotBefore) return@execute // a retry is already set for then
                 flushRetry?.cancel(false)
                 try {
-                    flushPending(store, currentApi()) { !stopped }
+                    val route = currentApi()
+                    val confirmed = store.epoch().takeIf { streamConfirmed && route === currentApi() }
+                    flushPending(store, route, confirmed) { !stopped }
                 } catch (e: IOException) {
                     // A rejected token will not fix itself; the next connect reports it as AUTH_FAILED.
                     val wait = maxOf(flushRetryMs, (e as? HttpError)?.retryAfterMs ?: 0)
@@ -165,6 +177,7 @@ class SyncClient(
 
     private fun connect(tryLocal: Boolean = true) {
         if (stopped) return
+        streamConfirmed = false
         readyLocalApi = null
         onStatus(Status.CONNECTING)
         streamApi = if (tryLocal && localApi?.matchesEpoch(store.epoch()) == true) localApi else api
@@ -177,6 +190,7 @@ class SyncClient(
         hid.clear()
         shown.clear()
         replayQuiet = false
+        replayEpochOk = false
         bufferSeq = 0 // or a silent new socket would save the dropped replay's cursor with none of its rows
         ws = (if (streamApi === api) http else streamApi.http).newWebSocket(streamApi.wsRequest(store.lastSeq()), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) = onThread(myGen) {
@@ -192,12 +206,7 @@ class SyncClient(
                 fail(response?.let { HttpError(it.code, "ws upgrade", retryAfterMs(it)) } ?: IOException(t))
             }
         })
-        saveReplaySoon(myGen)
-    }
-
-    /** A slow replay, or a server that never says `ready`, must not leave events stuck in the buffer. */
-    private fun saveReplaySoon(myGen: Int) {
-        later(replayQuietMs) { if (myGen == gen && replaying) { saveReplaySoon(myGen); applyBuffer(quiet = true) } } // re-armed first, so a failed save is retried
+        later(replayQuietMs) { if (myGen == gen && replaying) replayQuiet = true }
     }
 
     private fun onThread(myGen: Int, f: () -> Unit) {
@@ -222,12 +231,13 @@ class SyncClient(
                     buffer.remove(n.id) // re-insert so order follows the latest event
                     buffer[n.id] = n
                     bufferSeq = maxOf(bufferSeq, seq)
-                    if (buffer.size >= 500) applyBuffer(quiet = true) // a later event in the replay may still clear these
+                    if (buffer.size + marks.size >= 500) overflow()
                 } else {
                     val type = o.optString("type")
                     saved {
-                        store.live(listOf(n), type == "created" || type == "repeat" || o.optString("via") == "snooze_end")
-                        store.apply(listOf(n), seq, again = type == "repeat") // a missed repeat in a replay does not ring
+                        val alert = type == "created" || type == "repeat" || o.optString("via") == "snooze_end"
+                        store.live(listOf(n), alert)
+                        store.apply(listOf(n), seq, again = type == "repeat", liveAlert = alert) // a missed repeat in a replay does not ring
                     }
                 }
             }
@@ -239,6 +249,7 @@ class SyncClient(
                     // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
                     buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
+                    if (buffer.size + marks.size >= 500) overflow()
                 } else {
                     saved { store.apply(listOf(n), seq, quiet = true) }
                 }
@@ -266,14 +277,30 @@ class SyncClient(
         }
     }
 
+    /**
+     * The buffer is full before `ready`. Its rows reach the store only once the server's database is
+     * confirmed as ours (the same check `ready` makes): then they are saved quietly in parts and the
+     * phone keeps its history. Another database resets to its open list; a failed probe retries.
+     */
+    private fun overflow() {
+        if (!replayEpochOk) {
+            val epoch = try { streamApi.probeEpoch() } catch (e: IOException) { return fail(e) }
+            val saved = store.epoch()
+            if (streamApi === localApi && epoch != saved) return fail(IOException("local server database changed"))
+            if (epoch.isNotEmpty() && saved.isNotEmpty() && epoch != saved) return reset()
+            replayEpochOk = true
+        }
+        replayQuiet = true // a later event in the replay may still clear these
+        applyBuffer(quiet = true)
+    }
+
     private fun endReplay() {
         applyBuffer(quiet = replayQuiet)
         replaying = false
         attempt = 0
-        if (streamApi === localApi) {
-            saved { readyLocalApi = localApi }
-            flushSoon()
-        }
+        if (streamApi === localApi) saved { readyLocalApi = localApi }
+        streamConfirmed = true
+        flushSoon()
         onStatus(Status.CONNECTED)
     }
 
@@ -284,7 +311,6 @@ class SyncClient(
         }
         if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
         store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap())
-        if (quiet && buffer.isNotEmpty()) replayQuiet = true
         buffer.clear()
         hid.clear()
         shown.clear()
@@ -297,6 +323,7 @@ class SyncClient(
      * is simpler and also right for servers that close it.
      */
     private fun reset() {
+        streamConfirmed = false
         gen++
         ws?.close(1000, null)
         ws = null
@@ -314,6 +341,7 @@ class SyncClient(
     }
 
     private fun fail(e: IOException) {
+        streamConfirmed = false
         ws?.cancel() // still open after a bad frame
         ws = null
         gen++
@@ -349,14 +377,24 @@ private fun viaOf(p: Pending) = runCatching { JSONObject(p.body).optString("via"
  * One sender at a time per server ([Store.sendLock], #860): a stopped client's sender stops at [live]
  * instead of sending again what its replacement already sent, and another server never waits on it.
  */
-fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit = synchronized(store.sendLock) {
+fun flushPending(store: Store, api: Api, confirmedEpoch: String? = null, live: () -> Boolean = { true }): Unit = synchronized(store.sendLock) {
+    val epoch = store.epoch()
+    val sameDb = { store.epoch() == epoch }
+    val current = { live() && sameDb() }
+    var checked = epoch.isEmpty() || epoch == confirmedEpoch
     // Several dismisses in a row (a stack swiped away, #108) go out as one clear call, wherever they
     // are in the queue (#425), so an Ack queued first does not split it. In order, so a later reopen
     // of the same row still lands after its dismiss. One via per run, so the server logs each clear
     // the way it was made (#267).
-    while (live()) {
+    while (current()) {
         val queue = store.pending()
         val via = queue.firstOrNull()?.let(::viaOf) ?: return
+        if (!checked) {
+            // Without a ready stream, the read-only REST probe also covers standalone tray sends.
+            if (api.probeEpoch() != epoch) throw IOException("could not confirm the queued actions' database")
+            checked = true
+            if (!current()) return
+        }
         val run = queue.takeWhile { it.action == "dismiss" && viaOf(it) == via }
         if (run.size > 1) {
             val sent = try {
@@ -368,26 +406,34 @@ fun flushPending(store: Store, api: Api, live: () -> Boolean = { true }): Unit =
                 if (!e.dropsAction) throw e
                 false // refused as a batch: sent one by one below
             }
-            if (sent) { run.forEach(store::removePending); continue } // the server's events bring the rows themselves
+            if (sent) {
+                if (!sameDb()) return
+                run.forEach(store::removePending)
+                continue
+            } // the server's events bring the rows themselves
         }
         for (p in run.ifEmpty { queue.take(1) }) {
-            if (!live()) return
-            sendOne(store, api, p)
+            if (!current()) return
+            sendOne(store, api, p, sameDb)
         }
     }
 }
 
 /** Send one queued action and save the server's row; see [flushPending]. */
-private fun sendOne(store: Store, api: Api, p: Pending) {
+private fun sendOne(store: Store, api: Api, p: Pending, sameDb: () -> Boolean) {
     var mine = true // the row after our own action: the person just tapped it, so no sound
     var changed = true // the server took the action, so the row it sends back is our own change (#550)
     val answer = try {
         api.action(p).let { body ->
+            if (!sameDb()) return
             // An ask device gets back the confirm prompt (202), not the question: the question stays unanswered.
             val prompt = p.action == "reply" && runCatching { JSONObject(body).optString("id") }.getOrNull().orEmpty().let { it.isNotEmpty() && it != p.notifId }
             if (!prompt) body else {
                 // Prompt and message first: a failed fetch below resends the tap, and the server answers it with the same prompt.
-                store.apply(listOf(Notif.fromJson(JSONObject(body))), 0, quiet = true)
+                val row = try { Notif.fromJson(JSONObject(body)) }
+                catch (e: org.json.JSONException) { throw IOException("bad approval prompt", e) }
+                catch (e: java.time.format.DateTimeParseException) { throw IOException("bad approval prompt", e) }
+                store.apply(listOf(row), 0, quiet = true)
                 if (!p.told) store.replyOutcome(p, "confirm")
                 changed = false // the question waits for the confirm, so the row fetched below is not our change
                 try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
@@ -395,6 +441,7 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
         }
     } catch (e: HttpError) {
         if (!e.dropsAction) throw e
+        if (!sameDb()) return
         changed = false
         val denied = if (e.reason == "approve_denied" || e.reason == "own_request") e.reason else "forbidden" // forbidden: this token may not
         // A refused tap is still the person's own: the row goes back quietly, with a message saying why.
@@ -405,6 +452,7 @@ private fun sendOne(store: Store, api: Api, p: Pending) {
         // action queued: the event that changed the row may already be behind the cursor.
         try { api.get("/api/v1/notifications/${p.notifId}") } catch (g: HttpError) { if (!g.dropsAction) throw g; null }
     }
+    if (!sameDb()) return
     // A refused Undo leaves the queue before the server's row is saved, so it does not keep that row back (#993).
     val refusedUndo = !changed && p.action == "reopen"
     if (refusedUndo) store.removePending(p)

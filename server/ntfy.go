@@ -279,6 +279,9 @@ func ntfyDelay(v, tz string) (*time.Time, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !t.After(now) {
+		return nil, errf(400, "bad_request", "delay %q must be in the future", v)
+	}
 	if t.After(now.Add(72 * time.Hour)) {
 		return nil, errf(400, "bad_request", "delay %q is more than 3 days ahead", v)
 	}

@@ -676,8 +676,10 @@ func TestNtfyEdgeInputs(t *testing.T) {
 	if code, body := raw(t, "POST", ts.URL+"/edge", admin, "hi", map[string]string{"X-Delay": "253402300800"}); code != 400 {
 		t.Fatalf("delay in year 10000: %d %s", code, body)
 	}
-	if code, body := raw(t, "POST", ts.URL+"/edge", admin, "hi", map[string]string{"X-Delay": "4d"}); code != 400 {
-		t.Fatalf("delay of 4 days: %d %s", code, body)
+	for _, delay := range []string{"4d", "1", "-30m", "0s", "0 days"} {
+		if code, body := raw(t, "POST", ts.URL+"/edge", admin, "hi", map[string]string{"X-Delay": delay}); code != 400 {
+			t.Errorf("invalid delay %q: %d %s", delay, code, body)
+		}
 	}
 }
 

@@ -43,7 +43,11 @@ class ShownServerUiTest {
     private lateinit var b: Account
 
     @Before fun setUp() {
-        server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setBody("{}") }
+        // Save and test reads the topic list, so that answer has to be one (#1072).
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                MockResponse().setBody(if (request.requestUrl?.encodedPath == "/api/v1/topics") """{"topics":[]}""" else "{}")
+        }
         server.start()
         app.account.serverUrl = server.url("/").toString()
         app.account.token = "ta"
@@ -142,8 +146,8 @@ class ShownServerUiTest {
         }
     }
 
-    /** A new token saved while the server cannot be reached still gets a sync started, to connect once the network is back. */
-    @Test fun aTokenSavedOfflineStillStartsSync() {
+    /** A new token the server cannot check is not saved: the working sign-in, its inbox and its sync stay as they were. */
+    @Test fun aTokenEditTheServerCannotCheckKeepsTheOldSignIn() {
         server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(503) }
         val started = org.robolectric.Shadows.shadowOf(app)
         while (started.nextStartedService != null) Unit
@@ -151,10 +155,8 @@ class ShownServerUiTest {
         rule.onAllNodesWithText(s(R.string.token))[0].performScrollTo().performTextReplacement("tnew")
         rule.onAllNodesWithText(s(R.string.save_and_test))[0].performScrollTo().performClick()
         drain()
-        assertEquals("tnew", app.account.token)
-        val i = started.nextStartedService
-        assertEquals(SyncService::class.java.name, i?.component?.className)
-        assertNull("a restart would drop the other servers' connections", i?.action)
+        assertEquals("ta", app.account.token)
+        assertNull("its sync was never stopped, so nothing restarts it", started.nextStartedService)
     }
 
     /** A server whose token was cleared stays in the Servers list (#860), so either one can still be opened. */

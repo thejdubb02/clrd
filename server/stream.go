@@ -569,6 +569,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, tok *Token
 		if !tok.view.all && tok.view.changedBy(e) { // the filtered view changed within this page
 			return errReset
 		}
+		if e.Seq > cur {
+			continue // still check later filtered-view changes, but keep the cursor at this snapshot
+		}
 		if visible(tok, topics, e.Notification.Topic) && hid.passes(tok, e) {
 			out = append(out, rawFor(tok, e))
 		}

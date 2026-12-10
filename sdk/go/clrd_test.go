@@ -168,3 +168,18 @@ func TestReadmeLinksRepo(t *testing.T) {
 		t.Fatal("sdk/go/README.md must link to https://github.com/thejdubb02/clrd")
 	}
 }
+
+func TestErrorUsesHTTPStatus(t *testing.T) {
+	for _, status := range []string{`200`, `"wrong type"`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"error":"forbidden","code":"denied","status":`+status+`}`)
+		}))
+		_, err := New(srv.URL, "clrd_test").Get(context.Background(), "n1")
+		srv.Close()
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || apiErr.Message != "forbidden" {
+			t.Errorf("body status %s: got %v", status, err)
+		}
+	}
+}

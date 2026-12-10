@@ -282,10 +282,14 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    client_max_body_size 16m;
     proxy_buffering off;
     proxy_read_timeout 1h;
 }
 ```
+
+The nginx body limit above allows the default 15 MB attachment plus request
+metadata. Raise it alongside `CLRD_ATTACHMENT_MAX_MB` if you allow larger files.
 
 ### Under a sub-path
 
@@ -293,8 +297,9 @@ To serve clrd at `https://example.com/clrd/` instead of its own host name, put
 the path in `CLRD_BASE_URL` (`https://example.com/clrd`). Every page, link,
 asset, API route and the WebSocket then live under `/clrd/`, and the sign-in
 cookie is scoped to it. The proxy can pass the path through or strip it; both
-work. The path cannot start with `/api`. In Caddy, `handle /clrd/*` with the same `reverse_proxy` line; in nginx,
-the same block as `location /clrd/`. In the Android app, enter the full
+work. The path cannot start with `/api`. In Caddy, match both the base address and its children with
+`@clrd path /clrd /clrd/*`, then use `handle @clrd` with the same
+`reverse_proxy` line. In nginx, use the same block as `location /clrd/`. In the Android app, enter the full
 address with the path.
 
 ### Sign in from a login proxy
