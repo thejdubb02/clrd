@@ -43,7 +43,8 @@ jobs:
       - name: Version
         run: |
           echo "VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=0.1.0-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          release=$(git describe --tags --match 'v[0-9]*' --abbrev=0)
+          echo "VERSION_NAME=${release#v}-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           echo "KEYSTORE=$RUNNER_TEMP/clrd-release.p12" >> "$GITHUB_ENV"
           echo "PAGES=$RUNNER_TEMP/gh-pages" >> "$GITHUB_ENV"
           # Pull request builds run on this machine as the same user and

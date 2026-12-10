@@ -19,7 +19,7 @@
     </nav>
     <nav class="order-3 -mx-1 flex min-w-0 basis-full gap-1 overflow-x-auto px-1 md:order-none md:mx-0 md:flex-col md:overflow-visible md:px-0" aria-labelledby="topics-h" data-live="topics"{{if not .Snap.Topics}} hidden{{end}}>
       <h2 id="topics-h" class="text-muted-foreground px-2 pb-1 text-xs font-medium max-md:sr-only">Topics</h2>
-      <a class="side-link" href="{{$base}}"{{if and (not .Topic) (ne .View "settings")}} aria-current="true"{{end}}>All topics</a>
+      <a class="side-link" href="{{$base}}"{{if and (not .Topic) (eq .View "inbox" "snoozed" "cleared")}} aria-current="true"{{end}}>All topics</a>
       {{range .Snap.Topics}}<a class="side-link" href="{{$base}}?topic={{.Name}}" data-name="{{.Name}}" data-topic-icon="{{.Icon}}"{{if eq .Name $.Topic}} aria-current="true"{{end}}>{{template "i-hash"}}{{.Name}} <span class="count">{{.Open}}</span></a>
       {{end}}
     </nav>
@@ -35,7 +35,7 @@
     {{if ne .View "settings"}}{{with about}}<div class="alert mb-4" role="status" data-update-note hidden>{{template "i-book-open"}}<h2>Updated to clrd {{.Version}}</h2><section><div class="mt-2 flex flex-wrap items-center gap-2"><a class="btn" data-variant="outline" data-size="sm" href="{{base}}/app/settings#about" data-update-open>What's new</a><button type="button" class="btn" data-variant="ghost" data-size="sm" data-update-dismiss>Dismiss</button></div></section></div>{{end}}{{end}}
     {{if eq .View "settings"}}{{template "settings" .}}{{else if eq .View "senders" "sender"}}{{template "senders" .}}{{else if eq .View "add"}}{{template "addservice" .}}{{else if eq .View "stats"}}{{template "stats" .}}{{else}}
     <header class="mb-4 flex flex-wrap items-center gap-2 md:min-h-9 md:flex-nowrap">
-      <h1 class="me-auto truncate text-xl font-semibold tracking-tight">{{with .One}}<a class="text-muted-foreground font-normal" href="{{$base}}?topic={{.Topic}}#t-{{.ID}}" data-back>{{$.Heading}}</a> / {{.Topic}}{{else}}{{.Heading}}{{end}}{{with .Topic}} <span class="text-muted-foreground font-normal" data-topic>in {{.}}</span>{{end}}</h1>
+      <h1 class="me-auto truncate text-xl font-semibold tracking-tight"{{if .One}} data-live="one-heading"{{end}}>{{with .One}}<a class="text-muted-foreground font-normal" href="{{$base}}?topic={{.Topic}}#t-{{.ID}}" data-back>{{$.Heading}}</a> / {{.Topic}}{{else}}{{.Heading}}{{end}}{{with .Topic}} <span class="text-muted-foreground font-normal" data-topic>in {{.}}</span>{{end}}</h1>
       {{if eq .View "inbox"}}<button type="button" class="btn js-only" data-variant="outline" data-send-open title="Send a notification">{{template "i-send"}}<span class="max-md:sr-only">Send</span></button>{{end}}
       {{if and (eq .View "inbox") (not .One)}}<button type="button" class="btn js-only" data-variant="outline" data-act="clear-all"{{if not .Snap.Items}} hidden{{end}}>{{template "i-check-check"}}Clear all</button>{{end}}
       <button type="button" class="btn js-only" data-variant="outline" data-palette aria-label="Commands" title="Commands">{{template "i-command"}}<kbd class="kbd max-md:hidden" data-mod>Ctrl K</kbd></button>
@@ -165,7 +165,7 @@
       {{with $n.ReplyText}}<p class="text-body mt-1.5 text-[15px]/normal whitespace-pre-wrap [overflow-wrap:anywhere]" data-reply-text><span class="font-medium text-foreground">Answer:</span> {{.}}</p>{{end}}
       {{with $n.Attachment}}{{if .Image}}<a class="mt-2 block w-fit" href="{{local .URL}}" rel="noopener noreferrer" data-attachment><img class="max-h-64 max-w-full rounded-md border" src="{{local .URL}}" alt="{{.Name}}" loading="lazy" referrerpolicy="no-referrer"></a>
       {{else}}<p class="mt-2 text-sm font-medium" data-attachment><a class="inline-flex items-center gap-1 underline decoration-foreground/35 underline-offset-3 hover:decoration-foreground [&_svg]:size-3.5" href="{{local .URL}}" download="{{.Name}}" rel="noopener noreferrer">{{template "i-paperclip"}}{{or .Name "Attachment"}}</a></p>{{end}}{{end}}
-      <p class="meta mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5"><a class="hover:text-foreground hover:underline" href="?topic={{$n.Topic}}">{{$n.Topic}}</a><time datetime="{{iso $n.CreatedAt}}" title="{{clock $n.CreatedAt}}">{{clock $n.CreatedAt}}</time>{{with $n.Repeat}}{{with .Next}}<span data-repeat>Alerted {{add $n.Repeat.Count 1}} {{plural (add $n.Repeat.Count 1) "time" "times"}}, next at <time datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time></span>{{end}}{{end}}{{range $n.Tags}}<span>#{{.}}</span>{{end}}{{range $n.Marks}}<span class="text-foreground [overflow-wrap:anywhere]" data-mark="{{.Mark}}">{{.By}} {{.Mark}}{{with .Note}}: {{.}}{{end}}{{with .Link}} <a class="underline" href="{{.}}" rel="noopener noreferrer">link</a>{{end}}</span>{{end}}</p>
+      <p class="meta mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5"><a class="hover:text-foreground hover:underline" href="{{base}}/app{{if eq .View "snoozed" "cleared"}}/{{.View}}{{end}}?topic={{$n.Topic}}">{{$n.Topic}}</a><time datetime="{{iso $n.CreatedAt}}" title="{{clock $n.CreatedAt}}">{{clock $n.CreatedAt}}</time>{{with $n.Repeat}}{{with .Next}}<span data-repeat>Alerted {{add $n.Repeat.Count 1}} {{plural (add $n.Repeat.Count 1) "time" "times"}}, next at <time datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time></span>{{end}}{{end}}{{range $n.Tags}}<span>#{{.}}</span>{{end}}{{range $n.Marks}}<span class="text-foreground [overflow-wrap:anywhere]" data-mark="{{.Mark}}">{{.By}} {{.Mark}}{{with .Note}}: {{.}}{{end}}{{with .Link}} <a class="underline" href="{{.}}" rel="noopener noreferrer">link</a>{{end}}</span>{{end}}</p>
       {{with $n.Links}}<p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium" data-links>{{range .}}<a class="inline-flex items-center gap-1 underline decoration-foreground/35 underline-offset-3 hover:decoration-foreground [&_svg]:size-3.5" href="{{.URL}}" rel="noopener noreferrer">{{.Label}}{{template "i-external-link"}}</a>{{end}}</p>{{end}}
       {{with $n.DeviceActions}}<ul class="meta mt-2 grid gap-0.5" data-device-actions>{{range .}}<li class="[overflow-wrap:anywhere]"><span class="font-medium text-foreground">{{.Label}}</span> runs on a phone: {{with .HTTP}}{{or .Method "POST"}} {{.URL}}{{else}}Android broadcast {{or .Broadcast.Intent "(the app's default)"}}{{end}}</li>{{end}}</ul>{{end}}
     </div>
@@ -582,11 +582,11 @@
               <td class="whitespace-normal [overflow-wrap:anywhere]">{{if eq .Status "ok"}}Sent{{with .Code}} ({{.}}){{end}}{{else if eq .Status "pending"}}{{if .Attempts}}Retrying, try {{.Attempts}}{{else}}Waiting to send{{end}}{{else}}Failed after {{.Attempts}} tries{{end}}{{with .Error}}<div class="meta">{{.}}</div>{{end}}</td></tr>{{end}}</tbody>
           </table><p class="meta mt-2">The last {{len .Deliveries}}. The API keeps the last 100.</p>{{else}}<p class="meta mt-2">Nothing sent yet.</p>{{end}}
         </details>
-        <details class="text-sm">
+        <details class="text-sm"{{if .Form}} open{{end}}>
           <summary class="cursor-pointer font-medium">Edit</summary>
           <form class="mt-3 grid max-w-md gap-3" method="post" action="{{base}}/app/hooks">
             <input type="hidden" name="topic" value="{{.Topic}}"><input type="hidden" name="name" value="{{.Name}}">
-            {{template "hook-fields" .}}
+            {{if .Form}}{{template "hook-fields" .Form}}{{else}}{{template "hook-fields" .}}{{end}}
             <div><button class="btn" data-variant="outline">Save webhook</button></div>
           </form>
         </details>
@@ -597,13 +597,14 @@
       </div>{{else}}<p class="text-body text-sm">No webhooks yet.</p>{{end}}
       <form class="grid max-w-md gap-3" method="post" action="{{base}}/app/hooks" data-hook-add>
         <h4 class="text-sm font-semibold">Add a webhook</h4>
+        <input type="hidden" name="add" value="1">
         <div class="grid gap-1.5"><label class="label" for="hk-topic">Topic</label>
-          <input id="hk-topic" class="input" name="topic" list="hk-topics" required autocomplete="off" spellcheck="false">
+          <input id="hk-topic" class="input" name="topic" value="{{.Snap.HookDraft.Topic}}" list="hk-topics" required autocomplete="off" spellcheck="false">
           <datalist id="hk-topics">{{range .Snap.Topics}}<option value="{{.Name}}"></option>{{end}}</datalist></div>
         <div class="grid gap-1.5"><label class="label" for="hk-name">Name</label>
-          <input id="hk-name" class="input" name="name" required maxlength="64" pattern="[A-Za-z0-9_\-]+" aria-describedby="hk-name-hint" autocomplete="off" spellcheck="false">
+          <input id="hk-name" class="input" name="name" value="{{.Snap.HookDraft.Name}}" required maxlength="64" pattern="[A-Za-z0-9_\-]+" aria-describedby="hk-name-hint" autocomplete="off" spellcheck="false">
           <p id="hk-name-hint" class="meta">Letters, digits, _ and -. Saving a name that exists replaces it.</p></div>
-        {{template "hook-fields" newHook}}
+        {{template "hook-fields" .Snap.HookDraft}}
         <div><button class="btn" data-variant="outline">Add webhook</button></div>
       </form>
     </section>{{end}}
@@ -673,12 +674,12 @@
       <input type="text" id="palette-input" aria-label="Find a command or topic" placeholder="Type a command or a topic" autocomplete="off" autocorrect="off" spellcheck="false" aria-autocomplete="list" role="combobox" aria-expanded="false" aria-controls="palette-menu">
     </header>
     <div role="listbox" aria-label="Matching commands" id="palette-menu" hidden>
-      {{if ne .View "settings"}}<div role="group" aria-labelledby="pal-card">
+      {{if eq .View "inbox" "snoozed" "cleared"}}<div role="group" aria-labelledby="pal-card">
         <span data-heading id="pal-card">Selected notification</span>
         {{if eq .View "cleared"}}<div role="option" data-cmd="restore" data-keywords="reopen undo">{{template "i-rotate-ccw"}}Restore <kbd class="kbd" data-shortcut aria-hidden="true">R</kbd></div>
         {{else}}<div role="option" data-cmd="dismiss" data-keywords="dismiss done">{{template "i-check"}}Clear <kbd class="kbd" data-shortcut aria-hidden="true">C</kbd></div>{{end}}
-        {{if ne .View "cleared"}}<div role="option" data-cmd="ack" data-keywords="acknowledge">{{template "i-reply"}}Acknowledge <kbd class="kbd" data-shortcut aria-hidden="true">A</kbd></div>
-        <div role="option" data-cmd="snooze" data-keywords="later hour">{{template "i-clock"}}Snooze <kbd class="kbd" data-shortcut aria-hidden="true">S</kbd></div>{{end}}
+        {{if ne .View "cleared"}}<div role="option" data-cmd="ack" data-keywords="acknowledge">{{template "i-reply"}}Acknowledge <kbd class="kbd" data-shortcut aria-hidden="true">A</kbd></div>{{end}}
+        {{if eq .View "inbox"}}<div role="option" data-cmd="snooze" data-keywords="later hour">{{template "i-clock"}}Snooze <kbd class="kbd" data-shortcut aria-hidden="true">S</kbd></div>{{end}}
         <div role="option" data-cmd="next" data-keywords="down select">{{template "i-chevron-down"}}Next <kbd class="kbd" data-shortcut aria-hidden="true">J</kbd></div>
         <div role="option" data-cmd="prev" data-keywords="up select">{{template "i-chevron-up"}}Previous <kbd class="kbd" data-shortcut aria-hidden="true">K</kbd></div>
       </div>
@@ -705,7 +706,8 @@
     <p class="meta px-3 not-empty:py-2" role="status" data-command-status></p>
   </div>
 </dialog>{{end}}
-{{define "hook-fields"}}{{$h := .}}{{$id := print "hk-" .Topic "/" .Name}}
+{{define "hook-fields"}}{{$h := .}}{{$id := print "hk-" .Topic "/" .Name}}{{if .AddForm}}{{$id = "hk-add"}}{{end}}
+{{with .FormError}}<p class="text-destructive text-sm" role="alert" data-hook-error>Not saved. {{.}}</p>{{end}}
 <div class="grid gap-1.5"><label class="label" for="{{$id}}-kind">Kind</label>
   <select id="{{$id}}-kind" class="input" name="kind" aria-describedby="{{$id}}-kind-hint">
     <option value=""{{if eq .Kind ""}} selected{{end}}>Webhook (POST JSON)</option>
@@ -719,16 +721,16 @@
 <fieldset class="grid gap-2"><legend class="label mb-1">Send</legend>
   {{range hookEvents}}<label class="label font-normal"><input type="checkbox" class="input" name="events" value="{{.Name}}"{{if $h.Sends .Name}} checked{{end}}> {{.Label}}</label>{{end}}
   <p class="meta">None ticked sends every event.</p></fieldset>
-<div class="grid gap-1.5"><label class="label" for="{{$id}}-body">Body template</label>
+<fieldset class="grid gap-1.5" data-hook-body{{if .Kind}} hidden disabled{{end}}><label class="label" for="{{$id}}-body">Body template</label>
   <textarea id="{{$id}}-body" class="textarea" name="body" rows="3" maxlength="16384" spellcheck="false" placeholder="{&quot;text&quot;: {{"{{"}}json .notification.title{{"}}"}}}" aria-describedby="{{$id}}-body-hint">
 {{.Body}}</textarea>
   <p id="{{$id}}-body-hint" class="meta">Optional. Shapes each delivery for a receiver that wants its own JSON. Empty sends the event as it is.</p>
   <div data-hook-preview hidden><button type="button" class="btn" data-variant="outline" data-size="sm">Preview</button></div>
-  <pre tabindex="0" class="bg-muted/50 w-full rounded-md p-3 whitespace-pre-wrap [overflow-wrap:anywhere]" aria-live="polite" data-hook-preview-out hidden></pre></div>
-<div class="grid gap-1.5"><label class="label" for="{{$id}}-secret">Secret</label>
+  <pre tabindex="0" class="bg-muted/50 w-full rounded-md p-3 whitespace-pre-wrap [overflow-wrap:anywhere]" aria-live="polite" data-hook-preview-out hidden></pre></fieldset>
+<fieldset class="grid gap-1.5" data-hook-secret{{if eq .Kind "discord"}} hidden disabled{{end}}><label class="label" for="{{$id}}-secret">Secret</label>
   <input id="{{$id}}-secret" class="input" type="password" name="secret" maxlength="256" autocomplete="new-password" aria-describedby="{{$id}}-secret-hint">
   <p id="{{$id}}-secret-hint" class="meta">{{if .HasSecret}}A secret is saved. Leave this empty to keep it.{{else}}Optional. Signs each delivery so the receiver can check it came from here.{{end}}</p>
-  {{if .HasSecret}}<label class="label font-normal"><input type="checkbox" class="input" name="clear_secret" value="1"> Remove the saved secret</label>{{end}}</div>
+  {{if .HasSecret}}<label class="label font-normal"><input type="checkbox" class="input" name="clear_secret" value="1"> Remove the saved secret</label>{{end}}</fieldset>
 {{end}}
 {{define "color-rule"}}<li data-color-rule><div class="flex flex-wrap items-end gap-2">
   <label class="label">Topic <input class="input w-auto" name="topic" size="10" value="{{.Topic}}" autocomplete="off" spellcheck="false"></label>

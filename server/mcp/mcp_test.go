@@ -422,3 +422,13 @@ func TestProtocolVersionHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitForReplyClampsBeforeConverting(t *testing.T) {
+	evs := make(chan server.Event, 1)
+	evs <- ev(8, "01J", "acknowledged")
+	f := &fakeAPI{state: "active", subs: []chan server.Event{evs}}
+	text, isErr := callTool(t, New(f), "wait_for_reply", map[string]any{"id": "01J", "timeout_s": 1e10})
+	if isErr || !strings.Contains(text, `"reply":"acknowledged"`) {
+		t.Fatalf("got %s", text)
+	}
+}

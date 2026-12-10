@@ -1,6 +1,6 @@
 // clrd inbox: live updates on top of the server-rendered page. No framework.
-// The page works without this file; it adds the buttons, the WebSocket, relative
-// times, the command palette (Ctrl or Cmd+K) with its shortcuts, and Undo.
+// The inbox can be read without this file. It adds live sync, interactive
+// settings, relative times, the command palette and Undo.
 (() => {
   // A server under a sub-path (CLRD_BASE_URL) puts it in data-base; every
   // site path below goes through fetch or B.
@@ -17,6 +17,7 @@
     workers?.register(B + '/static/inbox-worker.js', { scope: B + '/app' }).catch(() => {});
   }
 
+  const permalink = /\/app\/n\/[^/]+$/.test(location.pathname);
   const show = { inbox: ['active', 'acknowledged'], snoozed: ['snoozed'], cleared: ['dismissed', 'resolved'] }[shell.dataset.view] || [];
   const $ = s => document.querySelector(s);
   const list = $('[data-list]'), empty = $('main [data-empty]'), clearAll = $('[data-act=clear-all]');
@@ -115,7 +116,7 @@
   const stackTpl = $('[data-stack-tpl]'), unfolded = new Set();
   // The ids of a Clear all waiting for its reply. Until it comes, live events
   // and refreshes leave the screen alone, so the stacks fade as one (#387).
-  const clearing = new Set();
+  const clearing = new Map();
   let stacking = false;
   try { stacking = localStorage.getItem('clrd.stack') === '1'; } catch {}
   const stackOn = () => stacking && !new URLSearchParams(location.search).has('topic');
@@ -195,6 +196,9 @@
     if (!draftPalette && !savingPalette) {
       colors.show(st);
       renderPalette();
+      for (const field of paletteForm?.elements || []) {
+        if (asLoaded.has(field)) asLoaded.set(field, fieldNow(field));
+      }
     }
   }
   function renderPalette() {
@@ -460,7 +464,16 @@
       try {
         const reg = await workers.register(`${pushScope}sw.js`);
         const w = reg.installing || reg.waiting || reg.active; // ready never settles: this page is outside the worker's scope
-        if (w.state !== 'activated') await new Promise((ok, no) => w.addEventListener('statechange', () => w.state === 'activated' ? ok() : w.state === 'redundant' && no()));
+        if (!w || w.state === 'redundant') throw new Error();
+        if (w.state !== 'activated') await new Promise((resolve, reject) => {
+          const changed = () => {
+            if (w.state !== 'activated' && w.state !== 'redundant') return;
+            w.removeEventListener('statechange', changed);
+            if (w.state === 'activated') resolve(); else reject(new Error());
+          };
+          w.addEventListener('statechange', changed);
+          changed();
+        });
         const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) });
         if (!(await save(s)).ok) { await s.unsubscribe(); throw new Error(); }
         show(true, 'On. New notifications show on this device.');
@@ -575,7 +588,7 @@
       if (r.status === 401) return location.reload(); // signed out: show the sign-in page
       // One notification's page: 404 means it was deleted (pruned, no event) or
       // its topic is no longer ours. Show the server's gone page; no retry (#826).
-      if (r.status === 404 && /\/app\/n\/[^/]+$/.test(location.pathname)) return cards().length && location.reload();
+      if (r.status === 404 && permalink) return cards().length && location.reload();
       if (!r.ok) throw r.status;
       const html = await r.text();
       if (mine !== gen) return;
@@ -594,7 +607,11 @@
     document.title = doc.title; // the open count in the tab
     document.querySelectorAll('[data-live]').forEach(cur => {
       const next = doc.querySelector(`[data-live="${cur.dataset.live}"]`);
-      if (next && !cur.contains(document.activeElement) && !next.isEqualNode(cur)) cur.replaceWith(document.adoptNode(next)); // same colors: no reload flash
+      if (!next || cur.contains(document.activeElement)) return;
+      localize(next);
+      const status = next.querySelector('[data-tidy-status]');
+      if (status) status.textContent = cur.querySelector('[data-tidy-status]')?.textContent || '';
+      if (!next.isEqualNode(cur)) cur.replaceWith(document.adoptNode(next)); // same colors: no reload flash
     });
     const nextList = doc.querySelector('[data-list]');
     if (!list || !nextList) return tidy();
@@ -654,7 +671,7 @@
     if (m.seq > seq) seq = m.seq;
     const c = card(n.id);
     if (c && m.seq <= Number(c.dataset.seq)) return;
-    if (c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
+    if (!permalink && c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
     refresh();
   }
 
@@ -903,6 +920,7 @@
     say(await subsWhy(r));
   });
   const subsForm = $('[data-subs-form]');
+  let subsSaves = 0, subsReload = false, subsSignedOut = false;
   if (subsForm) {
     $('[data-subs-save]').hidden = true; // each switch saves as it changes
     subsForm.addEventListener('change', async e => {
@@ -911,11 +929,24 @@
       if (c.name === 'on' && !c.checked && 'approvals' in c.dataset && !approvalsOff(c.value)) { c.checked = true; return; }
       const body = c.name === 'new_topics' ? { new_topics: c.checked } : { topics: { [c.value]: c.checked } };
       c.disabled = true;
+      subsSaves++;
       const r = await subsPut(body);
-      if (r && r.ok) return location.reload();
-      c.disabled = false;
-      c.checked = !c.checked;
-      $('[data-subs-hint]').textContent = await subsWhy(r);
+      if (r?.ok) {
+        c.disabled = false;
+        rememberSaved(c);
+        subsReload = true;
+      } else if (r?.status === 401) {
+        subsSignedOut = subsReload = true;
+      } else {
+        c.disabled = false;
+        c.checked = !c.checked;
+        $('[data-subs-hint]').textContent = await subsWhy(r);
+      }
+      if (--subsSaves === 0 && subsReload) {
+        subsReload = false;
+        if (subsSignedOut || (!edited().size && !sq?.value)) location.reload();
+        else refresh();
+      }
     });
     $('[data-subs-q]')?.addEventListener('input', e => {
       const q = e.target.value.trim().toLowerCase();
@@ -934,6 +965,24 @@
   const crf = $('[data-color-rules]');
   const forms = [snz, disp, keep, sil, tkeep, crf, swp];
   const lock = on => forms.forEach(f => f && [...f.elements].forEach(c => { c.disabled = on; }));
+  const rememberSaved = field => {
+    if (field.type === 'checkbox') field.defaultChecked = field.checked;
+    else if (field.options) [...field.options].forEach(option => { option.defaultSelected = option.selected; });
+    asLoaded.set(field, fieldNow(field));
+  };
+  const finishSettingsField = async (r, field, status) => {
+    const st = await r.json().catch(() => null);
+    if (st) {
+      if ('topic_keep_cleared_days' in st) shell.dataset.tkeep = topicValues(st.topic_keep_cleared_days);
+      if ('render_formatting' in st) {
+        shell.dataset.fmt = `${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}`;
+        shell.dataset.tprev = topicValues(st.topic_previews);
+      }
+    }
+    rememberSaved(field);
+    lock(false);
+    status.textContent = 'Saved.';
+  };
   // Settings: swipe buttons (#161), three places per side. A sign-in that may
   // not change settings gets 403, and the form then stays read-only.
   swp?.querySelectorAll('[data-side]').forEach(d => d.replaceChildren(...[0, 1, 2].map(i => {
@@ -1047,7 +1096,7 @@
     const n = c.would_remove || 0;
     if (n && !confirm(`This deletes ${n} cleared message${n === 1 ? '' : 's'} in ${t} within the hour. Save?`)) return undo('');
     const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic_keep_cleared_days: { [t]: days } }) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    if (r?.ok) return finishSettingsField(r, sel, status);
     undo(r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.');
   });
 
@@ -1130,7 +1179,7 @@
     const body = t ? { topic_previews: { [t]: sw.value ? sw.value === 'on' : null } } : { [sw.name]: sw.checked }; // null: back to the default
     lock(true);
     const r = await fetch('/api/v1/settings', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-    if (r && r.ok) return location.reload();
+    if (r?.ok) return finishSettingsField(r, sw, status);
     if (t) sw.value = [...sw.options].find(o => o.defaultSelected).value; else sw.checked = !sw.checked;
     lock(false);
     status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
@@ -1145,7 +1194,12 @@
   ticons && ticons.addEventListener('change', async e => {
     const box = e.target, status = $('[data-topic-icon-status]');
     const r = await fetch(`/api/v1/topics/${encodeURIComponent(box.dataset.topic)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon: box.value.trim() }) }).catch(() => null);
-    if (r && r.ok) { box.defaultValue = box.value; status.textContent = `Saved the icon for ${box.dataset.topic}.`; return; }
+    if (r && r.ok) {
+      box.defaultValue = box.value;
+      asLoaded.set(box, fieldNow(box));
+      status.textContent = `Saved the icon for ${box.dataset.topic}.`;
+      return;
+    }
     status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
   });
 
@@ -1214,6 +1268,16 @@
   if (added) history.replaceState(null, '', added.dataset.added);
   // Settings, webhook body template (#495): show what a delivery would send.
   // The server renders it against a sample event and sends nothing (#241).
+  const hookError = $('[data-hook-error]');
+  if (hookError) history.replaceState(null, '', B + '/app/settings#webhooks');
+  $('[data-hooks]')?.addEventListener('change', e => {
+    const kind = e.target;
+    if (!kind.matches('select[name=kind]')) return;
+    const body = kind.form.querySelector('[data-hook-body]');
+    const secret = kind.form.querySelector('[data-hook-secret]');
+    body.disabled = body.hidden = !!kind.value;
+    secret.disabled = secret.hidden = kind.value === 'discord';
+  });
   document.querySelectorAll('[data-hook-preview]').forEach(d => { d.hidden = false; });
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-hook-preview] button');
@@ -1312,18 +1376,27 @@
       // server would also clear that topic's snoozed notifications.
       const s = act === 'clear-stack' && b.closest('[data-stack]');
       const ids = cards().filter(c => !s || (!isPinned(c) && c.dataset.topic === s.dataset.stack)).map(c => c.dataset.id);
+      const stacks = s ? [s] : [...list.querySelectorAll('[data-stack]')];
       const unlock = lockCardAction(b); // one tap, one clear
-      ids.forEach(id => clearing.add(id)); // two clears at once share it
+      ids.forEach(id => clearing.set(id, (clearing.get(id) || 0) + 1));
       const r = ids.length && await post('/api/v1/notifications/clear', { ids, via: 'web_bulk' });
       unlock();
-      const done = () => ids.forEach(id => clearing.delete(id));
-      if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id)); return; } // they never left, so nothing slides in (#656)
+      const done = () => ids.forEach(id => {
+        const remaining = clearing.get(id) - 1;
+        if (remaining) clearing.set(id, remaining); else clearing.delete(id);
+      });
+      if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id) || clearing.has(id)); return; } // they never left, so nothing slides in (#656)
       const n = (await r.json().catch(() => ({}))).cleared;
       if (!s && b === document.activeElement) $('#main').focus();
       // Clear all takes every stack with it, so none shrinks card by card.
       // Each one goes a little after the one above it (SPEC 10.1).
       const order = nav(), lag = el => Math.min(Math.max(order.indexOf(el), 0), 8) * 40;
-      for (const st of s ? [s] : list.querySelectorAll('[data-stack]')) { unfolded.delete(st.dataset.stack); leave(st, 'Cleared', lag(st)); }
+      const untouched = new Set(cards().filter(c => !ids.includes(c.dataset.id)).map(c => c.dataset.topic));
+      for (const st of stacks) {
+        if (!st.isConnected || untouched.has(st.dataset.stack)) continue;
+        unfolded.delete(st.dataset.stack);
+        leave(st, 'Cleared', lag(st));
+      }
       ids.forEach(id => leave(card(id), 'Cleared', lag(card(id))));
       done();
       // Undo only when we know every id was ours to clear; otherwise it could
@@ -1573,10 +1646,13 @@
   // another device reloads the page only while no field has an unsaved edit (#182, #883).
   // Settings forms only, not a card's snooze box. ponytail: rows a script adds or removes
   // later are not tracked, except color rules, which are compared whole.
+  const topicValues = topics => Object.entries(topics || {}).sort().map(([k, v]) => `${k}=${v};`).join('');
   const fieldNow = e => /^(checkbox|radio)$/.test(e.type) ? e.checked : e.value;
-  const asLoaded = new Map([...document.querySelectorAll('[data-settings-group] form')].flatMap(f => [...f.elements]).filter(e => !/^(submit|button|reset|file|fieldset)$/.test(e.type)).map(e => [e, fieldNow(e)]));
+  const asLoaded = new Map([...document.querySelectorAll('[data-settings-group] form')].flatMap(f => [...f.elements]).filter(e => !/^(submit|button|reset|file|fieldset)$/.test(e.type) && !e.matches('#palette-code, [data-template-payload], [data-template-headers]')).map(e => [e, fieldNow(e)]));
   const edited = () => {
     const ed = new Set([...asLoaded].filter(([e, v]) => e.isConnected && fieldNow(e) !== v).map(([e]) => e.form));
+    if (draftPalette && paletteForm) ed.add(paletteForm);
+    if (hookError) ed.add(hookError.closest('form'));
     if (crf && crKey(crRules()) !== crSaved) ed.add(crf); // a color rule added or removed (#165)
     return ed;
   };
@@ -1598,7 +1674,10 @@
         tries = 0; if (m.seq > seq) seq = m.seq; live(true); ready = true;
         syncAlerts();
       }
-      else if (m.type === 'reset') reset();
+      else if (m.type === 'reset') {
+        if (subsSaves) subsReload = true; // the first saved switch must not abort another PUT
+        else reset();
+      }
       else if (m.type === 'devices') refresh(); // a device connected, caught up or dropped: redraw the dots (#295)
       else if (m.type === 'settings') {
         // Settings changed on another device: the cards and the forms are stale.
@@ -1610,13 +1689,16 @@
         if (crf && st.color_rules && crKey(st.color_rules) !== crSaved) $('[data-color-status]').textContent = 'Color rules changed on another device. Saving here replaces that change.';
         if (st.sound) { serverSound = st.sound; if (soundSel && !localSound()) soundSel.value = st.sound; } // set here, on another device or by an agent (#297)
         const stale = () => {
+          // Pages without notification cards or Settings forms have nothing
+          // to reload here. A reload could lose a one-time secret or draft.
+          if (!list && shell.dataset.view !== 'settings') return;
           const ed = edited();
           if (!ed.size) return reset();
           ed.forEach(f => { const n = f && [...f.querySelectorAll('[role=status]')].pop(); if (n) n.textContent = 'Settings changed on another device. Saving here replaces that change.'; });
         };
         if (st.snooze_default && [st.snooze_default, ...(st.snooze_intervals || [])].join(',') !== shell.dataset.snooze) stale();
-        else if ('keep_cleared_days' in st && (`${st.keep_cleared_days}` !== shell.dataset.keep || Object.entries(st.topic_keep_cleared_days || {}).sort().map(([k, v]) => `${k}=${v};`).join('') !== shell.dataset.tkeep)) stale();
-        else if ('render_formatting' in st &&(`${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}` !== shell.dataset.fmt || Object.entries(st.topic_previews || {}).sort().map(([k, v]) => `${k}=${v};`).join('') !== shell.dataset.tprev)) stale();
+        else if ('keep_cleared_days' in st && (`${st.keep_cleared_days}` !== shell.dataset.keep || topicValues(st.topic_keep_cleared_days) !== shell.dataset.tkeep)) stale();
+        else if ('render_formatting' in st &&(`${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}` !== shell.dataset.fmt || topicValues(st.topic_previews) !== shell.dataset.tprev)) stale();
         else if ('swipe_start' in st && [st.swipe_start, st.swipe_end].map(s => (s || []).map(a => `${a} `).join('')).join('|') !== `${shell.dataset.swipeStart}|${shell.dataset.swipeEnd}`) stale(); // the buttons would be stale too
       }
       else if (m.notification) {
@@ -1626,7 +1708,7 @@
         // A card that comes in live while this tab is in front slides in (SPEC 10.1).
         // Its old copy may still be leaving (a snooze that ended at once), or
         // be about to with a Clear all's reply: that one does not count (#611, #656).
-        if (ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
+        if (!permalink && ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
           && show.includes(m.notification.state) && (clearing.has(m.notification.id) || !cards().some(c => c.dataset.id === m.notification.id))) arrived.push(m.notification.id);
         onEvent(m);
       }

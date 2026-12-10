@@ -492,7 +492,7 @@ func (h *Handler) call(r *http.Request, name string, a map[string]any) (any, err
 func (h *Handler) wait(r *http.Request, id string, a map[string]any) (any, error) {
 	d := 60 * time.Second
 	if v, ok := num(a, "timeout_s"); ok && v > 0 {
-		d = time.Duration(v * float64(time.Second))
+		d = time.Duration(min(v, MaxWait.Seconds()) * float64(time.Second))
 	}
 	if d > MaxWait {
 		d = MaxWait

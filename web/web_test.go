@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html"
 	"html/template"
 	"io"
@@ -268,7 +269,7 @@ func TestNotificationLinkPage(t *testing.T) {
 		body := w.Body.String()
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.Count(body, `id="t-`) != 1 || !strings.Contains(body, `id="t-n1"`) ||
 			!strings.Contains(body, `href="`+want+`topic=a%20b#t-n1" data-back`) || !strings.Contains(body, `method="get" action="`+strings.TrimSuffix(want, "?")+`"`) ||
-			!strings.Contains(body, `data-seq="7"`) || strings.Contains(body, "clear-all") {
+			!strings.Contains(body, `href="`+want+`topic=a%20b">a b</a>`) || !strings.Contains(body, `data-seq="7"`) || strings.Contains(body, "clear-all") {
 			t.Errorf("%s: %d, want its card alone, a link back and search on %s, replay from the card's read, no Clear all", state, w.Code, want)
 		}
 	}
@@ -1021,5 +1022,43 @@ func TestHookKindForm(t *testing.T) {
 	post(url.Values{"topic": {"ops"}, "name": {"dc"}, "url": {"https://discord.com/api/webhooks/1/a"}})
 	if got != nil {
 		t.Fatalf("omitted kind should stay nil for stale tabs, got %q", *got)
+	}
+}
+
+func TestPaletteOnlyOffersActionsInTheirViews(t *testing.T) {
+	h := Handler(NewFake(), "")
+	_, gone := get(t, Handler(none{}, ""), "/app/n/not-found")
+	if strings.Contains(gone, `data-cmd="dismiss"`) {
+		t.Error("gone page offered commands for a selected notification")
+	}
+	if _, snoozed := get(t, h, "/app/snoozed"); strings.Contains(snoozed, `data-cmd="snooze"`) {
+		t.Error("snoozed view offered a snooze command")
+	}
+	if _, inbox := get(t, h, "/app"); !strings.Contains(inbox, `data-cmd="snooze"`) {
+		t.Error("inbox lost the snooze command")
+	}
+}
+
+type rejectedHookAPI struct{ hookKindAPI }
+
+func (rejectedHookAPI) SaveHook(*http.Request, string, string, string, []string, *string, *string, string, bool) error {
+	return errors.New("invalid hook destination")
+}
+
+func TestRejectedHookKeepsTheForm(t *testing.T) {
+	h := Handler(rejectedHookAPI{}, "")
+	form := url.Values{
+		"topic": {"ops"}, "name": {"draft"}, "url": {"https://hooks.example.test/draft"},
+		"body": {`{"message":"Draft text"}`}, "secret": {"do-not-echo"}, "events": {"resolved"},
+	}
+	r := httptest.NewRequest("POST", "/app/hooks", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	if w.Code != 400 || !strings.Contains(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(body, `value="https://hooks.example.test/draft"`) || !strings.Contains(body, "Draft text") ||
+		!strings.Contains(body, "invalid hook destination") || strings.Contains(body, "do-not-echo") {
+		t.Fatalf("rejected webhook did not keep the form and draft safely: %d %s", w.Code, w.Header().Get("Content-Type"))
 	}
 }
