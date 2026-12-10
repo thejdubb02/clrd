@@ -2710,6 +2710,7 @@ try {
     assert.ok((await ctx.request.post(base + '/api/v1/session', { data: { token: token('review-hook-form') } })).ok());
     const p = await ctx.newPage();
     await p.goto(base + '/app/settings#webhooks');
+    await p.getByText('Add a webhook', { exact: true }).click();
     const form = p.locator('[data-hook-add]');
     const kind = form.getByLabel('Kind');
     await kind.selectOption('discord');
@@ -2726,7 +2727,8 @@ try {
     assert.equal(await form.getByLabel('Name').inputValue(), 'bad-destination');
     assert.equal(await form.getByLabel('Secret', { exact: true }).inputValue(), '');
 
-    await p.goto(base + '/app/settings#formatting');
+    // The snooze times sit in the Inbox group; the search then finds the display switch.
+    await p.goto(base + '/app/settings#snooze');
     const times = p.locator('[data-snooze-settings] [name=times]');
     await times.fill('12m, 1h');
     const settingsSearch = p.getByLabel('Search settings');
