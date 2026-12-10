@@ -469,12 +469,13 @@ try {
   assert.equal(await sp.getByLabel('Text', { exact: true }).inputValue(), '#101010');
   assert.equal(await bg(sp), 'rgb(241, 228, 210)', 'import did not preview the exported colors');
   assert.equal(await bg(themePeer), 'rgb(0, 0, 0)', 'unsaved custom colors reached another browser');
-  // A successful save in another Settings section reloads the page.
+  // A successful save in another Settings section keeps the unsaved palette draft:
+  // with an edit pending it saves in place instead of reloading.
   const nav = name => sp.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name }).click();
   await nav('Inbox');
   await sp.getByLabel('Times').fill('1h, 3h');
   await sp.getByLabel('Times').blur();
-  await sp.locator('[data-snooze="1h,1h,3h"]').waitFor({ state: 'attached' });
+  await sp.locator('[data-snooze-status]').filter({ hasText: 'Saved.' }).waitFor();
   await nav('Display');
   await saveTheme.waitFor();
   assert.equal(await sp.getByLabel('Background', { exact: true }).inputValue(), '#f1e4d2', 'snooze save dropped the palette draft');
