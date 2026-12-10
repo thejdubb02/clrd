@@ -1405,10 +1405,12 @@ internal fun refusal(ctx: Context, e: Throwable): String =
     if ((e as? HttpError)?.let { it.code == 403 && it.reason == "approve_denied" } == true) ctx.getString(R.string.device_not_allowed)
     else ctx.getString(R.string.device_approve_failed, e.message)
 
-/** A reconnect row's second line: browser and system, last seen, so rows of one name differ (#1018). */
-private fun againLine(ctx: Context, d: org.json.JSONObject): String = listOfNotNull(
+/** A reconnect row's second line: browser and system, last seen (or linked, if never), so rows of one name differ (#1018). */
+internal fun againLine(ctx: Context, d: org.json.JSONObject): String = listOfNotNull(
     d.optString("detail").takeIf { it.isNotEmpty() },
-    millisOf(d.optString("last_seen_at"))?.let { ctx.getString(R.string.device_seen, ago(ctx, it)) } ?: ctx.getString(R.string.device_never_seen),
+    millisOf(d.optString("last_seen_at"))?.let { ctx.getString(R.string.device_seen, ago(ctx, it)) }
+        ?: millisOf(d.optString("linked_at"))?.let { ctx.getString(R.string.device_linked, ago(ctx, it)) }
+        ?: ctx.getString(R.string.device_never_seen),
 ).joinToString(", ")
 
 /** One device's second line: what it is, what it hangs under, when it was last seen. */

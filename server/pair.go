@@ -281,6 +281,21 @@ func (s *Server) handlePairPage(w http.ResponseWriter, r *http.Request) error {
 	return s.renderPairPage(w, data)
 }
 
+// AgainLabel is a reconnect pick: the name, then browser and system and when
+// it was last seen (or linked, if never), so two rows of one name differ
+// (#1018). The page has no viewer zone, so the time is UTC.
+func (d LinkedDevice) AgainLabel() string {
+	at, when := d.LinkedAt, "linked "
+	if d.LastSeenAt != nil {
+		at, when = *d.LastSeenAt, "seen "
+	}
+	when += at.UTC().Format("Jan 2 2006, 15:04 UTC")
+	if d.Detail != "" {
+		when = d.Detail + ", " + when
+	}
+	return d.Name + " (" + when + ")"
+}
+
 func (s *Server) renderPairPage(w http.ResponseWriter, data map[string]any) error {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -311,7 +326,7 @@ button,a.btn{display:inline-block;font:inherit;padding:.6rem 1rem;border:1px sol
 <p>Only approve if you just scanned this code on your own screen. Never approve a code someone sent you.</p>
 {{if .As}}<p>It will get the same access as <b>{{.As}}</b>.</p>
 <form method="post" action="{{.Base}}/api/v1/pair/{{.Code}}/approve" style="display:inline">{{if .Again}}
-<p><label>Sign in as <select name="reconnect"><option value="">A new device</option>{{range .Again}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label></p>{{end}}
+<p><label>Sign in as <select name="reconnect"><option value="">A new device</option>{{range .Again}}<option value="{{.ID}}">{{.AgainLabel}}</option>{{end}}</select></label></p>{{end}}
 <button class="go">Approve</button></form>
 <form method="post" action="{{.Base}}/api/v1/pair/{{.Code}}/deny" style="display:inline"><button>Deny</button></form>
 {{else}}<p><a class="btn go" href="{{.AppLink}}">Open in the clrd app</a></p>

@@ -1220,6 +1220,10 @@ try {
     const lost = await browser.newContext();
     assert.ok((await lost.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Old kiosk' } })).ok(), 'old kiosk sign-in');
     const oldId = (await kioskDevices()).find(d => d.name === 'Old kiosk').id;
+    // A second lost browser of the same name (#1018), another browser on another
+    // system: the two picks must still read differently.
+    const twin = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0' });
+    assert.ok((await twin.request.post(base + '/api/v1/session', { data: { token: kiosk, name: 'Old kiosk' } })).ok(), 'twin kiosk sign-in');
 
     const p = await browser.newPage();
     await p.goto(base + '/app');
@@ -1229,18 +1233,21 @@ try {
     await typeIn(p, kiosk, '');
     await pickList(p).waitFor();
     assert.equal(await pickList(p).inputValue(), '', 'never preselected');
-    assert.ok((await pickList(p).locator('option').allTextContents()).includes('Old kiosk'), 'the signed-out browser is offered');
+    const labels = (await pickList(p).locator('option').allTextContents()).filter(t => t.startsWith('Old kiosk ('));
+    assert.equal(labels.length, 2, 'both signed-out browsers named Old kiosk are offered');
+    assert.notEqual(labels[0], labels[1], 'two rows of one name read differently (#1018)');
+    assert.ok(labels.every(t => /\b(seen|linked) /.test(t)), 'each pick says when it was last seen or linked');
     const mine = (await kioskDevices()).map(d => d.id), offered = (await pickList(p).locator('option').evaluateAll(os => os.map(o => o.value))).slice(1);
     assert.ok(offered.every(id => mine.includes(id)), 'only browsers under this token, never another token\'s');
     const before = (await kioskDevices()).length;
-    await pickList(p).selectOption({ label: 'Old kiosk' });
+    await pickList(p).selectOption(oldId);
     await p.getByRole('button', { name: 'Sign in', exact: true }).click();
     await p.locator('.is-live').waitFor({ timeout: 5000 });
     const after = await kioskDevices();
     assert.equal(after.length, before, 'a reconnect adds no row');
     assert.equal(after.find(d => d.name === 'Old kiosk')?.id, oldId, 'same row id and name');
     assert.equal((await lost.request.get(base + '/api/v1/devices')).status(), 401, 'the old cookie stops working');
-    await lost.close(); await p.context().close();
+    await lost.close(); await twin.close(); await p.context().close();
 
     // "A new device" stays the plain sign-in: a new row, the old one kept.
     const spare = await browser.newContext();
