@@ -1,1 +1,3 @@
 Fixed notification topic links, event polling during writes, ntfy delay validation and imported-token sign-in links. Fixed IPv6 local commands and invalid listen address reporting, bounded MCP reply waits safely, and improved SDK error and timeout handling. Sender drafts survive settings changes, and successful webhook deliveries are recorded during shutdown. The command palette shows list actions only where they apply, and F-Droid build names follow the latest release tag.
+
+Saved appearance settings no longer block live settings refreshes, and a failed push worker leaves the notification control available to retry.

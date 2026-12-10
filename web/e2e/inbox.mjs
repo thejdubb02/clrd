@@ -99,6 +99,18 @@ try {
     assert.equal(await reloaded, false, 'remote settings reloaded the sender form');
     await draft.locator('[data-inbox][data-no-single-key]').waitFor({ state: 'attached', timeout: 3000 });
     assert.equal(await name.inputValue(), 'unfinished service');
+
+    // Saving a theme in place does not leave the Settings form dirty.
+    await draft.goto(base + '/app/settings');
+    await draft.route('**/api/v1/settings', route => route.fulfill({ json: { theme: 'high-contrast' } }));
+    await draft.locator('#palette-pick').selectOption('high-contrast');
+    await draft.getByRole('button', { name: 'Save theme' }).click();
+    await draft.locator('[data-palette-status]').filter({ hasText: 'Theme saved.' }).waitFor();
+    const applied = draft.waitForEvent('framenavigated', { timeout: 3000 });
+    socket.send(JSON.stringify({ type: 'settings', settings: {
+      snooze_default: '2h', snooze_intervals: ['2h'],
+    } }));
+    await applied;
     await draft.close();
   }
 
@@ -2212,6 +2224,17 @@ try {
     await inboxWorkerReady(pp);
     assert.deepEqual(await pp.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(r => new URL(r.scope).pathname)), ['/app'], 'the push worker registered before opting in');
     assert.equal(await subscribed(), false);
+
+    // A registration can already be redundant when its promise settles.
+    await pp.evaluate(() => {
+      navigator.serviceWorker.register = async () => ({
+        installing: Object.assign(new EventTarget(), { state: 'redundant' }),
+      });
+    });
+    await btn.click();
+    await pp.locator('[data-push-hint]').filter({ hasText: 'Could not turn notifications on' }).waitFor({ timeout: 3000 });
+    assert.equal(await btn.isEnabled(), true, 'an already failed worker left the control disabled');
+    await pp.evaluate(() => { delete navigator.serviceWorker.register; window.asked = 0; });
 
     const swe = ctx.waitForEvent('serviceworker');
     await btn.click();

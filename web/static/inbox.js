@@ -195,6 +195,9 @@
     if (!draftPalette && !savingPalette) {
       colors.show(st);
       renderPalette();
+      for (const field of paletteForm?.elements || []) {
+        if (asLoaded.has(field)) asLoaded.set(field, fieldNow(field));
+      }
     }
   }
   function renderPalette() {
@@ -460,7 +463,16 @@
       try {
         const reg = await workers.register(`${pushScope}sw.js`);
         const w = reg.installing || reg.waiting || reg.active; // ready never settles: this page is outside the worker's scope
-        if (w.state !== 'activated') await new Promise((ok, no) => w.addEventListener('statechange', () => w.state === 'activated' ? ok() : w.state === 'redundant' && no()));
+        if (!w || w.state === 'redundant') throw new Error();
+        if (w.state !== 'activated') await new Promise((resolve, reject) => {
+          const changed = () => {
+            if (w.state !== 'activated' && w.state !== 'redundant') return;
+            w.removeEventListener('statechange', changed);
+            if (w.state === 'activated') resolve(); else reject(new Error());
+          };
+          w.addEventListener('statechange', changed);
+          changed();
+        });
         const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) });
         if (!(await save(s)).ok) { await s.unsubscribe(); throw new Error(); }
         show(true, 'On. New notifications show on this device.');
@@ -1145,7 +1157,12 @@
   ticons && ticons.addEventListener('change', async e => {
     const box = e.target, status = $('[data-topic-icon-status]');
     const r = await fetch(`/api/v1/topics/${encodeURIComponent(box.dataset.topic)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ icon: box.value.trim() }) }).catch(() => null);
-    if (r && r.ok) { box.defaultValue = box.value; status.textContent = `Saved the icon for ${box.dataset.topic}.`; return; }
+    if (r && r.ok) {
+      box.defaultValue = box.value;
+      asLoaded.set(box, fieldNow(box));
+      status.textContent = `Saved the icon for ${box.dataset.topic}.`;
+      return;
+    }
     status.textContent = r ? ((await r.json().catch(() => ({}))).error || `Not saved (${r.status}).`) : 'Not saved: no connection.';
   });
 
@@ -1574,9 +1591,10 @@
   // Settings forms only, not a card's snooze box. ponytail: rows a script adds or removes
   // later are not tracked, except color rules, which are compared whole.
   const fieldNow = e => /^(checkbox|radio)$/.test(e.type) ? e.checked : e.value;
-  const asLoaded = new Map([...document.querySelectorAll('[data-settings-group] form')].flatMap(f => [...f.elements]).filter(e => !/^(submit|button|reset|file|fieldset)$/.test(e.type)).map(e => [e, fieldNow(e)]));
+  const asLoaded = new Map([...document.querySelectorAll('[data-settings-group] form')].flatMap(f => [...f.elements]).filter(e => !/^(submit|button|reset|file|fieldset)$/.test(e.type) && !e.matches('#palette-code, [data-template-payload], [data-template-headers]')).map(e => [e, fieldNow(e)]));
   const edited = () => {
     const ed = new Set([...asLoaded].filter(([e, v]) => e.isConnected && fieldNow(e) !== v).map(([e]) => e.form));
+    if (draftPalette && paletteForm) ed.add(paletteForm);
     if (crf && crKey(crRules()) !== crSaved) ed.add(crf); // a color rule added or removed (#165)
     return ed;
   };
