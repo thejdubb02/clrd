@@ -12,7 +12,7 @@ Generic destination.
 5. Template:
 
    ```
-   {"type": "{{NotificationType}}", "server": "{{ServerName}}", "name": "{{Name}}", "user": "{{NotificationUsername}}", "url": "{{ServerUrl}}"}
+   {"type": "{{NotificationType}}", "server": "{{ServerName}}", "name": "{{Name}}", "user": "{{NotificationUsername}}", "url": "{{ServerUrl}}"{{#if_exist ItemId}}, "poster": "{{ServerUrl}}/Items/{{ItemId}}/Images/Primary"{{/if_exist}}}
    ```
 
 A title containing a double quote breaks the JSON.
@@ -22,5 +22,9 @@ A title containing a double quote breaks the JSON.
 | `title` | `name`, else `type` |
 | `message` | `type`, server and user, e.g. `ItemAdded on Living Room` |
 | `click` | `url` |
+| `image` | `poster`, when the event has an item |
+
+The clrd server must be able to fetch the poster without signing in to Jellyfin.
+For Jellyfin on a private address or port 8096, see the [card image allow list](../card-images.md#field-reference).
 
 Source: [jellyfin-plugin-webhook](https://github.com/jellyfin/jellyfin-plugin-webhook).

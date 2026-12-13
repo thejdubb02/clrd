@@ -524,7 +524,7 @@ func (s *Server) ntfyPublish(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if attach != "" {
-		in.Attachment = &Attachment{URL: attach, Name: name}
+		ntfySetAttachment(&in, attach, name)
 	} else {
 		name = file
 	}
@@ -621,6 +621,14 @@ func ntfyFilename(r *http.Request) string { return param(r, "X-Filename", "Filen
 
 func ntfyAttachURL(r *http.Request) string { return ntfyIcon(param(r, "X-Attach", "Attach", "A")) }
 
+func ntfySetAttachment(in *PublishInput, raw, name string) {
+	in.Attachment = &Attachment{URL: raw, Name: name}
+	in.attachLink = true
+	if u, _ := cardImageURL(raw); u != nil {
+		in.Image = raw
+	}
+}
+
 func (s *Server) ntfyReply(w http.ResponseWriter, ctx context.Context, tok *Token, in PublishInput) error {
 	n, err := s.Publish(ctx, tok, in)
 	if err != nil {
@@ -701,7 +709,7 @@ func (s *Server) ntfyPublishJSON(w http.ResponseWriter, r *http.Request) error {
 		if in.Filename == "" {
 			in.Filename = ntfyFilename(r)
 		}
-		p.Attachment = &Attachment{URL: attach, Name: in.Filename}
+		ntfySetAttachment(&p, attach, in.Filename)
 	}
 	for _, id := range []string{in.SequenceID, in.ID} {
 		if p.ExternalID == "" {

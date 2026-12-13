@@ -15,8 +15,9 @@ and manual interaction requests are priority high.
 | `title` | `instanceName` and `eventType`, e.g. `Sonarr: Health` |
 | `message` | `message`, or the series, movie, artist or author |
 | `click` | `applicationUrl` |
+| `image` | First usable `poster` in `series.images` (Sonarr) or `movie.images` (Radarr), preferring `remoteUrl` over an absolute `url` |
 | `external_id` | `arr-<instanceName>-<type>` for health events |
 | resolve | `eventType: HealthRestored` |
 
 Source: [Sonarr webhook payloads](https://github.com/Sonarr/Sonarr/tree/develop/src/NzbDrone.Core/Notifications/Webhook).
-Radarr, Lidarr and Readarr share the format.
+Radarr, Lidarr and Readarr share the format. See [Card images](../card-images.md) for image limits.

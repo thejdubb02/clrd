@@ -128,7 +128,7 @@ type HTTPAction struct {
 }
 
 // Attachment is a file on a notification: uploaded (/api/v1/files/<id>, with
-// Type and Size) or external (an http(s) URL, Type "").
+// Type and Size) or external (an http(s) URL, Size 0).
 type Attachment struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -718,6 +718,7 @@ type Template struct {
 	Priority  string `json:"priority"`
 	Tags      string `json:"tags"`
 	Click     string `json:"click"`
+	Image     string `json:"image"`
 	ID        string `json:"id"`
 	Resolve   string `json:"resolve"`
 	HasSecret bool   `json:"has_secret"`
@@ -2034,7 +2035,7 @@ func Handler(api API, baseURL string) http.Handler {
 		f := r.PostForm
 		t := Template{Topic: strings.TrimSpace(f.Get("topic")), Name: strings.TrimSpace(f.Get("name")), Each: strings.TrimSpace(f.Get("each")),
 			Title: f.Get("title"), Message: f.Get("message"), Priority: f.Get("priority"), Tags: f.Get("tags"),
-			Click: f.Get("click"), ID: f.Get("id"), Resolve: f.Get("resolve")}
+			Click: f.Get("click"), Image: f.Get("image"), ID: f.Get("id"), Resolve: f.Get("resolve")}
 		var err error
 		if f.Get("delete") != "" {
 			err = api.DeleteTemplate(r, t.Topic, t.Name)

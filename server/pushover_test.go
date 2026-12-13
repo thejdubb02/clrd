@@ -94,7 +94,7 @@ func TestPushoverPublish(t *testing.T) {
 	if code, m = gotifyPost(t, ts.URL+"/1/messages.json", mw.FormDataContentType(), mp.String(), nil); code != 200 {
 		t.Fatalf("multipart: %d %v", code, m)
 	}
-	if att, _ := latest(t, ts.URL, admin, "up")["attachment"].(map[string]any); att["name"] != "cam.png" {
+	if att, _ := latest(t, ts.URL, admin, "up")["attachment"].(map[string]any); att["name"] != "cam.png" || att["type"] != "image/png" {
 		t.Fatalf("multipart attachment: %v", att)
 	}
 	// Bigger than the 1 MB a plain body may be, as Pushover takes up to 5 MB,
@@ -106,7 +106,7 @@ func TestPushoverPublish(t *testing.T) {
 	if code, m = pushoverPost(t, ts.URL, url.Values{"token": {key}, "user": {"u"}, "message": {"b64"}, "attachment_base64": {base64.StdEncoding.EncodeToString(big)}, "attachment_type": {"image/png"}}); code != 200 {
 		t.Fatalf("base64: %d %v", code, m)
 	}
-	if att, _ := latest(t, ts.URL, admin, "up")["attachment"].(map[string]any); att["name"] != "attachment.png" || att["size"] != float64(len(big)) {
+	if att, _ := latest(t, ts.URL, admin, "up")["attachment"].(map[string]any); att["name"] != "attachment.png" || att["type"] != "image/png" || att["size"] != float64(len(big)) {
 		t.Fatalf("base64 attachment: %v", att)
 	}
 	// #437: base64 in a multipart field, past the 11 MiB ParseMultipartForm

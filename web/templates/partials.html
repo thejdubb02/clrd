@@ -83,6 +83,10 @@ Source: https://github.com/thejdubb02/clrd
 
 {{range .Docs}}- [{{.Title}}]({{$.Base}}/docs/{{.Key}})
 {{end}}
+## Publish fields
+
+- `image`: optional HTTP(S) card image URL for native publish and MCP `send`. Webhook templates can render an `image` URL too. See [Card images]({{.Base}}/docs/card-images).
+
 ## Optional
 
 - [OpenAPI description]({{.Base}}/openapi.json)
@@ -131,6 +135,7 @@ Source: https://github.com/thejdubb02/clrd
   <h2>What a clrd server sends elsewhere</h2>
   <ul>
     <li>To show a link preview or a site icon, the server fetches that page or icon itself, as <code>clrd/1</code>, and caches icons for 7 days and previews for 24 hours. Your browser does not contact those sites.</li>
+    <li>When a sender includes a card image URL, clrd fetches the image and stores it with the notification. Readers load the picture from clrd.</li>
     <li>Web Push notifications go, encrypted end to end, through the push service of the browser you subscribed with (for example Google, Mozilla or Apple).</li>
     <li>Outgoing webhooks go only to the addresses the owner saves.</li>
   </ul>
