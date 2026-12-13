@@ -58,6 +58,7 @@ A **notification**:
   "expires_at": null,          // RFC3339 when the server resolves it on its own, or null
   "created_at": "2026-11-19T05:00:00Z",
   "updated_at": "2026-11-19T05:00:00Z",
+  "checked_at": "2026-11-19T05:00:00Z", // optional, last check displayed on a watch card
   "seq": 48211,                // seq of the last event that touched it
   "silenced": false,           // a silence matched when that event was written: show, do not alert
   "repeat": null,              // or {"every": "5m", "left": 8, "count": 2, "next": "<RFC3339>" or null}
@@ -80,6 +81,12 @@ person's id), any other token as the token its device tree starts from.
 Setting it again replaces it; only the author changes or removes it. A mark
 writes a `mark` event (section 3) and moves `updated_at`. A publish that
 updates the row by `external_id` keeps its marks.
+
+**Watches (#1082)** poll a JSON number or HTTP status. The server emits
+`created` for the first alert and `updated` with `via: "watch_check"` for
+subsequent checks of that card. Both include `checked_at`. Refreshes keep
+the card's state and do not alert. ntfy subscriptions skip these refresh
+events. See the [watch field reference and examples](watches.md).
 
 **Emoji (#306):** `title` and `message` render emoji shortcodes from the
 gemoji alias table (`:warning:` becomes ⚠️). The table includes ntfy's
@@ -1086,6 +1093,9 @@ resolved`), `ntfy_import` and `cache-expiry` (the cache retention prune).
 | GET | `/api/v1/topics/{topic}/hooks/{name}/deliveries` | The last 100 deliveries, newest first. Admin. |
 | POST | `/api/v1/topics/{topic}/hooks/preview` | Dry run a body template (`{"body","event"?}`, a sample event without one): returns `{"body"}` as a delivery would send it, sends nothing. Admin. |
 | GET/PUT | `/api/v1/hooks/allow` | Private networks and extra ports outgoing webhooks may reach: `{"networks":["192.168.1.0/24"],"ports":[8080]}`, both empty by default, plus `"locked"` (true under `CLRD_HOOK_ALLOW=off`, when PUT is 403 `locked`). PUT needs both fields (`[]` for none), at most 64 of each; a bare address is a single-address network. Full admin. |
+| POST | `/api/v1/watches` | Create a watch. Inputs: `topic`, `url`, `field_path`, `interval`, `rule`, `threshold`, `title`, `message`, `end`, `duration`. Scope publish on the topic. Returns 201 and the watch. |
+| GET | `/api/v1/watches` | Returns `{"watches":[...]}` for the calling token on its publishable topics. |
+| DELETE | `/api/v1/watches/{id}` | Stop the calling token's watch. Requires publish scope on its topic. Returns 204. An existing card stays in the inbox. |
 | GET | `/api/v1/silences` | Scope read. Active silences on topics this token may read, plus those with no topic: `{"silences":[{"id","topic","tag","until","comment","created_by","created_at"}]}`. |
 | POST | `/api/v1/silences` | Body `{"topic","tag","for":"8h"}` or `"until":"RFC3339"` instead of `for` (exactly one, at most 8784h ahead), optional `comment`. Needs `topic`, `tag` or both. Returns 201 and the silence. Scope publish on the topic; no topic (every topic) needs a token without a topic list. |
 | DELETE | `/api/v1/silences/{id}` | End a silence early. Same scope as creating it. 204. |
@@ -1548,6 +1558,8 @@ from section 5. Setup tools, each one REST call: path arguments go in the URL,
 the rest is the body of a POST or PUT, and state changes add `via: "mcp"`: `dismiss(id)`, `reopen(id)`, `clear(topic | ids)`,
 `device_clears(id, everywhere)` (`PUT /api/v1/devices/{id}/clears`), `silences()`,
 `silence(topic?, tag?, for | until, comment?)`, `end_silence(id)`,
+`create_watch(topic, url, rule, title, message, field_path?, interval?, threshold?, end?, duration?)`,
+`list_watches()`, `delete_watch(id)`,
 `set_topic(topic, icon?, status_icon?, checkin?, format_check?, device_actions?)`, `templates(topic)`,
 `set_template(topic, name, ...)`, `delete_template(topic, name)`,
 `preview_template(topic, name, payload, headers?, template?)`, and, admin
@@ -1613,6 +1625,9 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   `CLRD_TRUSTED_PROXIES` to be set.
   `CLRD_HOOK_ALLOW` (`on`; `off` locks the webhook allow list of section 5
   empty, whatever is saved, and no token can change it).
+  `CLRD_WATCH_ALLOW` (unset): comma-separated exact IP:port pairs that
+  watches may also reach. By default watches are limited to public IPs on
+  ports 80 and 443.
   `CLRD_METRICS` (`off`; `on` turns on `GET /metrics` in Prometheus text
   format for a full admin token, #661).
   `CLRD_CONFIG` (unset): a JSON file `{"users": [...], "tokens": [...]}`
@@ -1842,6 +1857,7 @@ and no search box.
 | Notifications | `sound` | Sound | sound, chime, ring, audio, volume | both |
 | Notifications | `push` | Browser notifications | push, system notification, pop up, desktop, alert | web |
 | Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar | both. Web: one table, a row per topic, with Subscribed, Keep cleared, Previews and Icon columns |
+| Notifications | `watches` | Watches | poll, live cards, prices, stocks, crypto, health, uptime | web |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
 | Notifications | `full-screen-alerts` | Priority 5 alerts over the lock screen | urgent, full-screen, alarm | Android, per topic and phone |
