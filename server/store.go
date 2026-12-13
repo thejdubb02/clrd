@@ -318,8 +318,13 @@ type Notification struct {
 	Devices     []string    `json:"devices"`        // token ids it alerts on, [] for every device; the rest get it silenced (#82)
 
 	// RequestedTopic is the topic the sender named when a route sent it elsewhere (#119).
-	RequestedTopic string `json:"requested_topic,omitempty"`
-	Pinned         bool   `json:"pinned,omitempty"`
+	RequestedTopic string     `json:"requested_topic,omitempty"`
+	Pinned         bool       `json:"pinned,omitempty"`
+	CheckedAt      *time.Time `json:"checked_at,omitempty"`
+	StaleAfter     string     `json:"stale_after,omitempty"`
+	StaleAt        *time.Time `json:"stale_at,omitempty"`
+	KeepResolved   *bool      `json:"keep_resolved,omitempty"`
+	RecoveredAt    *time.Time `json:"recovered_at,omitempty"`
 	// Changed is set on the answer to a state change only: false when the row
 	// already had that state, so a retried action is not taken as new (#693).
 	Changed *bool `json:"changed,omitempty"`
@@ -339,8 +344,17 @@ type Attachment struct {
 	Size int64  `json:"size"`
 }
 
-// Final reports whether the notification has left every inbox.
+// Final reports whether the notification has been dismissed or resolved.
 func (n *Notification) Final() bool { return n.State == Dismissed || n.State == Resolved }
+
+// A retained recovery is visible even after the incident ends.
+func (n *Notification) cleared() bool {
+	return n.State == Dismissed || n.State == Resolved && n.RecoveredAt == nil
+}
+
+const retainedRecovery = `(state = 'resolved' AND recovered_at IS NOT NULL)`
+const inboxRows = `(state IN ('active', 'acknowledged') OR ` + retainedRecovery + `)`
+const clearedRows = `(state = 'dismissed' OR (state = 'resolved' AND recovered_at IS NULL))`
 
 // Event is one entry of the append-only log. Raw is its JSON as stored.
 type Event struct {
@@ -352,10 +366,11 @@ type Event struct {
 	Via string `json:"via,omitempty"`
 	// Only is the one token this event is for: a clear that stays on that
 	// device (clears.go). It changes no shared state and fires no hook or push.
-	Only    string `json:"only,omitempty"`
-	Raw     []byte `json:"-"`
-	replied bool   // a reply button was tapped: the "action" hook event
-	woke    bool   // server woke a snoozed notification (wakeSnoozed): never set from client via (#673)
+	Only      string `json:"only,omitempty"`
+	CheckOnly bool   `json:"check_only,omitempty"`
+	Raw       []byte `json:"-"`
+	replied   bool   // a reply button was tapped: the "action" hook event
+	woke      bool   // server woke a snoozed notification (wakeSnoozed): never set from client via (#673)
 	// fromHook is the hook whose inbound event made this change, so the
 	// change is not sent back to it (#849).
 	fromHook string
@@ -416,7 +431,10 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("hook notice index: %w", err)
 	}
-	for _, add := range []string{`notifications ADD COLUMN muted INTEGER NOT NULL DEFAULT 0`, `notifications ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`, `senders ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'`,
+	for _, add := range []string{`notifications ADD COLUMN muted INTEGER NOT NULL DEFAULT 0`, `notifications ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`,
+		`notifications ADD COLUMN checked_at INTEGER`, `notifications ADD COLUMN stale_after TEXT NOT NULL DEFAULT ''`,
+		`notifications ADD COLUMN keep_resolved INTEGER`, `notifications ADD COLUMN recovered_at INTEGER`,
+		`topics ADD COLUMN keep_resolved INTEGER NOT NULL DEFAULT 0`, `senders ADD COLUMN rules TEXT NOT NULL DEFAULT '{}'`,
 		`senders ADD COLUMN last_topic TEXT NOT NULL DEFAULT ''`, `senders ADD COLUMN alarm_from INTEGER NOT NULL DEFAULT 0`,
 		`senders ADD COLUMN alarm_topic TEXT NOT NULL DEFAULT ''`} {
 		if err := addColumn(db, `ALTER TABLE `+add, "alter "+add); err != nil {
@@ -672,19 +690,19 @@ func nullMS(t *time.Time) any {
 
 const notifCols = `id, topic, external_id, title, message, format, priority, tags, click, icon, actions, attachment, file, reply,
   state, state_by, state_by_id, snooze_until, created_at, updated_at, seq, expires_at, silenced, repeat, sender, confirm, marks, devices, reply_text,
-  requested_topic, muted, color, hook_notice, pinned`
+  requested_topic, muted, color, hook_notice, pinned, checked_at, stale_after, keep_resolved, recovered_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanNotification(r scanner) (*Notification, error) {
 	var n Notification
 	var tags, actions, att, rep, marks, devs string
-	var snooze, expires sql.NullInt64
+	var snooze, expires, checked, recovered sql.NullInt64
 	var created, updated int64
 	err := r.Scan(&n.ID, &n.Topic, &n.ExternalID, &n.Title, &n.Message, &n.Format, &n.Priority, &tags, &n.Click,
 		&n.Icon, &actions, &att, &n.file, &n.Reply, &n.State, &n.StateBy, &n.StateByID, &snooze, &created, &updated, &n.Seq, &expires,
 		&n.Silenced, &rep, &n.sender, &n.confirm, &marks, &devs, &n.ReplyText,
-		&n.RequestedTopic, &n.muted, &n.Color, &n.hookNotice, &n.Pinned)
+		&n.RequestedTopic, &n.muted, &n.Color, &n.hookNotice, &n.Pinned, &checked, &n.StaleAfter, &n.KeepResolved, &recovered)
 	if err != nil {
 		return nil, err
 	}
@@ -718,13 +736,22 @@ func scanNotification(r scanner) (*Notification, error) {
 		t := fromMS(expires.Int64)
 		n.ExpiresAt = &t
 	}
+	if checked.Valid {
+		t := fromMS(checked.Int64)
+		n.CheckedAt = &t
+	}
+	if recovered.Valid {
+		t := fromMS(recovered.Int64)
+		n.RecoveredAt = &t
+	}
+	n.setStaleAt()
 	if err := json.Unmarshal([]byte(tags), &n.Tags); err != nil {
 		return nil, err
 	}
 	return &n, json.Unmarshal([]byte(actions), &n.Actions)
 }
 
-func saveNotification(tx *sql.Tx, n *Notification, typ string) error {
+func saveNotification(tx *sql.Tx, n *Notification, typ string, checkOnly bool) error {
 	tags, _ := json.Marshal(n.Tags)
 	actions, _ := json.Marshal(n.Actions)
 	att := ""
@@ -749,20 +776,21 @@ func saveNotification(tx *sql.Tx, n *Notification, typ string) error {
 	} else {
 		n.Devices = []string{} // every event says [] for everyone, never null
 	}
-	_, err := tx.Exec(`INSERT INTO notifications (`+notifCols+`) VALUES (`+placeholders(34)+`)
+	_, err := tx.Exec(`INSERT INTO notifications (`+notifCols+`) VALUES (`+placeholders(38)+`)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, message=excluded.message, format=excluded.format,
 		priority=excluded.priority, tags=excluded.tags, click=excluded.click, icon=excluded.icon, actions=excluded.actions,
 		attachment=excluded.attachment, file=excluded.file,
 		reply=excluded.reply, state=excluded.state, state_by=excluded.state_by, state_by_id=excluded.state_by_id, snooze_until=excluded.snooze_until,
 		updated_at=excluded.updated_at, seq=excluded.seq, expires_at=excluded.expires_at, silenced=excluded.silenced, repeat=excluded.repeat, sender=excluded.sender, confirm=excluded.confirm, marks=excluded.marks, devices=excluded.devices, reply_text=excluded.reply_text,
-		requested_topic=excluded.requested_topic, muted=excluded.muted, color=excluded.color, pinned=excluded.pinned`,
+		requested_topic=excluded.requested_topic, muted=excluded.muted, color=excluded.color, pinned=excluded.pinned,
+		checked_at=excluded.checked_at, stale_after=excluded.stale_after, keep_resolved=excluded.keep_resolved, recovered_at=excluded.recovered_at`,
 		n.ID, n.Topic, n.ExternalID, n.Title, n.Message, n.Format, n.Priority, string(tags), n.Click, n.Icon, string(actions),
 		att, n.file, n.Reply, n.State, n.StateBy, n.StateByID, nullMS(n.SnoozeUntil), ms(n.CreatedAt), ms(n.UpdatedAt), n.Seq, nullMS(n.ExpiresAt),
-		n.Silenced, rep, n.sender, n.confirm, marks, devs, n.ReplyText, n.RequestedTopic, n.muted, n.Color, n.hookNotice, n.Pinned)
+		n.Silenced, rep, n.sender, n.confirm, marks, devs, n.ReplyText, n.RequestedTopic, n.muted, n.Color, n.hookNotice, n.Pinned, nullMS(n.CheckedAt), n.StaleAfter, n.KeepResolved, nullMS(n.RecoveredAt))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return errf(409, "conflict", "an open notification with external_id %q already exists in %q", n.ExternalID, n.Topic)
 	}
-	if err == nil && typ != EventMark && typ != EventRepeat { // the question changed (#452)
+	if err == nil && !checkOnly && typ != EventMark && typ != EventRepeat { // the question changed (#452)
 		_, err = tx.Exec(`UPDATE notifications SET qseq = ? WHERE id = ?`, n.Seq, n.ID)
 	}
 	if err == nil { // the first time it is cleared; a reopen starts over (#120)
@@ -817,13 +845,15 @@ func (s *Server) write(ctx context.Context, fn func(tx *sql.Tx) ([]Event, error)
 		if e.Only != "" {
 			continue
 		}
-		if e.Notification.Final() { // a real clear ends every device's own hide of it (#767)
+		if e.Notification.cleared() { // a real clear ends every device's own hide of it (#767)
 			if _, err := tx.Exec(`DELETE FROM hidden WHERE notification_id = ?`, e.Notification.ID); err != nil {
 				return nil, err
 			}
 		}
-		if err := queueHooks(tx, e, t); err != nil {
-			return nil, err
+		if !e.CheckOnly {
+			if err := queueHooks(tx, e, t); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -857,7 +887,8 @@ func appendEvent(tx *sql.Tx, e *Event, t time.Time, keepRow bool) error {
 			if e.Notification.Final() {
 				e.Notification.Pinned = false
 			}
-			if err := saveNotification(tx, e.Notification, e.Type); err != nil {
+			e.Notification.setStaleAt()
+			if err := saveNotification(tx, e.Notification, e.Type, e.CheckOnly); err != nil {
 				return err
 			}
 		}
@@ -902,6 +933,7 @@ func ulidString(u [16]byte) string {
 
 // Publish input: the notification fields a sender sets.
 type PublishInput struct {
+	LiveCardInput
 	Topic       string      `json:"topic"`
 	ExternalID  string      `json:"external_id"`
 	Title       string      `json:"title"`
@@ -949,7 +981,7 @@ type PublishInput struct {
 
 // publishTo creates a notification, or updates the open one with the same
 // external_id in the topic. Publish applies the sender's rules first.
-func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*Notification, error) {
+func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput, card liveCardUpdate) (*Notification, error) {
 	if err := validTopic(in.Topic); err != nil {
 		return nil, err
 	}
@@ -999,7 +1031,7 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 		if in.ExternalID == "" {
 			return nil, errf(400, "bad_request", "status resolved needs an external_id")
 		}
-		return s.ActByKey(ctx, tok, in.Topic, in.ExternalID, "resolve", "publish")
+		return s.actByKey(ctx, tok, in.Topic, in.ExternalID, "resolve", "publish", card)
 	}
 	if err := in.fill(); err != nil {
 		return nil, err
@@ -1068,29 +1100,23 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 			}
 			n, err := getNotification(ctx, tx, `topic = ? AND state NOT IN ('dismissed', 'resolved') AND `+where, in.Topic, key)
 			if err == nil {
-				n.Title, n.Message, n.Format, n.Priority, n.Tags, n.Click, n.Icon, n.Actions, n.Reply =
-					in.Title, in.Message, format, in.Priority, in.Tags, in.Click, in.Icon, in.Actions, "" // a new question starts unanswered
-				n.ReplyText = ""
-				n.Pinned = n.Pinned || in.Pinned
-				replaced, n.Attachment, n.file, n.ExpiresAt, n.Repeat, n.sender = n.file, in.Attachment, in.file, expires, repeat, sender
-				n.Devices, n.muted, n.RequestedTopic, n.Color = in.Devices, in.muted, in.requested, in.Color
-				if in.Reopen && n.State == Acknowledged {
-					n.State = Active
-					n.setBy(tok)
-				}
-				if t := now(); in.SnoozeUntil != nil && in.SnoozeUntil.After(t) { // delayed: hide until then, like a new row
-					u := in.SnoozeUntil.UTC().Truncate(time.Millisecond)
-					n.State, n.SnoozeUntil = Snoozed, &u
-					n.setBy(tok)
-				}
-				if n.State == Acknowledged || (n.State == Snoozed && !n.SnoozeUntil.Equal(from)) {
-					n.stopRepeat() // someone already answered this row
+				t := now()
+				// Legacy reply prompts can deliberately re-ask the same question.
+				reask := n.asks() && (n.sender != sender ||
+					((in.Reopen || n.Reply != "") && in.LiveCardInput == (LiveCardInput{})))
+				heartbeat := in.ExternalID != "" && !reask && samePublish(n, in, format, repeat, t)
+				card.apply(n, in.ExternalID != "", t)
+				n.ExpiresAt = expires // preserve the publish contract for renewed expiry
+				if !heartbeat {
+					replaced = n.file
+					n.applyPublish(in, tok, format, sender, repeat, t, from)
 				}
 				ev, err := in.see(ctx, tx, sender, n.ID)
 				if err != nil {
 					return nil, err
 				}
-				return append(append([]Event{{Type: EventUpdated, Notification: n}}, extra...), ev...), nil
+				update := Event{Type: EventUpdated, Notification: n, CheckOnly: heartbeat}
+				return append(append([]Event{update}, extra...), ev...), nil
 			}
 			if !isNotFound(err) {
 				return nil, err
@@ -1101,6 +1127,7 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 			Message: in.Message, Format: format, Priority: in.Priority, Tags: in.Tags, Click: in.Click, Icon: in.Icon, Color: in.Color, Actions: in.Actions,
 			Attachment: in.Attachment, file: in.file, State: Active, StateBy: tok.Name, StateByID: tok.ID, CreatedAt: t, ExpiresAt: expires,
 			Repeat: repeat, sender: sender, hookNotice: in.hookNotice, Devices: in.Devices, muted: in.muted, RequestedTopic: in.requested, Pinned: in.Pinned}
+		card.apply(n, in.ExternalID != "", t)
 		if in.SnoozeUntil != nil && in.SnoozeUntil.After(t) {
 			u := in.SnoozeUntil.UTC().Truncate(time.Millisecond)
 			n.State, n.SnoozeUntil = Snoozed, &u
@@ -1118,6 +1145,28 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput) (*N
 		os.Remove(filepath.Join(s.opt.Attachments, replaced))
 	}
 	return senderView(tok, evs[0].Notification, true, in.Pinned), nil
+}
+
+// applyPublish updates the visible content and delivery controls of an open row.
+func (n *Notification) applyPublish(in PublishInput, tok *Token, format, sender string, repeat *Repeat, t, from time.Time) {
+	n.Title, n.Message, n.Format, n.Priority, n.Tags, n.Click, n.Icon, n.Actions =
+		in.Title, in.Message, format, in.Priority, in.Tags, in.Click, in.Icon, in.Actions
+	n.Reply, n.ReplyText = "", "" // a new question starts unanswered
+	n.Pinned = n.Pinned || in.Pinned
+	n.Attachment, n.file, n.Repeat, n.sender = in.Attachment, in.file, repeat, sender
+	n.Devices, n.muted, n.RequestedTopic, n.Color = in.Devices, in.muted, in.requested, in.Color
+	if in.Reopen && n.State == Acknowledged {
+		n.State = Active
+		n.setBy(tok)
+	}
+	if in.SnoozeUntil != nil && in.SnoozeUntil.After(t) { // delayed: hide until then, like a new row
+		u := in.SnoozeUntil.UTC().Truncate(time.Millisecond)
+		n.State, n.SnoozeUntil = Snoozed, &u
+		n.setBy(tok)
+	}
+	if n.State == Acknowledged || (n.State == Snoozed && !n.SnoozeUntil.Equal(from)) {
+		n.stopRepeat() // someone already answered this row
+	}
 }
 
 // senderView is what a token that may not read the topic gets back: a
@@ -1243,20 +1292,36 @@ var actionState = map[string]string{"ack": Acknowledged, "snooze": Snoozed, "dis
 // until is required for snooze.
 // via is how the person made the change (see [Event.Via]).
 func (s *Server) Act(ctx context.Context, tok *Token, id, action, via string, until *time.Time) (*Notification, error) {
-	return s.act(ctx, tok, action, via, until, false, `id = ?`, id)
+	return s.act(ctx, tok, action, via, until, false, liveCardUpdate{}, `id = ?`, id)
 }
 
 // Edit replaces the message of an open notification in place: same id, same
 // state, every device redraws it. An agent's progress line, not a new alert.
 func (s *Server) Edit(ctx context.Context, tok *Token, id, message string) (*Notification, error) {
+	return s.editCard(ctx, tok, id, editInput{Message: &message})
+}
+
+type editInput struct {
+	LiveCardInput
+	Message *string `json:"message"`
+}
+
+func (s *Server) editCard(ctx context.Context, tok *Token, id string, in editInput) (*Notification, error) {
 	if tok == nil {
 		return nil, errf(401, "unauthorized", noToken)
 	}
-	if message == "" {
-		return nil, errf(400, "bad_request", "message is required")
+	if in.Message != nil && *in.Message == "" {
+		return nil, errf(400, "bad_request", "message must not be empty")
+	}
+	if in.Message == nil && in.LiveCardInput == (LiveCardInput{}) {
+		return nil, errf(400, "bad_request", "give message, checked_at, stale_after or keep_resolved")
+	}
+	card, err := in.LiveCardInput.parse()
+	if err != nil {
+		return nil, err
 	}
 	var out *Notification
-	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+	_, err = s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		n, err := getNotification(ctx, tx, `id = ?`, id)
 		if err != nil {
 			return nil, err
@@ -1269,15 +1334,19 @@ func (s *Server) Edit(ctx context.Context, tok *Token, id, message string) (*Not
 		}
 		// A tap answers the text shown with the buttons (an approve prompt's
 		// Allow), so that text must not change under them.
-		if slices.ContainsFunc(n.Actions, func(a Action) bool { return a.Reply != "" }) {
+		if in.Message != nil && slices.ContainsFunc(n.Actions, func(a Action) bool { return a.Reply != "" }) {
 			return nil, errf(409, "conflict", "notification has answer buttons")
 		}
 		if err := s.publishLimit(tok, n.Topic); err != nil {
 			return nil, err
 		}
-		n.Message = message
+		changed := in.Message != nil && *in.Message != n.Message
+		if changed {
+			n.Message = *in.Message
+		}
+		card.apply(n, n.ExternalID != "", now())
 		out = n
-		return []Event{{Type: EventUpdated, Notification: n}}, nil
+		return []Event{{Type: EventUpdated, Notification: n, CheckOnly: !changed}}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -1287,11 +1356,15 @@ func (s *Server) Edit(ctx context.Context, tok *Token, id, message string) (*Not
 
 // ActByKey applies ack or resolve to the open notification with topic and external_id.
 func (s *Server) ActByKey(ctx context.Context, tok *Token, topic, externalID, action, via string) (*Notification, error) {
-	return s.act(ctx, tok, action, via, nil, true, `topic = ? AND external_id = ? AND state NOT IN ('dismissed', 'resolved')`,
+	return s.actByKey(ctx, tok, topic, externalID, action, via, liveCardUpdate{})
+}
+
+func (s *Server) actByKey(ctx context.Context, tok *Token, topic, externalID, action, via string, card liveCardUpdate) (*Notification, error) {
+	return s.act(ctx, tok, action, via, nil, true, card, `topic = ? AND external_id = ? AND state NOT IN ('dismissed', 'resolved')`,
 		topic, externalID)
 }
 
-func (s *Server) act(ctx context.Context, tok *Token, action, via string, until *time.Time, byKey bool, where string, args ...any) (*Notification, error) {
+func (s *Server) act(ctx context.Context, tok *Token, action, via string, until *time.Time, byKey bool, card liveCardUpdate, where string, args ...any) (*Notification, error) {
 	if tok == nil {
 		return nil, errf(401, "unauthorized", noToken)
 	}
@@ -1329,11 +1402,17 @@ func (s *Server) act(ctx context.Context, tok *Token, action, via string, until 
 			}
 		}
 		if reopenSnoozed && n.Final() {
+			n.RecoveredAt = nil
 			n.State = Active // the reopen half; transition then snoozes it
 		}
 		ev, err := transition(n, target, tok, via, until)
 		if err != nil || ev == nil {
 			return nil, err
+		}
+		if target == Resolved {
+			if err := recordRecovery(ctx, tx, n, card); err != nil {
+				return nil, err
+			}
 		}
 		changed = true
 		return []Event{*ev}, nil
@@ -1500,14 +1579,22 @@ func (n *Notification) setBy(t *Token) { n.StateBy, n.StateByID = t.Name, t.ID }
 // the event to log, or nil when nothing changes (same state again).
 func transition(n *Notification, target string, by *Token, via string, until *time.Time) (*Event, error) {
 	switch {
+	case target == Active && n.RecoveredAt != nil:
+		if n.State == Resolved {
+			return nil, nil
+		}
+		target = Resolved // Undo restores the recovery note with its original time.
 	case target == n.State && target != Snoozed:
 		return nil, nil
-	case n.Final() && (target == Dismissed || target == Resolved):
+	case n.cleared() && (target == Dismissed || target == Resolved):
 		return nil, nil // already gone from every inbox
-	case n.Final() && target != Active:
+	case n.Final() && target != Active && target != Dismissed:
 		return nil, errf(409, "conflict", "notification is %s; reopen it first", n.State)
 	}
 	n.State, n.SnoozeUntil = target, nil
+	if target == Active {
+		n.RecoveredAt = nil
+	}
 	n.setBy(by)
 	if target != Active { // any answer ends the re-alerts; a wake or reopen does not restart them
 		n.stopRepeat()
@@ -1532,7 +1619,7 @@ func (s *Server) Clear(ctx context.Context, tok *Token, topic string, ids []stri
 		return 0, errf(400, "bad_request", "give topic or ids, not both")
 	}
 	evs, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
-		q := `SELECT ` + notifCols + ` FROM notifications WHERE state NOT IN ('dismissed', 'resolved') AND `
+		q := `SELECT ` + notifCols + ` FROM notifications WHERE NOT ` + clearedRows + ` AND `
 		var args []any
 		if topic != "" {
 			q += `topic = ?`
@@ -1834,8 +1921,9 @@ type ListQuery struct {
 	Q           string
 	Before      string
 	Limit       int
-	PinnedFirst bool // web inbox only; API pagination stays in id order
-	All         bool // subscribed=all: every readable topic, subscribed or not (#617)
+	PinnedFirst bool  // web inbox only; API pagination stays in id order
+	Recovery    *bool // split resolved cards between the web inbox and history
+	All         bool  // subscribed=all: every readable topic, subscribed or not (#617)
 }
 
 // List returns notifications newest first, limited to what tok may read.
@@ -1894,13 +1982,24 @@ func (s *Server) List(ctx context.Context, tok *Token, lq ListQuery) ([]*Notific
 	}
 	switch lq.State {
 	case "", "open":
-		in("state", []string{Active, Acknowledged, Snoozed})
+		where = append(where, `NOT `+clearedRows)
+	case "inbox":
+		where = append(where, inboxRows)
+	case "cleared":
+		where = append(where, clearedRows)
 	case "all":
 	default:
 		if _, ok := map[string]bool{Active: true, Acknowledged: true, Snoozed: true, Dismissed: true, Resolved: true}[lq.State]; !ok {
 			return nil, errf(400, "bad_request", "unknown state %q", lq.State)
 		}
 		in("state", []string{lq.State})
+	}
+	if lq.Recovery != nil {
+		clause := retainedRecovery
+		if !*lq.Recovery {
+			clause = "NOT " + clause
+		}
+		where = append(where, clause)
 	}
 	if lq.Q != "" {
 		where = append(where, `(title LIKE ? OR message LIKE ?)`)
@@ -1955,7 +2054,8 @@ type TopicCount struct {
 	// DeviceActions: http and broadcast actions may be published here (#401).
 	DeviceActions bool `json:"device_actions,omitempty"`
 	// Approvals: a message here has waited for an answer (#623).
-	Approvals bool `json:"approvals"`
+	Approvals    bool `json:"approvals"`
+	KeepResolved bool `json:"keep_resolved,omitempty"`
 	// Subscribed: it reaches this owner's devices (#617). LastAt is its newest notification.
 	Subscribed bool       `json:"subscribed"`
 	LastAt     *time.Time `json:"last_at"`
@@ -1971,9 +2071,9 @@ func (s *Server) Topics(ctx context.Context, tok *Token) ([]TopicCount, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT topic, SUM(open), MAX(icon), MAX(si), MAX(da), MAX(ap), MAX(at) FROM (
-		SELECT topic, state IN ('active', 'acknowledged', 'snoozed') AND `+notHidden+` AS open, '' AS icon, '' AS si, 0 AS da, 0 AS ap, created_at AS at FROM notifications
-		UNION ALL SELECT topic, 0, icon, status_icon, device_actions, approvals, NULL FROM topics) GROUP BY topic ORDER BY topic`, tok.ID)
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, SUM(open), MAX(icon), MAX(si), MAX(da), MAX(ap), MAX(kr), MAX(at) FROM (
+		SELECT topic, NOT `+clearedRows+` AND `+notHidden+` AS open, '' AS icon, '' AS si, 0 AS da, 0 AS ap, 0 AS kr, created_at AS at FROM notifications
+		UNION ALL SELECT topic, 0, icon, status_icon, device_actions, approvals, keep_resolved, NULL FROM topics) GROUP BY topic ORDER BY topic`, tok.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -1982,7 +2082,7 @@ func (s *Server) Topics(ctx context.Context, tok *Token) ([]TopicCount, error) {
 	for rows.Next() {
 		var t TopicCount
 		var at sql.NullInt64
-		if err := rows.Scan(&t.Topic, &t.Open, &t.Icon, &t.StatusIcon, &t.DeviceActions, &t.Approvals, &at); err != nil {
+		if err := rows.Scan(&t.Topic, &t.Open, &t.Icon, &t.StatusIcon, &t.DeviceActions, &t.Approvals, &t.KeepResolved, &at); err != nil {
 			return nil, err
 		}
 		if at.Valid {
@@ -1998,8 +2098,7 @@ func (s *Server) Topics(ctx context.Context, tok *Token) ([]TopicCount, error) {
 }
 
 // Counts returns exactly how many notifications tok may read are in each
-// state, plus inbox (active and acknowledged) and cleared (dismissed and
-// resolved), as the inbox sidebar shows them.
+// state, plus the inbox and history counts shown in the sidebar.
 func (s *Server) Counts(ctx context.Context, tok *Token) (map[string]int, error) {
 	if err := tok.need(ScopeRead, ""); err != nil {
 		return nil, err
@@ -2008,23 +2107,28 @@ func (s *Server) Counts(ctx context.Context, tok *Token) (map[string]int, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT topic, state, COUNT(*) FROM notifications WHERE `+notHidden+` GROUP BY topic, state`, tok.ID)
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, state, `+retainedRecovery+` AS retained, COUNT(*) FROM notifications WHERE `+notHidden+` GROUP BY topic, state, retained`, tok.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]int{Active: 0, Acknowledged: 0, Snoozed: 0, Dismissed: 0, Resolved: 0}
+	retained := 0
 	for rows.Next() {
 		var topic, state string
 		var k int
-		if err := rows.Scan(&topic, &state, &k); err != nil {
+		var keep bool
+		if err := rows.Scan(&topic, &state, &keep, &k); err != nil {
 			return nil, err
 		}
 		if tok.may(ScopeRead, topic) && !tok.view.hides(topic) {
 			out[state] += k
+			if keep {
+				retained += k
+			}
 		}
 	}
-	out["inbox"], out["cleared"] = out[Active]+out[Acknowledged], out[Dismissed]+out[Resolved]
+	out["inbox"], out["cleared"] = out[Active]+out[Acknowledged]+retained, out[Dismissed]+out[Resolved]-retained
 	return out, rows.Err()
 }
 
@@ -2041,7 +2145,7 @@ func (s *Server) SetTopicIcon(ctx context.Context, tok *Token, topic, icon strin
 		return err
 	}
 	if icon == "" { // keep the row while it holds a status icon, check-in or the device actions switch
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND status_icon = '' AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0`, topic); err != nil {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND status_icon = '' AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0 AND keep_resolved = 0`, topic); err != nil {
 			return err
 		}
 		_, err := s.db.ExecContext(ctx, `UPDATE topics SET icon = '' WHERE topic = ?`, topic)
@@ -2077,7 +2181,7 @@ func (s *Server) SetTopicStatusIcon(ctx context.Context, tok *Token, topic, icon
 		return err
 	}
 	if icon == "" {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND icon = '' AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0`, topic); err != nil {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM topics WHERE topic = ? AND icon = '' AND checkin_ms IS NULL AND device_actions = 0 AND approvals = 0 AND keep_resolved = 0`, topic); err != nil {
 			return err
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE topics SET status_icon = '' WHERE topic = ?`, topic); err != nil {

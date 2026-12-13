@@ -1,7 +1,8 @@
 # Integrations
 
-Every tool below can send to clrd. "Auto-resolve" means a recovery clears the
-notification on every device without anyone touching it.
+Every tool below can send to clrd. "Auto-resolve" means a sender reports
+recovery without anyone touching the card. The card clears by default.
+[Live cards](live-cards.md) can keep a recovery note in the inbox.
 
 | Tool | Send | Auto-resolve | Needs on the server | Checked in CI |
 |---|---|---|---|---|

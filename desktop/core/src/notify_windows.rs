@@ -53,10 +53,16 @@ impl Os {
 
     /// Shows `n`, in place of the toast we know as `replaces` (0 for none),
     /// and gives our id for the new one.
-    pub fn notify(&self, n: &Notification, alert: bool, replaces: u32) -> Result<u32> {
+    pub fn notify(
+        &self,
+        n: &Notification,
+        alert: bool,
+        replaces: u32,
+        line: Option<&str>,
+    ) -> Result<u32> {
         let os_id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let xml = XmlDocument::new()?;
-        xml.LoadXml(&toast_xml(n, alert).into())?;
+        xml.LoadXml(&toast_xml(n, alert, line).into())?;
         let toast = ToastNotification::CreateToastNotification(&xml)?;
         // The same tag takes the place of the one before it.
         let tag = HSTRING::from(n.id.as_str());

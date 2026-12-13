@@ -68,6 +68,32 @@ class TrayRaceTest {
         assertEquals(Notif.ACTIVE, bg { dao.get("o")?.state })
     }
 
+    @Test fun aRecoveryStaysQuietInTheInboxAndTrayUntilCleared() {
+        val store = RoomStore(app)
+        val now = System.currentTimeMillis()
+        val down = row("api", Notif.ACTIVE, 1).copy(createdAt = now - 360_000, checkedAt = now - 60_000, staleAt = now - 1)
+        bg { store.apply(listOf(down), 1, quiet = true) }
+        assertEquals("No update for 1 min", down.liveLine(app, now))
+        val updated = down.copy(seq = 2, checkedAt = now, staleAt = now + 60_000)
+        bg { store.apply(listOf(updated), 2, quiet = true) }
+        assertTrue(tray("api")!!.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        val recovered = updated.copy(seq = 3, state = Notif.RESOLVED, recoveredAt = now, staleAt = null)
+        bg { store.apply(listOf(recovered), 3) }
+        assertTrue(tray("api")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("after 6 min"))
+        assertEquals(listOf("Clear"), buttons(tray("api")!!))
+        assertEquals(listOf(recovered), bg { dao.openNow() })
+        bg { dao.dropCleared() }
+        assertEquals(recovered, bg { dao.get("api") })
+        app.act("api", "dismiss")
+        drainIo()
+        assertTrue(bg { dao.openNow() }.isEmpty())
+        assertNull(tray("api"))
+        app.undoClear(listOf(recovered))
+        drainIo()
+        assertEquals(Notif.RESOLVED, bg { dao.openNow().single().state })
+        assertEquals(listOf("Clear"), buttons(tray("api")!!))
+    }
+
     @Test fun aSnoozeShowsItsTimeAtOnce() { // #473: the Snoozed list has the time before the server answers
         bg { dao.applyAll(listOf(row("a", Notif.ACTIVE, 1)), 1) }
         val before = System.currentTimeMillis()

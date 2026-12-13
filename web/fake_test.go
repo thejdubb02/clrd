@@ -119,6 +119,12 @@ func (f *Fake) Snapshot(r *http.Request, q Query) (Snapshot, error) {
 			continue
 		}
 		s.Counts[n.State]++
+		switch n.State {
+		case "active", "acknowledged":
+			s.Counts["inbox"]++
+		case "dismissed", "resolved":
+			s.Counts["cleared"]++
+		}
 		if _, ok := topics[n.Topic]; !ok {
 			topics[n.Topic] = 0
 		}

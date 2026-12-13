@@ -31,7 +31,7 @@ interface Store {
      * [alerts]: cards that are a new alert and may open the full-screen alert: a live `created`, `repeat` or snooze end,
      * or a replayed `created` younger than [FRESH_ALERT_MS] (#1067).
      */
-    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), alerts: Set<String> = emptySet())
+    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), alerts: Set<String> = emptySet(), quietIds: Set<String> = emptySet())
 
     /**
      * Said just before [apply] for a live event, never for a replay (#598): the inbox may move these cards.
@@ -117,6 +117,7 @@ class SyncClient(
     // #589: cards a buffered event hid, and the seq of the event that showed each one again (a fresh alert on `ready`).
     private val hid = HashSet<String>()
     private val shown = HashMap<String, Long>()
+    private val checksOnly = mutableSetOf<String>()
     private val fresh = HashSet<String>() // #1067: cards created while offline, recently enough to still be an alert
     private var replayEpochOk = false // this socket's database was probed and is ours, so a full buffer may be saved
     private var replayQuiet = false // part of this replay was already saved quietly, so the rest is too
@@ -196,6 +197,7 @@ class SyncClient(
         hid.clear()
         shown.clear()
         fresh.clear()
+        checksOnly.clear()
         replayQuiet = false
         replayEpochOk = false
         bufferSeq = 0 // or a silent new socket would save the dropped replay's cursor with none of its rows
@@ -229,11 +231,14 @@ class SyncClient(
             "created", "updated", "state", "repeat" -> {
                 val n = Notif.fromJson(o.getJSONObject("notification"))
                 val seq = o.optLong("seq", n.seq)
+                val checkOnly = o.optBoolean("check_only")
                 if (replaying) {
+                    if (!checkOnly) checksOnly -= n.id
+                    else if (n.id !in buffer) checksOnly += n.id
                     when {
-                        n.state == Notif.SNOOZED || n.state == Notif.DISMISSED || n.state == Notif.RESOLVED -> { hid += n.id; shown -= n.id }
+                        n.state == Notif.SNOOZED || n.isFinal && !n.retainedRecovery -> { hid += n.id; shown -= n.id }
                         // Only the event that brings it back is the show: a later edit or repeat carries it forward.
-                        n.state == Notif.ACTIVE && n.id in hid && o.optString("type") != "repeat" -> { hid -= n.id; shown[n.id] = seq }
+                        n.state == Notif.ACTIVE && n.id in hid && !checkOnly && o.optString("type") != "repeat" -> { hid -= n.id; shown[n.id] = seq }
                     }
                     if (o.optString("type") == "created" && System.currentTimeMillis() - n.createdAt < FRESH_ALERT_MS) fresh += n.id
                     buffer.remove(n.id) // re-insert so order follows the latest event
@@ -245,7 +250,7 @@ class SyncClient(
                     saved {
                         val alert = type == "created" || type == "repeat" || o.optString("via") == "snooze_end"
                         store.live(listOf(n), alert)
-                        store.apply(listOf(n), seq, again = type == "repeat", alerts = if (alert) setOf(n.id) else emptySet()) // a missed repeat in a replay does not ring
+                        store.apply(listOf(n), seq, quiet = checkOnly, again = type == "repeat", alerts = if (alert) setOf(n.id) else emptySet()) // a missed repeat in a replay does not ring
                     }
                 }
             }
@@ -318,11 +323,12 @@ class SyncClient(
             marks.clear()
         }
         if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
-        store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap(), alerts = if (quiet) emptySet() else fresh.toSet())
+        store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap(), alerts = if (quiet) emptySet() else fresh.toSet(), quietIds = checksOnly.toSet())
         buffer.clear()
         hid.clear()
         shown.clear()
         fresh.clear()
+        checksOnly.clear()
     }
 
     /**

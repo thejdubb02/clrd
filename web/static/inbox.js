@@ -19,6 +19,9 @@
 
   const permalink = /\/app\/n\/[^/]+$/.test(location.pathname);
   const show = { inbox: ['active', 'acknowledged'], snoozed: ['snoozed'], cleared: ['dismissed', 'resolved'] }[shell.dataset.view] || [];
+  const belongs = n => n.state === 'resolved' && n.recovered_at
+    ? shell.dataset.view === 'inbox'
+    : show.includes(n.state);
   const $ = s => document.querySelector(s);
   const list = $('[data-list]'), empty = $('main [data-empty]'), clearAll = $('[data-act=clear-all]');
   const toast = $('[data-toast]'), announce = $('[data-announce]'), conn = $('[data-conn]'), sync = $('#sync');
@@ -40,12 +43,37 @@
     if (a < 3600) return rtf.format(Math.round(s / 60), 'minute');
     return rtf.format(Math.round(s / 3600), 'hour');
   };
-  const localize = el => el.querySelectorAll('time[datetime]').forEach(t => {
-    const d = new Date(t.dateTime);
-    if (isNaN(d)) return;
-    t.textContent = ago(d);
-    t.title = full.format(d);
-  });
+  const recoveryTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+  const liveAge = ms => {
+    const min = Math.floor(ms / 60000);
+    if (min < 1) return 'less than 1 min';
+    if (min < 60) return `${min} min`;
+    if (min < 1440) return `${Math.floor(min / 60)} hr`;
+    return `${Math.floor(min / 1440)} d`;
+  };
+  const localize = el => {
+    el.querySelectorAll('time[datetime]').forEach(t => {
+      const d = new Date(t.dateTime);
+      if (isNaN(d)) return;
+      t.textContent = ago(d);
+      t.title = full.format(d);
+    });
+    const now = Date.now();
+    el.querySelectorAll('[data-live-card]').forEach(line => {
+      const { recoveredAt, created, checkedAt, staleAt } = line.dataset;
+      if (recoveredAt) {
+        const t = new Date(recoveredAt);
+        line.textContent = `Recovered at ${recoveryTime.format(t)}, after ${liveAge(t - Date.parse(created))}`;
+        line.title = full.format(t);
+      } else {
+        const checked = Date.parse(checkedAt);
+        const elapsed = now - checked;
+        line.textContent = now >= Date.parse(staleAt) ? `No update for ${liveAge(elapsed)}`
+          : elapsed < 60000 ? 'Checked just now' : `Checked ${liveAge(elapsed)} ago`;
+        line.title = full.format(checked);
+      }
+    });
+  };
   localize(document);
 
   // Link previews (docs/formatting.md): a card for the first web link, fetched
@@ -690,7 +718,7 @@
     if (m.seq > seq) seq = m.seq;
     const c = card(n.id);
     if (c && m.seq <= Number(c.dataset.seq)) return;
-    if (!permalink && c && !show.includes(n.state) && !clearing.has(n.id)) leave(c, reason(n));
+    if (!permalink && c && !belongs(n) && !clearing.has(n.id)) leave(c, reason(n));
     refresh();
   }
 
@@ -1767,7 +1795,7 @@
         // Its old copy may still be leaving (a snooze that ended at once), or
         // be about to with a Clear all's reply: that one does not count (#611, #656).
         if (!permalink && ready && document.visibilityState === 'visible' && (m.type === 'created' || m.type === 'repeat' || m.via === 'snooze_end')
-          && show.includes(m.notification.state) && (clearing.has(m.notification.id) || !cards().some(c => c.dataset.id === m.notification.id))) arrived.push(m.notification.id);
+          && belongs(m.notification) && (clearing.has(m.notification.id) || !cards().some(c => c.dataset.id === m.notification.id))) arrived.push(m.notification.id);
         onEvent(m);
       }
     };

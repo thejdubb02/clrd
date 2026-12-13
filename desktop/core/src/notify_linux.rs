@@ -1,7 +1,7 @@
 //! The Linux side of `notify`: `org.freedesktop.Notifications` on the
 //! session bus.
 
-use super::{escape, summary, Signal};
+use super::{body, escape, summary, Signal};
 use crate::engine::Notification;
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -85,7 +85,13 @@ impl Os {
 
     /// Shows `n`, in place of the one the service knows as `replaces` (0 for
     /// none), and gives the service's id for it.
-    pub fn notify(&self, n: &Notification, alert: bool, replaces: u32) -> zbus::Result<u32> {
+    pub fn notify(
+        &self,
+        n: &Notification,
+        alert: bool,
+        replaces: u32,
+        line: Option<&str>,
+    ) -> zbus::Result<u32> {
         // clrd priority is 1 to 5, 5 the most urgent; 0 means not set.
         let urgency: u8 = match n.priority {
             _ if n.silenced => 0,
@@ -93,14 +99,20 @@ impl Os {
             5.. => 2,
             _ => 1,
         };
+        let body = body(n, line);
         let body = if self.markup() {
-            escape(&n.message)
+            escape(&body).into()
         } else {
-            n.message.clone()
+            body
         };
         let actions = ["default", "Open", "clear", "Clear"];
         let summary = summary(n);
-        // -1: the service decides how long it stays up.
+        // A recovery stays until cleared if the service supports no expiry.
+        let expiry = if n.recovered_at.is_some() {
+            0i32
+        } else {
+            -1i32
+        };
         let args = |replaces: u32| {
             let hints: HashMap<&str, Variant<'_>> = HashMap::from([
                 ("urgency", urgency.into()),
@@ -112,10 +124,10 @@ impl Os {
                 replaces,
                 "",
                 summary,
-                body.as_str(),
+                body.as_ref(),
                 actions,
                 hints,
-                -1i32,
+                expiry,
             )
         };
         // An update goes to the run that showed the old one: a later run may

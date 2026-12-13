@@ -1,5 +1,6 @@
 package me.itsjustin.clrd
 
+import android.content.Context
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -31,6 +32,9 @@ data class Notif(
     @ColumnInfo(defaultValue = "0") val silenced: Boolean = false, // a server silence matched this event: show, never alert (#328)
     @ColumnInfo(defaultValue = "") val marks: String = "", // raw JSON array of {by, mark, note, link}, "" if none
     @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
+    val checkedAt: Long? = null,
+    val staleAt: Long? = null,
+    val recoveredAt: Long? = null,
     @ColumnInfo(defaultValue = "") val replyText: String = "", // what was typed for a text action (#153), shown as plain text
 ) {
     /** Who saw or actioned it, for the card: "stew actioned: filed relay#512". */
@@ -48,6 +52,29 @@ data class Notif(
     }.getOrNull()
 
     val isFinal get() = state == DISMISSED || state == RESOLVED
+    val retainedRecovery get() = state == RESOLVED && recoveredAt != null
+
+    fun liveLine(ctx: Context, now: Long = System.currentTimeMillis()): String? {
+        fun age(since: Long): String {
+            val min = since / 60_000
+            return when {
+                min < 1 -> ctx.getString(R.string.live_under_minute)
+                min < 60 -> ctx.getString(R.string.live_minutes, min)
+                min < 1440 -> ctx.getString(R.string.live_hours, min / 60)
+                else -> ctx.getString(R.string.live_days, min / 1440)
+            }
+        }
+        recoveredAt?.let { at ->
+            val time = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(at))
+            return ctx.getString(R.string.live_recovered, time, age(at - createdAt))
+        }
+        val checked = checkedAt?.takeUnless { isFinal } ?: return null
+        return when {
+            staleAt != null && now >= staleAt -> ctx.getString(R.string.live_stale, age(now - checked))
+            now - checked < 60_000 -> ctx.getString(R.string.live_checked_now)
+            else -> ctx.getString(R.string.live_checked, age(now - checked))
+        }
+    }
 
     /** The one file this notification carries, or null (docs/SPEC.md section 2, "Attachments"). */
     val file: Attachment? get() = Attachment.parse(attachment)
@@ -84,6 +111,9 @@ data class Notif(
             seq = o.optLong("seq"),
             reply = o.str("reply") ?: "",
             replyText = o.str("reply_text") ?: "",
+            checkedAt = o.str("checked_at")?.let(::millis),
+            staleAt = o.str("stale_at")?.let(::millis),
+            recoveredAt = o.str("recovered_at")?.let(::millis),
             icon = o.str("icon") ?: "", // events logged before the server had icons leave it out
             attachment = o.optJSONObject("attachment")?.toString() ?: "",
             format = o.str("format") ?: "markdown", // events logged before formats existed are Markdown
