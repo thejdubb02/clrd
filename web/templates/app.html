@@ -780,6 +780,9 @@
 <div class="grid gap-1.5"><label class="label" for="{{$id}}-click">Click link</label>
   {{if multiline .Click}}<textarea id="{{$id}}-click" class="textarea" name="click" rows="2" spellcheck="false">
 {{.Click}}</textarea>{{else}}<input id="{{$id}}-click" class="input" name="click" value="{{.Click}}" autocomplete="off" spellcheck="false">{{end}}</div>
+<div class="grid gap-1.5"><label class="label" for="{{$id}}-image">Card image URL</label>
+  {{if multiline .Image}}<textarea id="{{$id}}-image" class="textarea" name="image" rows="2" spellcheck="false">
+{{.Image}}</textarea>{{else}}<input id="{{$id}}-image" class="input" name="image" value="{{.Image}}" autocomplete="off" spellcheck="false">{{end}}</div>
 <div class="grid gap-1.5"><label class="label" for="{{$id}}-id">ID</label>
   {{if multiline .ID}}<textarea id="{{$id}}-id" class="textarea" name="id" rows="2" aria-describedby="{{$id}}-id-hint" spellcheck="false">
 {{.ID}}</textarea>{{else}}<input id="{{$id}}-id" class="input" name="id" value="{{.ID}}" aria-describedby="{{$id}}-id-hint" autocomplete="off" spellcheck="false">{{end}}

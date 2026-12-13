@@ -11,7 +11,9 @@ COPY . .
 ARG CLRD_COMMIT=
 ARG CLRD_DATE=
 # pack stores the docs, web files and API description gzipped (#690).
-RUN go run ./server/cmd/pack && go build -tags packed -trimpath -ldflags="-s -w -X github.com/thejdubb02/clrd.Commit=${CLRD_COMMIT} -X github.com/thejdubb02/clrd.Built=${CLRD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" -o /out/clrd ./server/cmd/clrd \
+# Disable inlining in clrd packages to fit the server size budget with the
+# card image codecs (#1083). Dependencies and the standard library keep it.
+RUN go run ./server/cmd/pack && go build -tags packed -trimpath -gcflags='github.com/thejdubb02/clrd/...=-l' -ldflags="-s -w -X github.com/thejdubb02/clrd.Commit=${CLRD_COMMIT} -X github.com/thejdubb02/clrd.Built=${CLRD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" -o /out/clrd ./server/cmd/clrd \
  && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian13:nonroot

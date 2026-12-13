@@ -313,6 +313,13 @@ leaves notifications already sent as they were. Fields added after a client
 shipped (`icon` today) may be missing from events logged before the server
 upgrade: clients treat a missing field as empty (`attachment`: null).
 
+**Card images (#1083):** publish with optional `image`, an HTTP(S) URL of
+at most 2048 bytes without credentials. clrd fetches the URL, decodes PNG,
+JPEG or the first frame of a GIF, and fits it within 1024 × 1024 pixels.
+The file is stored as an uploaded attachment and follows the same lifecycle.
+Fetch failure leaves the notification intact. See [Card images](card-images.md)
+for limits and the private destination allow list.
+
 **Attachments:** a notification carries at most one file, `attachment`
 (`null` if none). Two kinds:
 
@@ -322,8 +329,10 @@ upgrade: clients treat a missing field as empty (`attachment`: null).
   sniffed from the content by the server, never taken from the sender; `size`
   is in bytes.
 - **External**: `url` is an absolute `http`/`https` URL (same rule as `icon`)
-  that the server never fetches. `type` is `""` and `size` is 0. Clients open
-  it as a plain link and never send the clrd token to it.
+  that the native `attachment.url` input sends as a link. ntfy `Attach` URLs
+  fall back to a plain link when they cannot become card images. A fallback
+  link has type `application/octet-stream`, an ordinary native link has
+  empty type, and both have size 0. Clients never send a clrd token to these URLs.
 
 So: a `url` starting with `/` is ours, send credentials; anything else is
 not. `name` is the sender's file name cut to its last path segment, control
@@ -1044,7 +1053,7 @@ own these paths): `api`, `app`, `assets`, `docs`, `healthz`, `login`,
 
 | Method | Path | Does |
 |---|---|---|
-| POST | `/api/v1/notifications` | Publish. Body = notification fields above (topic required). Returns the notification. `attachment` takes `{"url":"https://...","name":"..."}` (external; `name` optional). To upload a file, send `multipart/form-data` instead: first a part named `notification` holding the JSON, then a part named `file`; its file name becomes `attachment.name`. Over the size cap is a 413. |
+| POST | `/api/v1/notifications` | Publish. Body = notification fields above (topic required). Returns the notification. `image` is an optional [card image URL](card-images.md). `attachment` takes `{"url":"https://...","name":"..."}` (external; `name` optional). To upload a file, send `multipart/form-data` instead: first a part named `notification` holding the JSON, then a part named `file`; its file name becomes `attachment.name`. Over the size cap is a 413. |
 | GET | `/api/v1/files/{id}` | Download an uploaded attachment. Scope read on its topic. 404 once the file is gone. |
 | GET | `/api/v1/notifications?topic=&state=open\|inbox\|cleared\|all\|<state>&q=&limit=&before=` | List. `open` includes active, acknowledged, snoozed and retained recoveries. `inbox` excludes snoozed. `cleared` includes dismissed and ordinary resolves. |
 | GET | `/api/v1/notifications/{id}` | One. |
@@ -1544,7 +1553,7 @@ Full ntfy parity checklist lives in issue #2; tick it off there.
 
 ## 6. MCP (`/mcp`, streamable HTTP, Bearer auth)
 
-Tools: `send(topic, message?, title?, format?, priority?, id?, actions?, icon?, color?, attachment?, repeat?, repeat_times?, live?, devices?, click?, expires?, reopen?, snooze_until?, tags?, checked_at?, stale_after?, keep_resolved?, status?)`.
+Tools: `send(topic, message?, title?, format?, priority?, id?, actions?, icon?, image?, color?, attachment?, repeat?, repeat_times?, live?, devices?, click?, expires?, reopen?, snooze_until?, tags?, checked_at?, stale_after?, keep_resolved?, status?)`.
 Give a message unless `status` is `resolved`. On a changed publish or reissued
 reply prompt with a reused ID, `reopen` defaults to true. Other tools include `list(topic?, state?)`,
 `topics()`, `counts(keep_cleared_days?, topic?)`, `format_check(topic?, by?)`, `format_dismiss(topic, rule, sender_id?, dismissed?)` (the format

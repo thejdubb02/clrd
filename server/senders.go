@@ -419,6 +419,13 @@ func (s *Server) Publish(ctx context.Context, tok *Token, in PublishInput) (*Not
 	if in.Live && in.LiveCardInput != (LiveCardInput{}) {
 		return nil, errf(400, "bad_request", "checked_at, stale_after and keep_resolved need a stored card; omit live or set it to false")
 	}
+	if in.Image != "" {
+		u, err := cardImageURL(in.Image)
+		if err != nil {
+			return nil, err
+		}
+		in.imageSource = &cardImageSource{url: u}
+	}
 	top, err := topIn(ctx, s.db, tok.ID)
 	if err != nil {
 		return nil, err

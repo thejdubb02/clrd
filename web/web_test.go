@@ -855,6 +855,7 @@ func TestAttachmentImage(t *testing.T) {
 		{Attachment{URL: "https://example.com/x?f=a.png"}, false},
 		{Attachment{URL: "https://example.com/i.svg"}, false},
 		{Attachment{URL: "/api/v1/files/1", Name: "a.png", Type: "application/octet-stream"}, false},
+		{Attachment{URL: "https://example.com/failed.png", Type: "application/octet-stream"}, false},
 	} {
 		if got := c.a.Image(); got != c.want {
 			t.Errorf("%+v: Image() = %v, want %v", c.a, got, c.want)

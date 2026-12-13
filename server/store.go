@@ -336,7 +336,7 @@ func (n *Notification) asks() bool {
 }
 
 // Attachment is a file on a notification: uploaded (URL is /api/v1/files/<id>)
-// or external (an http(s) URL the server never fetches; Type "" and Size 0).
+// or external (an http(s) URL; Size 0, Type empty or application/octet-stream).
 type Attachment struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -943,19 +943,22 @@ type PublishInput struct {
 	Priority    int         `json:"priority"`
 	Tags        []string    `json:"tags"`
 	Click       string      `json:"click"`
-	Icon        string      `json:"icon"`  // http(s) image URL; the topic's icon when the sender gave none
-	Color       string      `json:"color"` // the sender's #RRGGBB, "" for none; color rules win over it (#165)
+	Icon        string      `json:"icon"`            // http(s) image URL; the topic's icon when the sender gave none
+	Image       string      `json:"image,omitempty"` // optional remote card image, stored as an attachment
+	Color       string      `json:"color"`           // the sender's #RRGGBB, "" for none; color rules win over it (#165)
 	Actions     []Action    `json:"actions"`
 	Attachment  *Attachment `json:"attachment"` // external only: {"url","name"}; uploads go through PublishFile
 	file        string
-	dropDevice  bool       // compat: drop http and broadcast actions a topic does not allow, instead of refusing
-	hookNotice  string     // private hook name for a server-generated notice
-	checkin     bool       // clrd's own missed check-in alert: does not reset the timer
-	template    string     // the webhook template it came through, for the senders list (#119)
-	SnoozeUntil *time.Time `json:"snooze_until"` // optional: deliver later (scheduled send)
-	Expires     string     `json:"expires"`      // optional: a duration ("30m") or RFC3339 time; then the server resolves it
-	Repeat      string     `json:"repeat"`       // optional: re-alert every this long ("5m") until someone acts
-	RepeatTimes int        `json:"repeat_times"` // how many re-alerts at most; 10 when repeat is set and this is 0
+	imageSource *cardImageSource // shared by the routed copies of one publish
+	attachLink  bool             // keep an ntfy fallback URL as a link, even if its name looks like a picture
+	dropDevice  bool             // compat: drop http and broadcast actions a topic does not allow, instead of refusing
+	hookNotice  string           // private hook name for a server-generated notice
+	checkin     bool             // clrd's own missed check-in alert: does not reset the timer
+	template    string           // the webhook template it came through, for the senders list (#119)
+	SnoozeUntil *time.Time       `json:"snooze_until"` // optional: deliver later (scheduled send)
+	Expires     string           `json:"expires"`      // optional: a duration ("30m") or RFC3339 time; then the server resolves it
+	Repeat      string           `json:"repeat"`       // optional: re-alert every this long ("5m") until someone acts
+	RepeatTimes int              `json:"repeat_times"` // how many re-alerts at most; 10 when repeat is set and this is 0
 	// Status "resolved" (Alertmanager, Grafana, Gatus) resolves the open
 	// notification with this external_id instead of creating one; 404 if none.
 	Status string `json:"status,omitempty"`
@@ -1015,6 +1018,9 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput, car
 				name = u.Path
 			}
 			in.Attachment = &Attachment{Name: cleanName(name), URL: a.URL}
+			if in.attachLink || in.Image != "" {
+				in.Attachment.Type = "application/octet-stream"
+			}
 		}
 	}
 	format, err := publishFormat(in.Format, in.Markdown)
@@ -1048,6 +1054,8 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput, car
 	if err != nil {
 		return nil, err
 	}
+	fallback := in.Attachment
+	imageFile := s.stageCardImage(ctx, &in)
 	var replaced string // file id an upsert drops, removed after commit
 	var extra []Event   // a check-in resolving the topic's missed check-in alert
 	evs, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
@@ -1069,7 +1077,10 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput, car
 				return nil, err
 			}
 			if used+in.Attachment.Size > s.opt.AttachmentTotal {
-				return nil, errf(507, "storage_full", "attachment storage is full")
+				if imageFile == "" {
+					return nil, errf(507, "storage_full", "attachment storage is full")
+				}
+				in.file, in.Attachment = "", fallback
 			}
 		}
 		if in.Icon == "" { // the topic's icon, copied so a later change leaves old rows alone
@@ -1138,6 +1149,9 @@ func (s *Server) publishTo(ctx context.Context, tok *Token, in PublishInput, car
 		}
 		return append(append([]Event{{Type: EventCreated, Notification: n}}, extra...), ev...), nil
 	})
+	if imageFile != "" && (err != nil || in.file == "") {
+		os.Remove(filepath.Join(s.opt.Attachments, imageFile))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1211,9 +1225,22 @@ func (s *Server) PublishFile(ctx context.Context, tok *Token, in PublishInput, n
 	if err := s.publishLimit(tok, in.Topic); err != nil {
 		return nil, err
 	}
-	f, err := os.CreateTemp(s.opt.Attachments, ".up-*") // dot: the sweep never mistakes it for a finished file
+	id, a, err := s.storeAttachment(name, body)
 	if err != nil {
 		return nil, err
+	}
+	in.file, in.Attachment = id, a
+	n, err := s.Publish(ctx, tok, in)
+	if err != nil {
+		os.Remove(filepath.Join(s.opt.Attachments, id))
+	}
+	return n, err
+}
+
+func (s *Server) storeAttachment(name string, body io.Reader) (string, *Attachment, error) {
+	f, err := os.CreateTemp(s.opt.Attachments, ".up-*") // dot: the sweep never mistakes it for a finished file
+	if err != nil {
+		return "", nil, err
 	}
 	defer os.Remove(f.Name()) // no-op once renamed
 	src := &readErr{r: io.LimitReader(body, s.opt.AttachmentMax+1)}
@@ -1226,29 +1253,23 @@ func (s *Server) PublishFile(ctx context.Context, tok *Token, in PublishInput, n
 	var mbe *http.MaxBytesError
 	switch {
 	case errors.As(err, &mbe) || size > s.opt.AttachmentMax:
-		return nil, errf(413, "too_large", "file over %d bytes", s.opt.AttachmentMax)
+		return "", nil, errf(413, "too_large", "file over %d bytes", s.opt.AttachmentMax)
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		return nil, errf(408, "timeout", "upload too slow")
+		return "", nil, errf(408, "timeout", "upload too slow")
 	case err != nil && src.err == nil: // the body read fine, so the disk refused it
 		s.log.Warn("could not store an upload", "err", err)
-		return nil, errf(507, "storage_full", "attachment storage is full")
+		return "", nil, errf(507, "storage_full", "attachment storage is full")
 	case err != nil: // the read's own error, so a write failing too shows no server path
-		return nil, errf(400, "bad_request", "cannot read file: %v", src.err)
+		return "", nil, errf(400, "bad_request", "cannot read file: %v", src.err)
 	}
 	b := make([]byte, 16)
 	rand.Read(b)
 	id := hex.EncodeToString(b)
 	path := filepath.Join(s.opt.Attachments, id)
 	if err := os.Rename(f.Name(), path); err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	in.Attachment = &Attachment{Name: cleanName(name), URL: "/api/v1/files/" + id, Type: http.DetectContentType(head[:k]), Size: size}
-	in.file = id
-	n, err := s.Publish(ctx, tok, in)
-	if err != nil {
-		os.Remove(path)
-	}
-	return n, err
+	return id, &Attachment{Name: cleanName(name), URL: "/api/v1/files/" + id, Type: http.DetectContentType(head[:k]), Size: size}, nil
 }
 
 // readErr keeps the error its reader returned, telling a bad upload from a full disk.

@@ -348,6 +348,12 @@ func (h *Handler) call(r *http.Request, name string, a map[string]any) (any, err
 				body[k] = v
 			}
 		}
+		if v, exists := a["image"]; exists {
+			if _, ok := v.(string); !ok {
+				return nil, fmt.Errorf("image must be a string containing an http(s) URL, or omitted")
+			}
+			body["image"] = v
+		}
 		if v, ok := num(a, "priority"); ok {
 			body["priority"] = int(v)
 		}

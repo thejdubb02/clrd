@@ -457,7 +457,7 @@ func (a webAPI) SaveTemplate(r *http.Request, t web.Template, secret string, cle
 		return web.ErrUnauthorized
 	}
 	h := server.Webhook{Each: t.Each, Title: t.Title, Message: t.Message, Priority: t.Priority, Tags: t.Tags,
-		Click: t.Click, ID: t.ID, Resolve: t.Resolve, Secret: secret}
+		Click: t.Click, Image: t.Image, ID: t.ID, Resolve: t.Resolve, Secret: secret}
 	return webError(a.s.SaveTemplate(r.Context(), tok, t.Topic, t.Name, h, !clearSecret))
 }
 

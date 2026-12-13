@@ -35,17 +35,18 @@ type Webhook struct {
 	Priority string `json:"priority,omitempty"` // renders to 1-5 or min, low, default, high, urgent; "" = 3
 	Tags     string `json:"tags,omitempty"`     // renders to a comma separated list
 	Click    string `json:"click,omitempty"`
+	Image    string `json:"image,omitempty"`   // renders to an http(s) card image URL
 	ID       string `json:"id,omitempty"`      // external_id: the same id updates one notification
 	Resolve  string `json:"resolve,omitempty"` // renders to "true" to resolve the notification with ID
 	Secret   string `json:"secret,omitempty"`  // never returned by the API
 	sign     signer // how the service signs; nil = the secret comes back in X-Clrd-Secret or ?secret=
 }
 
-var webhookFields = []string{"title", "message", "priority", "tags", "click", "id", "resolve"}
+var webhookFields = []string{"title", "message", "priority", "tags", "click", "image", "id", "resolve"}
 
 func (h *Webhook) field(name string) *string {
 	return map[string]*string{"title": &h.Title, "message": &h.Message, "priority": &h.Priority, "tags": &h.Tags,
-		"click": &h.Click, "id": &h.ID, "resolve": &h.Resolve}[name]
+		"click": &h.Click, "image": &h.Image, "id": &h.ID, "resolve": &h.Resolve}[name]
 }
 
 // signer reports whether r carries a valid signature of body under secret.
@@ -146,6 +147,26 @@ func text(v any) string {
 	return fmt.Sprint(v)
 }
 
+// arrPoster reads the cover list Sonarr and Radarr send. The service-local
+// url field is often relative, so prefer the absolute remoteUrl.
+func arrPoster(v any) string {
+	for _, path := range []string{"series.images", "movie.images"} {
+		images, _ := walk(v, path).([]any)
+		for _, cover := range images {
+			if !strings.EqualFold(get(cover, "coverType"), "poster") {
+				continue
+			}
+			for _, key := range []string{"remoteUrl", "url"} {
+				raw := get(cover, key)
+				if u, _ := cardImageURL(raw); u != nil {
+					return raw
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // hiddenHeader: credentials a template must never copy into a notification.
 func hiddenHeader(name string) bool {
 	n := strings.ToLower(name)
@@ -159,7 +180,8 @@ func hiddenHeader(name string) bool {
 
 func webhookFuncs(h http.Header) template.FuncMap {
 	return template.FuncMap{
-		"get": get,
+		"get":       get,
+		"arrPoster": arrPoster,
 		"header": func(name string) string {
 			if hiddenHeader(name) {
 				return ""
@@ -429,7 +451,13 @@ func renderWebhook(r *http.Request, topic string, h *Webhook, body []byte) ([]Pu
 			}
 		}
 		p := PublishInput{Topic: topic, ExternalID: out["id"], Title: out["title"], Message: out["message"],
-			Click: out["click"], Priority: prio, Markdown: md, Tags: append(splitList(out["tags"]), splitList(param(r, "Tags", "Tag", "Ta"))...)}
+			Click: out["click"], Image: out["image"], Priority: prio, Markdown: md, Tags: append(splitList(out["tags"]), splitList(param(r, "Tags", "Tag", "Ta"))...)}
+		if _, err := cardImageURL(p.Image); err != nil {
+			return nil, err
+		}
+		if attach := ntfyAttachURL(r); p.Image == "" && attach != "" {
+			ntfySetAttachment(&p, attach, ntfyFilename(r))
+		}
 		if p.Priority == 0 {
 			if p.Priority, err = ntfyPriority(out["priority"]); err != nil {
 				return nil, err
@@ -768,6 +796,7 @@ var builtinWebhooks = map[string]Webhook{
 		Title:   `{{get . "name" "type"}}`,
 		Message: `{{get . "type"}}{{with get . "server"}} on {{.}}{{end}}{{with get . "user"}} by {{.}}{{end}}`,
 		Click:   `{{get . "url"}}`,
+		Image:   `{{get . "poster"}}`,
 	},
 
 	// Sonarr, Radarr, Lidarr and Readarr's own webhook connection. A health
@@ -776,6 +805,7 @@ var builtinWebhooks = map[string]Webhook{
 		Title:    `{{get . "instanceName"}}: {{get . "eventType"}}`,
 		Message:  `{{get . "message" "series.title" "movie.title" "artist.name" "author.name"}}`,
 		Click:    `{{get . "applicationUrl"}}`,
+		Image:    `{{arrPoster .}}`,
 		ID:       `{{if contains (get . "eventType") "Health"}}arr-{{get . "instanceName"}}-{{get . "type"}}{{end}}`,
 		Resolve:  `{{eq (get . "eventType") "HealthRestored"}}`,
 		Priority: `{{if or (eq (get . "level") "error") (eq (get . "eventType") "ManualInteractionRequired")}}high{{end}}`,
