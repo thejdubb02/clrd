@@ -83,6 +83,7 @@ JSON body:
 |---|---|
 | `each` | not a template: a dotted path to a list. One notification per item, and the templates run over the item. Empty means the whole body is one notification. |
 | `title`, `message`, `click` | the notification's fields |
+| `image` | optional [card image URL](../card-images.md), such as `{{get . "poster"}}`. A preview shows the URL without fetching it. |
 | `priority` | `1` to `5`, or `min`, `low`, `default`, `high`, `urgent`. Empty is 3. `&priority=` on the URL wins. |
 | `tags` | a comma separated list, added to any `&tags=` on the URL |
 | `id` | the `external_id`: the same id updates one notification instead of stacking |

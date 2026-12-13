@@ -54,6 +54,7 @@ The body can be a form, multipart or JSON, as Pushover takes it.
   the message is plain text.
 - `attachment` (multipart) or `attachment_base64` with `attachment_type`
   adds an image, up to 5 MB as Pushover allows, within clrd's attachment cap.
+  The image is uploaded as bytes. For URL-based pictures, see [Card images](../card-images.md).
 - `sound`, `device`, `timestamp` and `url_title` are accepted and ignored.
 - The reply is Pushover's `{"status":1,"request":"..."}`. An error is a 4xx
   with `status` 0, `errors`, and the bad parameter set to `invalid`, as

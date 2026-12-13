@@ -30,6 +30,10 @@ headers and then query parameters. An empty JSON array clears out header
 or query tags and actions, and `"markdown": false` keeps the message plain.
 For a raw publish, `Content-Type: text/markdown` selects Markdown.
 
+clrd tries to store a picture from an `Attach` header, `?attach=` query
+parameter or JSON `attach`. If clrd cannot turn it into a picture, the
+URL stays a plain attachment link. See [Card images](../card-images.md).
+
 ## ntfy Android / iOS app
 
 Add a subscription with "Use another server" set to

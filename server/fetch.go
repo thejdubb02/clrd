@@ -50,7 +50,7 @@ var blockedNets = func() []netip.Prefix {
 // blockedIP reports whether a fetch may never reach ip: loopback, private,
 // link-local (cloud metadata), multicast, unspecified and special-use.
 func blockedIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
+	ip = ip.Unmap().WithZone("")
 	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
 		return true
@@ -115,14 +115,19 @@ func checkURL(u *url.URL) error {
 // get fetches u (at most fetchMax bytes) and returns the body and the URL
 // it ended at after redirects.
 func (f *fetcher) get(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, error) {
-	if err := checkURL(u); err != nil {
-		return nil, nil, err
-	}
 	select {
 	case f.sem <- struct{}{}:
 		defer func() { <-f.sem }()
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
+	}
+	return f.download(ctx, u, max)
+}
+
+// download is the guarded GET for callers that already hold a fetch slot.
+func (f *fetcher) download(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, error) {
+	if err := checkURL(u); err != nil {
+		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
