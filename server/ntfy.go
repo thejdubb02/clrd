@@ -987,7 +987,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 			if err := json.Unmarshal(raw, &e); err != nil {
 				return err
 			}
-			if e.Type == EventMark { // ntfy has no marks; sending it again would alert again
+			if e.Type == EventMark || (e.Type == EventUpdated && e.Via == viaWatchCheck) { // ntfy cannot redraw these without a new alert
 				return nil
 			}
 			// Evictions carry only a sequence key, so content filters cannot match them.

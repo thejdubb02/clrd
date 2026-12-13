@@ -38,7 +38,13 @@ for name in "${names[@]}"; do
   # The human's phone: allowed to approve, apart from the agent's token.
   CLRD_PHONE=$("$BIN" token create --name phone --scope read --approve allowed 2>/dev/null)
   export CLRD_TOKEN CLRD_PHONE
-  "$BIN" >"$WORK/server.log" 2>&1 &
+  watch_allow=
+  if [ "$name" = watches ]; then
+    WATCH_SOURCE_PORT=$(free_port)
+    export WATCH_SOURCE_PORT
+    watch_allow=127.0.0.1:$WATCH_SOURCE_PORT
+  fi
+  CLRD_WATCH_ALLOW=$watch_allow "$BIN" >"$WORK/server.log" 2>&1 &
   server=$!
   echo "== $name"
   # A hung tool must not hold the shared runner: 5 minutes per case.

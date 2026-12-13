@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   muted INTEGER NOT NULL DEFAULT 0,
   cleared_at INTEGER,
   hook_notice TEXT NOT NULL DEFAULT '',
-  pinned INTEGER NOT NULL DEFAULT 0
+  pinned INTEGER NOT NULL DEFAULT 0,
+  checked_at INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_open_key ON notifications(topic, external_id)
   WHERE external_id != '' AND state NOT IN ('dismissed', 'resolved');
@@ -102,6 +103,23 @@ CREATE TABLE IF NOT EXISTS tokens (
   created_at INTEGER NOT NULL,
   last_seen_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS watches (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+  spec TEXT NOT NULL,
+  next_at INTEGER NOT NULL,
+  ends_at INTEGER,
+  card_id TEXT NOT NULL DEFAULT '',
+  previous REAL,
+  fired REAL NOT NULL DEFAULT 0,
+  recovered_at INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS watches_owner ON watches(owner);
+CREATE INDEX IF NOT EXISTS watches_due ON watches(next_at);
+CREATE INDEX IF NOT EXISTS watches_card ON watches(card_id) WHERE card_id != '';
+
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 -- Display settings every device follows, as one JSON document (spec, Message formatting).
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -310,6 +328,7 @@ type Notification struct {
 	ExpiresAt   *time.Time  `json:"expires_at"` // the server resolves it then
 	CreatedAt   time.Time   `json:"created_at"`
 	UpdatedAt   time.Time   `json:"updated_at"`
+	CheckedAt   *time.Time  `json:"checked_at,omitempty"`
 	Seq         int64       `json:"seq"`
 	Silenced    bool        `json:"silenced"`       // a silence matched when this was written: show, do not alert
 	Live        bool        `json:"live,omitempty"` // sent to open streams only, never stored (#400): ID is a live id, Seq the log seq at send
@@ -423,6 +442,10 @@ func openDB(path string) (*sql.DB, error) {
 			db.Close()
 			return nil, err
 		}
+	}
+	if err := addColumn(db, `ALTER TABLE notifications ADD COLUMN checked_at INTEGER`, "add checked_at column"); err != nil {
+		db.Close()
+		return nil, err
 	}
 	// Rows from before formats were rendered as Markdown, the default.
 	if err := addColumn(db, `ALTER TABLE notifications ADD COLUMN format TEXT NOT NULL DEFAULT 'markdown'`, "add format column"); err != nil {
@@ -672,19 +695,19 @@ func nullMS(t *time.Time) any {
 
 const notifCols = `id, topic, external_id, title, message, format, priority, tags, click, icon, actions, attachment, file, reply,
   state, state_by, state_by_id, snooze_until, created_at, updated_at, seq, expires_at, silenced, repeat, sender, confirm, marks, devices, reply_text,
-  requested_topic, muted, color, hook_notice, pinned`
+  requested_topic, muted, color, hook_notice, pinned, checked_at`
 
 type scanner interface{ Scan(...any) error }
 
 func scanNotification(r scanner) (*Notification, error) {
 	var n Notification
 	var tags, actions, att, rep, marks, devs string
-	var snooze, expires sql.NullInt64
+	var snooze, expires, checked sql.NullInt64
 	var created, updated int64
 	err := r.Scan(&n.ID, &n.Topic, &n.ExternalID, &n.Title, &n.Message, &n.Format, &n.Priority, &tags, &n.Click,
 		&n.Icon, &actions, &att, &n.file, &n.Reply, &n.State, &n.StateBy, &n.StateByID, &snooze, &created, &updated, &n.Seq, &expires,
 		&n.Silenced, &rep, &n.sender, &n.confirm, &marks, &devs, &n.ReplyText,
-		&n.RequestedTopic, &n.muted, &n.Color, &n.hookNotice, &n.Pinned)
+		&n.RequestedTopic, &n.muted, &n.Color, &n.hookNotice, &n.Pinned, &checked)
 	if err != nil {
 		return nil, err
 	}
@@ -713,6 +736,10 @@ func scanNotification(r scanner) (*Notification, error) {
 	if snooze.Valid {
 		t := fromMS(snooze.Int64)
 		n.SnoozeUntil = &t
+	}
+	if checked.Valid {
+		t := fromMS(checked.Int64)
+		n.CheckedAt = &t
 	}
 	if expires.Valid {
 		t := fromMS(expires.Int64)
@@ -749,16 +776,16 @@ func saveNotification(tx *sql.Tx, n *Notification, typ string) error {
 	} else {
 		n.Devices = []string{} // every event says [] for everyone, never null
 	}
-	_, err := tx.Exec(`INSERT INTO notifications (`+notifCols+`) VALUES (`+placeholders(34)+`)
+	_, err := tx.Exec(`INSERT INTO notifications (`+notifCols+`) VALUES (`+placeholders(35)+`)
 		ON CONFLICT(id) DO UPDATE SET title=excluded.title, message=excluded.message, format=excluded.format,
 		priority=excluded.priority, tags=excluded.tags, click=excluded.click, icon=excluded.icon, actions=excluded.actions,
 		attachment=excluded.attachment, file=excluded.file,
 		reply=excluded.reply, state=excluded.state, state_by=excluded.state_by, state_by_id=excluded.state_by_id, snooze_until=excluded.snooze_until,
 		updated_at=excluded.updated_at, seq=excluded.seq, expires_at=excluded.expires_at, silenced=excluded.silenced, repeat=excluded.repeat, sender=excluded.sender, confirm=excluded.confirm, marks=excluded.marks, devices=excluded.devices, reply_text=excluded.reply_text,
-		requested_topic=excluded.requested_topic, muted=excluded.muted, color=excluded.color, pinned=excluded.pinned`,
+		requested_topic=excluded.requested_topic, muted=excluded.muted, color=excluded.color, pinned=excluded.pinned, checked_at=excluded.checked_at`,
 		n.ID, n.Topic, n.ExternalID, n.Title, n.Message, n.Format, n.Priority, string(tags), n.Click, n.Icon, string(actions),
 		att, n.file, n.Reply, n.State, n.StateBy, n.StateByID, nullMS(n.SnoozeUntil), ms(n.CreatedAt), ms(n.UpdatedAt), n.Seq, nullMS(n.ExpiresAt),
-		n.Silenced, rep, n.sender, n.confirm, marks, devs, n.ReplyText, n.RequestedTopic, n.muted, n.Color, n.hookNotice, n.Pinned)
+		n.Silenced, rep, n.sender, n.confirm, marks, devs, n.ReplyText, n.RequestedTopic, n.muted, n.Color, n.hookNotice, n.Pinned, nullMS(n.CheckedAt))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return errf(409, "conflict", "an open notification with external_id %q already exists in %q", n.ExternalID, n.Topic)
 	}
@@ -820,6 +847,11 @@ func (s *Server) write(ctx context.Context, fn func(tx *sql.Tx) ([]Event, error)
 		if e.Notification.Final() { // a real clear ends every device's own hide of it (#767)
 			if _, err := tx.Exec(`DELETE FROM hidden WHERE notification_id = ?`, e.Notification.ID); err != nil {
 				return nil, err
+			}
+			if e.Type == EventState && e.Notification.CheckedAt != nil {
+				if err := endClearedWatch(ctx, tx, e.Notification.ID); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if err := queueHooks(tx, e, t); err != nil {

@@ -32,6 +32,7 @@ data class Notif(
     @ColumnInfo(defaultValue = "") val marks: String = "", // raw JSON array of {by, mark, note, link}, "" if none
     @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
     @ColumnInfo(defaultValue = "") val replyText: String = "", // what was typed for a text action (#153), shown as plain text
+    val checkedAt: Long? = null, // epoch ms of a live card check
 ) {
     /** Who saw or actioned it, for the card: "stew actioned: filed relay#512". */
     val markLines: List<String> get() = runCatching {
@@ -81,6 +82,7 @@ data class Notif(
             snoozeUntil = o.str("snooze_until")?.let(::millis),
             createdAt = o.str("created_at")?.let(::millis) ?: 0,
             updatedAt = o.str("updated_at")?.let(::millis) ?: 0,
+            checkedAt = o.str("checked_at")?.let(::millis),
             seq = o.optLong("seq"),
             reply = o.str("reply") ?: "",
             replyText = o.str("reply_text") ?: "",

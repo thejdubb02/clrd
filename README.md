@@ -73,6 +73,8 @@ offline catches up the moment it reconnects.
   cap the priority or reroute one sender from its web page or the app, and undo any change.
   Its web page can also raise an urgent alarm when that sender goes quiet too long.
   Add a service on the Senders page makes a one-topic token and the URL to paste.
+- **Watches.** Poll a JSON price or HTTP health endpoint and keep the alert card
+  current without ringing on each check. [Set up a watch](docs/watches.md).
 - **Missed check-in alerts.** Give a topic an interval, say 25 hours, and clrd
   raises an urgent alert when a backup or cron job stops reporting in.
 - **Repeat and silence.** Send with `"repeat": "5m"` and the alert rings
@@ -202,6 +204,7 @@ dismisses, acks, resolves, snoozes or replies. Setup for each, and which ones re
 - [docs/integrations/mcp.md](docs/integrations/mcp.md): MCP tools for agents, and phone approval of agent prompts
 - [docs/formatting.md](docs/formatting.md): Markdown, emoji, display settings and the format check
 - [docs/repeat.md](docs/repeat.md): alerts that ring again until someone acts, 10 more times by default
+- [docs/watches.md](docs/watches.md): poll prices and health endpoints from clrd
 - [docs/silences.md](docs/silences.md): mute a topic or tag until a set time
 - [docs/color-rules.md](docs/color-rules.md): color cards by topic, tag, priority or title
 - [docs/migrate-from-ntfy.md](docs/migrate-from-ntfy.md): switch from ntfy

@@ -153,6 +153,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -916,6 +917,16 @@ internal fun Card(
             if (n.replyText.isNotEmpty() && open) Text(stringResource(R.string.answered_text, n.replyText), color = b.body, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
             Spacer(Modifier.height(8.dp))
             Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = 2, overflow = TextOverflow.Ellipsis) // 2: a full date is long
+            n.checkedAt?.let { checked ->
+                var clock by remember(checked) { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(checked) {
+                    while (true) {
+                        delay(30_000)
+                        clock = System.currentTimeMillis()
+                    }
+                }
+                Text(ctx.getString(R.string.card_checked, ago(ctx, checked, clock)), style = Mono, color = b.slate)
+            }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val measure = rememberTextMeasurer()
                 val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) // the widest a label draws

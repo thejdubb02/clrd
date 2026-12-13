@@ -5108,6 +5108,130 @@
     "security": []
    }
   },
+  "/api/v1/watches": {
+   "post": {
+    "summary": "Start watching a JSON field or HTTP status",
+    "description": "Scope publish on the destination topic. Limit 10 watches per token. The first check is due immediately. The matched rule creates one card and subsequent checks quietly update it.",
+    "tags": [
+     "notifications"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WatchInput",
+        "unevaluatedProperties": false
+       },
+       "example": {
+        "topic": "market",
+        "url": "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+        "field_path": "data.amount",
+        "interval": "1m",
+        "rule": "above",
+        "threshold": 100000,
+        "title": "BTC crossed USD 100000",
+        "message": "BTC is USD {value}.",
+        "end": "cleared"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Watch"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid watch field, URL or interval"
+     },
+     "401": {
+      "description": "Token required"
+     },
+     "403": {
+      "description": "Token cannot publish to the topic"
+     },
+     "409": {
+      "description": "Watch limit reached; delete a watch first"
+     }
+    }
+   },
+   "get": {
+    "summary": "List this token's active watches",
+    "description": "Scope publish. Shows only watches made by this token on topics it can still publish to.",
+    "tags": [
+     "notifications"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "watches"
+         ],
+         "properties": {
+          "watches": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Watch"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Token required"
+     },
+     "403": {
+      "description": "Token lacks publish scope"
+     }
+    }
+   }
+  },
+  "/api/v1/watches/{id}": {
+   "delete": {
+    "summary": "Stop a watch",
+    "description": "Requires the token that created the watch and publish scope on its topic. An existing card remains in the inbox.",
+    "tags": [
+     "notifications"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     },
+     "401": {
+      "description": "Token required"
+     },
+     "403": {
+      "description": "Token lacks publish scope"
+     },
+     "404": {
+      "description": "No watch by that ID for this token"
+     }
+    }
+   }
+  },
   "/api/v1/silences": {
    "get": {
     "summary": "List the active silences",
@@ -6423,6 +6547,196 @@
      }
     }
    },
+   "WatchInput": {
+    "type": "object",
+    "properties": {
+     "topic": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Required non-reserved destination topic. Token must have publish scope on it."
+     },
+     "url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048,
+      "description": "Required absolute HTTP(S) GET source, at most 2048 bytes, without user info or a fragment. Public IPs on ports 80 or 443 by default. Five-second timeout, up to 1 MiB of JSON."
+     },
+     "field_path": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Required for numeric rules, omitted for status_not_200. 1 to 256 bytes. Dotted path like data.amount or JSON Pointer like /Global Quote/05. price. The value must be a number or numeric string."
+     },
+     "interval": {
+      "type": "string",
+      "default": "5m",
+      "description": "Go duration from 1m through 24h. First check is due immediately."
+     },
+     "rule": {
+      "type": "string",
+      "enum": [
+       "above",
+       "below",
+       "changes_by_percent",
+       "status_not_200"
+      ],
+      "description": "Above/below need a crossing between successful samples. Percent compares consecutive successful samples, skips a zero baseline, and matches either direction at or above threshold percent. Status matches a non-200 final HTTP status or three consecutive network failures."
+     },
+     "threshold": {
+      "type": "number",
+      "description": "Required finite number for numeric rules. Greater than zero for changes_by_percent (5 means 5 percent). Omit for status_not_200."
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Required plain-text card title. {value} inserts the current value or HTTP status."
+     },
+     "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "Required plain-text card message. {value} inserts the current value or HTTP status. The value is appended when neither template uses it."
+     },
+     "end": {
+      "type": "string",
+      "enum": [
+       "cleared",
+       "duration",
+       "never"
+      ],
+      "default": "cleared",
+      "description": "Cleared stops on a shared clear. Duration stops on shared clear or after duration from creation. Never keeps checking and can fire a new card on a later crossing after the previous card is cleared."
+     },
+     "duration": {
+      "type": "string",
+      "description": "Required only with end=duration. Go duration from 1m through 8760h (365 days), measured from creation."
+     }
+    },
+    "required": [
+     "topic",
+     "url",
+     "rule",
+     "title",
+     "message"
+    ],
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "rule": {
+         "const": "status_not_200"
+        }
+       },
+       "required": [
+        "rule"
+       ]
+      },
+      "then": {
+       "not": {
+        "anyOf": [
+         {
+          "required": [
+           "threshold"
+          ]
+         },
+         {
+          "required": [
+           "field_path"
+          ]
+         }
+        ]
+       }
+      },
+      "else": {
+       "required": [
+        "threshold",
+        "field_path"
+       ]
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "rule": {
+         "const": "changes_by_percent"
+        }
+       },
+       "required": [
+        "rule"
+       ]
+      },
+      "then": {
+       "properties": {
+        "threshold": {
+         "exclusiveMinimum": 0
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "end": {
+         "const": "duration"
+        }
+       },
+       "required": [
+        "end"
+       ]
+      },
+      "then": {
+       "required": [
+        "duration"
+       ]
+      },
+      "else": {
+       "not": {
+        "required": [
+         "duration"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "Watch": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/WatchInput"
+     },
+     {
+      "type": "object",
+      "required": [
+       "id",
+       "next_at"
+      ],
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Server-assigned ULID."
+       },
+       "next_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "Next scheduled poll or watch deadline, in UTC."
+       },
+       "ends_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "UTC deadline for end=duration."
+       },
+       "card_id": {
+        "type": "string",
+        "description": "Notification ID while a card is open."
+       },
+       "last_error": {
+        "type": "string",
+        "description": "What to check if the last check or alert failed."
+       }
+      }
+     }
+    ]
+   },
    "Silence": {
     "type": "object",
     "properties": {
@@ -6736,6 +7050,11 @@
       "type": "string",
       "format": "date-time"
      },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Latest check displayed on a watch card. Omitted on other notifications."
+     },
      "updated_at": {
       "type": "string",
       "format": "date-time"
@@ -6880,7 +7199,7 @@
      },
      "via": {
       "type": "string",
-      "description": "On a state event: how the change was made (app, tray_button, web, mcp, api, ...). See docs/SPEC.md section 5."
+      "description": "How the state was changed, or watch_check on a quiet watch update. See docs/SPEC.md section 5."
      },
      "only": {
       "type": "string",

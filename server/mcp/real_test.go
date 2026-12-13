@@ -132,6 +132,17 @@ func TestSetupToolsAgainstRealServer(t *testing.T) {
 		t.Fatalf("silence not ended: %s", text)
 	}
 
+	watchArgs := map[string]any{"topic": "agents", "url": "https://example.com/health", "rule": "status_not_200",
+		"title": "API health", "message": "Now {value}", "interval": "10s"}
+	if msg, failed := tool(pub, "create_watch", watchArgs); !failed || !strings.Contains(msg, "interval must be at least 1m, got 10s") {
+		t.Fatalf("create_watch error: %s", msg)
+	}
+	watchArgs["interval"] = "1m"
+	watch := ok("create_watch", watchArgs, `"status_not_200"`, `"interval":"1m"`)
+	ok("list_watches", nil, watch["id"].(string))
+	ok("delete_watch", map[string]any{"id": watch["id"]})
+	ok("list_watches", nil, `"watches":[]`)
+
 	ok("set_topic", map[string]any{"topic": "backups", "checkin": "25h"}, `"checkin":"25h"`)
 	ok("set_topic", map[string]any{"topic": "backups", "status_icon": "server"}, `"status_icon":"server"`)
 	ok("set_topic", map[string]any{"topic": "home", "device_actions": true}, `"device_actions":true`) // #401

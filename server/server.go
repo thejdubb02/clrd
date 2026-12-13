@@ -56,6 +56,8 @@ type Options struct {
 	// off by default (#661).
 	Metrics bool
 
+	WatchAllow []netip.AddrPort // CLRD_WATCH_ALLOW, exact additional source addresses and ports
+
 	NtfyImplicitUploads bool // CLRD_NTFY_IMPLICIT_UPLOADS=on, off by default
 
 	Attachments     string // CLRD_ATTACHMENTS, default "attachments" next to DB
@@ -92,6 +94,10 @@ func ConfigFromEnv() (Options, error) {
 			return o, fmt.Errorf("CLRD_RETENTION: want a duration like 720h, got %q", v)
 		}
 		o.Retention = d
+	}
+	var err error
+	if o.WatchAllow, err = parseWatchAllow(os.Getenv("CLRD_WATCH_ALLOW")); err != nil {
+		return o, err
 	}
 	o.NtfyCacheTopics = splitList(os.Getenv("CLRD_NTFY_CACHE_TOPICS"))
 	for _, topic := range o.NtfyCacheTopics {
@@ -322,6 +328,7 @@ type Server struct {
 	settingsChanged signal // fires after every settings change
 	devicesChanged  signal // fires when a stream connects, catches up or ends (#300)
 	fetch           *fetcher
+	watchFetch      *fetcher
 
 	mux    *http.ServeMux
 	prefix string   // the path of CLRD_BASE_URL, "" at the root: every route is served under it
@@ -450,6 +457,7 @@ func New(opt Options) (*Server, error) {
 	s.liveN = rand.Uint32() // so a restart at the same seq never reuses a live id
 	s.pruned.Store(pruned)
 	s.fetch = newFetcher(filepath.Join(filepath.Dir(opt.DB), "cache"))
+	s.watchFetch = newWatchFetcher(opt.WatchAllow)
 	if opt.LockHookAllow { // set before any read, so the saved list is never loaded
 		s.hookAllow.Store(&hookAllow{Networks: []string{}, Ports: []int{}, Locked: true})
 	}
@@ -507,6 +515,7 @@ func (s *Server) saveEpoch(context.Context) error {
 
 // Close saves the epoch file, then closes the database.
 func (s *Server) Close() error {
+	s.watchFetch.client.CloseIdleConnections()
 	s.saveEpoch(context.Background())
 	return s.db.Close()
 }
@@ -723,6 +732,7 @@ func (s *Server) Run(ctx context.Context) error {
 	job("expiry", wakeEvery, s.expireDue)
 	job("repeats", wakeEvery, s.repeatDue)
 	job("check-ins", wakeEvery, s.checkins)
+	job("watches", watchEvery, s.pollWatches)
 	job("prune", time.Hour, s.prune)
 	job("unlink idle browsers", time.Hour, s.unlinkIdle)
 	job("cache sweep", time.Hour, s.fetch.sweep)
@@ -874,6 +884,7 @@ func (s *Server) routesSetup() {
 	s.route("POST /api/v1/session", s.handleSession)
 	s.settingsRoutes()
 	s.fetchRoutes()
+	s.watchRoutes()
 	s.route("DELETE /api/v1/session", s.handleSignOut)
 	s.pairRoutes()
 	s.linkRoutes()

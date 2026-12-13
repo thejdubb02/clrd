@@ -325,6 +325,43 @@ class SyncClientTest {
         assertEquals(listOf(false, true), store.again.toList()) // only the repeat rings while it is showing
     }
 
+    @Test fun aWatchCheckUpdatesTheCardQuietly() {
+        val checked = "2026-11-19T10:01:00Z"
+        onConnect = { _, ws ->
+            ws.send("""{"type":"ready","seq":0}""")
+            ws.send(ev(1, "watch", "active"))
+            ws.send(ev(2, "watch", "active")
+                .replace("\"type\":\"created\"", "\"type\":\"updated\",\"via\":\"watch_check\"")
+                .replace("\"message\":\"m\"", "\"message\":\"BTC 101000\",\"checked_at\":\"$checked\""))
+        }
+        start()
+        await { store.lastSeq() == 2L }
+        assertEquals(listOf("watch:true", "watch:false"), store.lives.toList())
+        assertTrue(store.quiet.last())
+        assertTrue(store.alerts.last().isEmpty())
+        assertEquals("BTC 101000", store.rows["watch"]!!.message)
+        assertEquals(java.time.Instant.parse(checked).toEpochMilli(), store.rows["watch"]!!.checkedAt)
+    }
+
+    @Test fun aReplayedWatchCheckKeepsTheOriginalAlertDecision() {
+        val changed = java.time.Instant.now().toString()
+        fun update(seq: Long, id: String) = ev(seq, id, "active")
+            .replace("\"type\":\"created\"", "\"type\":\"updated\",\"via\":\"watch_check\"")
+            .replace("\"message\":\"m\"", "\"message\":\"new price\"")
+        onConnect = { _, ws ->
+            ws.send(update(1, "old"))
+            ws.send(ev(2, "new", "active").replace("2026-11-19T10:00:00Z", changed))
+            ws.send(update(3, "new"))
+            ws.send("""{"type":"ready","seq":3}""")
+        }
+        start()
+        await { store.lastSeq() == 3L }
+        assertEquals(listOf(true, false), store.quiet.toList())
+        assertEquals(listOf(emptySet<String>(), setOf("new")), store.alerts.toList())
+        assertEquals("new price", store.rows["old"]!!.message)
+        assertEquals("new price", store.rows["new"]!!.message)
+    }
+
     @Test fun readyTellsThePhoneWhichMarksAreItsOwn() { // #451: never guessed, and an older server sends none
         onConnect = { n, ws -> ws.send(if (n == 1) """{"type":"ready","seq":1,"mark_id":"u1"}""" else """{"type":"ready","seq":1}""") }
         start()

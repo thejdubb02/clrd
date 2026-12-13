@@ -43,6 +43,9 @@ Tools:
 | `silences` | none | Silences that have not ended. |
 | `silence` | `topic?, tag?, for? or until?, comment?` | Mute a topic, a tag, or a tag in one topic until a set time (`for: "2h"`, or `until` in RFC 3339). Notifications still arrive and sync, without a sound. |
 | `end_silence` | `id` | End a silence now. |
+| `create_watch` | `topic, url, rule, title, message, field_path?, threshold?, interval?, end?, duration?` | Poll a source and keep its alert current. Needs publish scope on the topic. See the [watch examples and field reference](../watches.md). |
+| `list_watches` | none | Active watches owned by this token on topics it can publish to. |
+| `delete_watch` | `id` | Stop a watch owned by this token. Its card stays in the inbox. |
 | `set_topic` | `topic, icon?, checkin?, format_check?, device_actions?` | Set the topic icon (an image URL), or a check-in timer (`"25h"`): the topic alerts when nothing arrives for that long. `""` turns either off. `format_check: false` leaves the topic out of the format check. `device_actions: true` allows HTTP and broadcast actions on the topic and requires admin on the topic. |
 | `templates` | `topic` | Incoming webhook templates, saved and built in. A service posts to `/{topic}?template={name}`. |
 | `set_template` | `topic, name, title?, message?, priority?, tags?, click?, id?, resolve?, each?, secret?` | Save how a service's JSON becomes a notification. Fields are Go templates over the posted JSON, e.g. `{{.alert.name}}`; `each` is a plain dotted path and `secret` a plain value. |

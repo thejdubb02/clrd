@@ -59,6 +59,7 @@
     <string name="unknown_device">?</string>
 
     <!-- How long ago, kept short -->
+    <string name="card_checked">Checked %1$s</string>
     <string name="ago_now">now</string>
     <string name="ago_minutes">%1$dm</string>
     <string name="ago_hours">%1$dh</string>

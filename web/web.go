@@ -83,6 +83,7 @@ type Notification struct {
 	Marks       []Mark      `json:"marks"`  // who saw or dealt with it (docs/SPEC.md section 2)
 	CreatedAt   time.Time   `json:"created_at"`
 	UpdatedAt   time.Time   `json:"updated_at"`
+	CheckedAt   *time.Time  `json:"checked_at,omitempty"`
 	Seq         int64       `json:"seq"`
 }
 
