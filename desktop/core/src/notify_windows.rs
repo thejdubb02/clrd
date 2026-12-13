@@ -7,7 +7,9 @@
 
 use super::{toast_xml, Signal};
 use crate::engine::Notification;
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use std::collections::HashMap;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use windows::core::{h, IInspectable, Interface, Ref, Result, HSTRING};
@@ -17,6 +19,31 @@ use windows::UI::Notifications::{
     ToastActivatedEventArgs, ToastDismissalReason, ToastDismissedEventArgs, ToastNotification,
     ToastNotificationManager,
 };
+use windows_sys::Win32::Foundation::SYSTEMTIME;
+use windows_sys::Win32::System::Time::{
+    GetTimeZoneInformationForYear, SystemTimeToTzSpecificLocalTime, TIME_ZONE_INFORMATION,
+};
+
+pub(super) fn local_hour_minute(utc: DateTime<Utc>) -> Option<(u32, u32)> {
+    let utc = SYSTEMTIME {
+        wYear: utc.year().try_into().ok()?,
+        wMonth: utc.month() as u16,
+        wDay: utc.day() as u16,
+        wHour: utc.hour() as u16,
+        wMinute: utc.minute() as u16,
+        wSecond: utc.second() as u16,
+        ..Default::default()
+    };
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // SAFETY: zone is writable. NULL selects the machine's active time zone.
+    if unsafe { GetTimeZoneInformationForYear(utc.wYear, ptr::null(), &mut zone) } == 0 {
+        return None;
+    }
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: All pointers refer to initialized time structures.
+    let ok = unsafe { SystemTimeToTzSpecificLocalTime(&zone, &utc, &mut local) };
+    (ok != 0).then_some((local.wHour.into(), local.wMinute.into()))
+}
 
 /// All our toasts are in one group, so a tag is only ever matched to ours.
 const GROUP: &HSTRING = h!("clrd");

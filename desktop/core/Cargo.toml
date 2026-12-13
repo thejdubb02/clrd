@@ -12,8 +12,8 @@ publish = false
 # JSON on the wire and in the state file. std has no JSON.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# RFC3339 and local recovery times. Already used by the desktop app.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# RFC3339 and elapsed time. Local recovery times use the OS zone rules.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # WebSocket client, blocking, no async runtime. TLS comes from the OS
 # (OpenSSL on Linux, SChannel on Windows), so no TLS stack is compiled in.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
@@ -47,6 +47,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_Time",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -56,6 +57,8 @@ windows-sys = { version = "0.61", features = [
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Local recovery time via libc, which the app already links.
+libc = "0.2"
 # D-Bus, for desktop notifications (org.freedesktop.Notifications). Pure Rust,
 # so no libdbus to install or ship. Only the client half is compiled in.
 zbus = { version = "6", default-features = false, features = ["default-rt"] }

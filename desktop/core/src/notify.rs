@@ -17,7 +17,7 @@
 
 use crate::client::Server;
 use crate::engine::{Notification, Sink};
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -178,9 +178,10 @@ fn live_line(n: &Notification, now: DateTime<Utc>) -> Option<String> {
     let parse = |s: &str| DateTime::parse_from_rfc3339(s).ok().map(|t| t.to_utc());
     if let Some(recovered) = n.recovered_at.as_deref().and_then(parse) {
         let age = parse(&n.created_at).map_or(0, |t| (recovered - t).num_seconds());
+        let (hour, minute) = os::local_hour_minute(recovered)
+            .unwrap_or_else(|| (recovered.hour(), recovered.minute()));
         return Some(format!(
-            "Recovered at {}, after {}",
-            recovered.with_timezone(&Local).format("%H:%M"),
+            "Recovered at {hour:02}:{minute:02}, after {}",
             live_age(age),
         ));
     }
@@ -469,9 +470,15 @@ mod tests {
             live_line(&card, now("2026-12-13T14:41:00Z")).as_deref(),
             Some("No update for 12 min")
         );
-        card.recovered_at = Some("2026-12-13T14:32:00Z".into());
+        card.recovered_at = Some("2026-12-13T09:32:00.125-05:00".into());
         let line = live_line(&card, now("2026-12-13T14:50:00Z")).unwrap();
-        assert!(line.starts_with("Recovered at ") && line.ends_with(", after 6 min"));
+        let local_time = line
+            .strip_prefix("Recovered at ")
+            .and_then(|line| line.strip_suffix(", after 6 min"))
+            .unwrap();
+        assert_eq!(local_time.len(), 5);
+        let (hour, minute) = local_time.split_once(':').unwrap();
+        assert!(hour.parse::<u32>().unwrap() < 24 && minute.parse::<u32>().unwrap() < 60);
         assert!(toast_xml(&card, false, Some(&line)).contains(&line));
     }
 
