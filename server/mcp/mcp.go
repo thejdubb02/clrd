@@ -465,10 +465,15 @@ func (h *Handler) call(r *http.Request, name string, a map[string]any) (any, err
 			return nil, err
 		}
 		body := make(map[string]any)
+		copyLiveCardFields(body, a)
+		if len(body) == 0 {
+			if err := need("message"); err != nil {
+				return nil, err
+			}
+		}
 		if v, ok := a["message"]; ok {
 			body["message"] = v
 		}
-		copyLiveCardFields(body, a)
 		return h.api(r, "PATCH", "/api/v1/notifications/"+id, body)
 	case "mark":
 		if err := need("id"); err != nil {
@@ -630,7 +635,7 @@ func answered(out map[string]any, state, reply, text string) map[string]any {
 // validation by the same endpoint that handles an HTTP publish or edit.
 func copyLiveCardFields(body, args map[string]any) {
 	for _, key := range []string{"checked_at", "stale_after", "keep_resolved"} {
-		if v, ok := args[key]; ok {
+		if v := args[key]; v != nil {
 			body[key] = v
 		}
 	}
