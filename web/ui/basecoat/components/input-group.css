@@ -40,7 +40,7 @@
     @apply field-sizing-content min-h-20 w-full resize-none;
   }
 
-  .input-group > :is(span, kbd, svg, [role='group'], .popover, .dropdown-menu, button, footer, header, hr[role='separator']) {
+  .input-group > :is(span, kbd, svg, [role='group'], .popover, button, footer, header, hr[role='separator']) {
     @apply shrink-0;
   }
 

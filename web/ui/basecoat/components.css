@@ -5,7 +5,6 @@
 @import "./components/card.css";
 @import "./components/command.css";
 @import "./components/dialog.css";
-@import "./components/dropdown-menu.css";
 @import "./components/empty.css";
 @import "./components/field.css";
 @import "./components/checkbox.css";
@@ -16,7 +15,6 @@
 @import "./components/skeleton.css";
 @import "./components/switch.css";
 @import "./components/table.css";
-@import "./components/tabs.css";
 @import "./components/textarea.css";
 @import "./components/input-group.css";
 @import "./components/toast.css";
