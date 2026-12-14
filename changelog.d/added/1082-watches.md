@@ -1,0 +1,1 @@
+- Watches can check prices or health URLs, alert once, and keep their cards current without ringing again. Set them up in web Settings, over the API, or through MCP.

@@ -41,15 +41,20 @@ eventually() {
   done
 }
 
-# snippet FILE TEXT: the fenced code block in docs/integrations/FILE that
-# contains TEXT, with the public host and placeholder token swapped for the
-# test server's. Cases run the guide's own text, so a wrong guide fails here.
-snippet() {
+# doc_block FILE TEXT: the fenced block containing TEXT, without substitutions.
+doc_block() {
   local out
   out=$(awk -v want="$2" '
     /^ *```/ { if (inb) { if (index(buf, want)) { printf "%s", buf; exit } inb = 0; buf = "" } else inb = 1; next }
-    inb { buf = buf $0 "\n" }' "$ROOT/docs/integrations/$1")
+    inb { buf = buf $0 "\n" }' "$1")
   [ -n "$out" ] || fail "no code block in $1 contains: $2"
+  printf '%s\n' "$out"
+}
+
+# snippet FILE TEXT: the integration guide block with the test URL and token.
+snippet() {
+  local out
+  out=$(doc_block "$ROOT/docs/integrations/$1" "$2")
   # Leading indentation is kept: YAML blocks need it.
   sed -e "s|https://clrd.example.com|$CLRD|g" -e 's|ntfys://|ntfy://|g' \
     -e "s|clrd.example.com|127.0.0.1:$CLRD_PORT|g" -e "s|clrd_\.\.\.|$CLRD_TOKEN|g" <<<"$out"

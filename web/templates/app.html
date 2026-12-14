@@ -294,6 +294,49 @@
         <p class="meta" role="status" data-topic-status></p>
       </form>{{else}}<p class="text-body text-sm">No topics yet.</p>{{end}}
     </section>
+    {{if .Snap.CanTemplates}}<section id="watches" data-setting data-keywords="poll, live cards, prices, stocks, crypto, health, uptime" class="js-only grid gap-3">
+      <h3 class="text-base font-semibold">Watches</h3>
+      <p class="text-body text-sm">Check a source and keep its alert card current. <a class="underline" href="{{base}}/docs/watches">Watch examples</a></p>
+      <ul class="grid gap-2" data-watch-list></ul>
+      <p class="meta" data-watch-empty hidden>No watches running for this token.</p>
+      <template data-watch-row><li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+        <div class="min-w-0 [overflow-wrap:anywhere]">
+          <p class="font-medium" data-watch-title></p>
+          <p class="meta" data-watch-info></p>
+          <a class="text-sm underline" data-watch-card hidden>Open card</a>
+          <p class="text-body text-sm" data-watch-error hidden></p>
+        </div>
+        <button type="button" class="btn" data-variant="outline" data-watch-delete>Delete</button>
+      </li></template>
+      <form class="grid max-w-md gap-3" method="post" autocomplete="off" data-watch-form>
+        <div class="grid gap-1.5"><label class="label" for="watch-topic">Topic</label>
+          <input id="watch-topic" class="input" name="topic" list="watch-topics" maxlength="64" required>
+          <datalist id="watch-topics">{{range .Snap.Topics}}<option value="{{.Name}}"></option>{{end}}</datalist></div>
+        <div class="grid gap-1.5"><label class="label" for="watch-url">Source URL</label>
+          <input id="watch-url" class="input" name="url" type="url" maxlength="2048" placeholder="https://" spellcheck="false" required></div>
+        <div class="grid gap-1.5"><label class="label" for="watch-rule">Alert when</label>
+          <select id="watch-rule" class="input" name="rule"><option value="above">Value crosses above</option><option value="below">Value crosses below</option><option value="changes_by_percent">Value moves by a percentage</option><option value="status_not_200">HTTP status is not 200</option></select></div>
+        <div class="grid gap-1.5" data-watch-number>
+          <label class="label" for="watch-path">JSON field path</label>
+          <input id="watch-path" class="input" name="field_path" maxlength="256" placeholder="data.amount" spellcheck="false" required>
+          <label class="label" for="watch-threshold">Threshold (value or percent)</label>
+          <input id="watch-threshold" class="input" name="threshold" type="number" step="any" required>
+        </div>
+        <div class="grid gap-1.5"><label class="label" for="watch-interval">Check interval</label>
+          <input id="watch-interval" class="input" name="interval" value="5m" aria-describedby="watch-interval-hint" required>
+          <p id="watch-interval-hint" class="meta">From 1m to 24h.</p></div>
+        <div class="grid gap-1.5"><label class="label" for="watch-title">Card title</label>
+          <input id="watch-title" class="input" name="title" maxlength="200" required></div>
+        <div class="grid gap-1.5"><label class="label" for="watch-message">Card message</label>
+          <textarea id="watch-message" class="textarea" name="message" maxlength="2000" rows="2" aria-describedby="watch-value" required></textarea>
+          <p id="watch-value" class="meta">Use {value} for the current value or HTTP status.</p></div>
+        <div class="grid gap-1.5"><label class="label" for="watch-end">Stop watching</label>
+          <select id="watch-end" class="input" name="end"><option value="cleared">On clear</option><option value="duration">On clear or after a set time</option><option value="never">Keep watching and re-arm after clear</option></select></div>
+        <div class="grid gap-1.5" data-watch-duration hidden><label class="label" for="watch-duration">Time from creation</label>
+          <input id="watch-duration" class="input" name="duration" placeholder="24h" disabled required></div>
+        <div class="flex items-center gap-3"><button class="btn" data-variant="outline">Create watch</button><span class="meta" role="status" data-watch-status></span></div>
+      </form>
+    </section>{{end}}
     <section id="silences" data-setting data-keywords="mute, quiet, quiet hours, do not disturb, pause" class="grid gap-3">
       <h3 id="sil-h" class="text-base font-semibold">Silences</h3>
       <p class="text-body text-sm/relaxed">Mute a topic, a tag, or a tag in one topic for a while.</p>

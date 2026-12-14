@@ -102,6 +102,23 @@ CREATE TABLE IF NOT EXISTS tokens (
   created_at INTEGER NOT NULL,
   last_seen_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS watches (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+  spec TEXT NOT NULL,
+  next_at INTEGER NOT NULL,
+  ends_at INTEGER,
+  card_id TEXT NOT NULL DEFAULT '',
+  previous REAL,
+  fired REAL NOT NULL DEFAULT 0,
+  recovered_at INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS watches_owner ON watches(owner);
+CREATE INDEX IF NOT EXISTS watches_due ON watches(next_at);
+CREATE INDEX IF NOT EXISTS watches_card ON watches(card_id) WHERE card_id != '';
+
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 -- Display settings every device follows, as one JSON document (spec, Message formatting).
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -848,6 +865,11 @@ func (s *Server) write(ctx context.Context, fn func(tx *sql.Tx) ([]Event, error)
 		if e.Notification.cleared() { // a real clear ends every device's own hide of it (#767)
 			if _, err := tx.Exec(`DELETE FROM hidden WHERE notification_id = ?`, e.Notification.ID); err != nil {
 				return nil, err
+			}
+			if e.Type == EventState && e.Notification.CheckedAt != nil {
+				if err := endClearedWatch(ctx, tx, e.Notification.ID); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if !e.CheckOnly {

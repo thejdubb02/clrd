@@ -82,6 +82,34 @@ try {
 
   await checkCommandPalette(page);
 
+  // Watches use the signed-in browser's publish scope and token.
+  {
+    const settings = await page.context().newPage();
+    await settings.goto(base + '/app/settings#watches');
+    const panel = settings.locator('#watches');
+    await panel.getByText('No watches running for this token.').waitFor();
+    await panel.getByLabel('Topic', { exact: true }).fill('market');
+    // The loopback name is refused by the worker's dial guard. The form
+    // still exercises the real authenticated create, list and delete calls.
+    await panel.getByLabel('Source URL').fill('http://localhost/healthz');
+    await panel.getByLabel('Alert when').selectOption('status_not_200');
+    assert.equal(await panel.getByLabel('JSON field path').isVisible(), false);
+    await panel.getByLabel('Card title').fill('Market API');
+    await panel.getByLabel('Card message').fill('Market API: {value}');
+    await panel.getByLabel('Check interval').fill('10s');
+    await panel.getByRole('button', { name: 'Create watch' }).click();
+    await panel.getByText('interval must be at least 1m, got 10s').waitFor();
+    await panel.getByLabel('Check interval').fill('1m');
+    await panel.getByRole('button', { name: 'Create watch' }).click();
+    const row = panel.getByRole('listitem').filter({ hasText: 'Market API' });
+    await row.waitFor();
+    assert.ok((await row.textContent()).includes('Every 1m'));
+    await row.getByRole('button', { name: 'Delete watch Market API' }).click();
+    await panel.getByText('No watches running for this token.').waitFor();
+    await settings.close();
+    console.log('ok: Settings creates, lists and deletes watches and shows a validation error');
+  }
+
   // A settings broadcast changes shortcuts in place on sender pages. It
   // must leave an unfinished service form alone.
   {

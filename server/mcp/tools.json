@@ -1743,5 +1743,186 @@
   "description": "Remove this read token's Web Push subscription from the server.",
   "inputSchema": {"type": "object"},
   "name": "delete_push"
+ },
+ {
+  "name": "create_watch",
+  "description": "Start polling an HTTP(S) source from clrd. Requires publish scope on the destination topic. Each token can keep 10 watches. A crossing creates a card; later checks refresh that card silently, and three failed checks mark an open card once. Other tokens cannot see this watch. Example arguments: {\"topic\":\"market\",\"url\":\"https://api.coinbase.com/v2/prices/BTC-USD/spot\",\"field_path\":\"data.amount\",\"interval\":\"1m\",\"rule\":\"above\",\"threshold\":100000,\"title\":\"BTC crossed USD 100000\",\"message\":\"BTC is USD {value}.\",\"end\":\"cleared\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "topic": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{1,64}$",
+     "description": "Required non-reserved destination topic. Token must have publish scope on it."
+    },
+    "url": {
+     "type": "string",
+     "format": "uri",
+     "maxLength": 2048,
+     "description": "Required absolute HTTP(S) GET source, at most 2048 bytes, without user info or a fragment. Public IPs on ports 80 or 443 by default. Five-second timeout, up to 1 MiB of JSON."
+    },
+    "field_path": {
+     "type": "string",
+     "maxLength": 256,
+     "description": "Required for numeric rules, omitted for status_not_200. 1 to 256 bytes. Dotted path like data.amount or JSON Pointer like /Global Quote/05. price. The value must be a number or numeric string."
+    },
+    "interval": {
+     "type": "string",
+     "default": "5m",
+     "description": "Go duration from 1m through 24h. First check is due immediately."
+    },
+    "rule": {
+     "type": "string",
+     "enum": [
+      "above",
+      "below",
+      "changes_by_percent",
+      "status_not_200"
+     ],
+     "description": "Above/below need a crossing between successful samples. Percent compares consecutive successful samples, skips a zero baseline, and matches either direction at or above threshold percent. Status matches a non-200 final HTTP status or three consecutive network failures."
+    },
+    "threshold": {
+     "type": "number",
+     "description": "Required finite number for numeric rules. Greater than zero for changes_by_percent (5 means 5 percent). Omit for status_not_200."
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "Required plain-text card title. {value} inserts the current value or HTTP status."
+    },
+    "message": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 2000,
+     "description": "Required plain-text card message. {value} inserts the current value or HTTP status. The value is appended when neither template uses it."
+    },
+    "end": {
+     "type": "string",
+     "enum": [
+      "cleared",
+      "duration",
+      "never"
+     ],
+     "default": "cleared",
+     "description": "Cleared stops on a shared clear. Duration stops on shared clear or after duration from creation. Never keeps checking and can fire a new card on a later crossing after the previous card is cleared."
+    },
+    "duration": {
+     "type": "string",
+     "description": "Required only with end=duration. Go duration from 1m through 8760h (365 days), measured from creation."
+    }
+   },
+   "required": [
+    "topic",
+    "url",
+    "rule",
+    "title",
+    "message"
+   ],
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "rule": {
+        "const": "status_not_200"
+       }
+      },
+      "required": [
+       "rule"
+      ]
+     },
+     "then": {
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "threshold"
+         ]
+        },
+        {
+         "required": [
+          "field_path"
+         ]
+        }
+       ]
+      }
+     },
+     "else": {
+      "required": [
+       "threshold",
+       "field_path"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "rule": {
+        "const": "changes_by_percent"
+       }
+      },
+      "required": [
+       "rule"
+      ]
+     },
+     "then": {
+      "properties": {
+       "threshold": {
+        "exclusiveMinimum": 0
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "end": {
+        "const": "duration"
+       }
+      },
+      "required": [
+       "end"
+      ]
+     },
+     "then": {
+      "required": [
+       "duration"
+      ]
+     },
+     "else": {
+      "not": {
+       "required": [
+        "duration"
+       ]
+      }
+     }
+    }
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "list_watches",
+  "description": "List this token's active watches on topics it can publish to. Returns watches with their id, spec, next_at, optional ends_at and card_id, and last_error if the last check failed. Use the same token that created them.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {}
+  }
+ },
+ {
+  "name": "delete_watch",
+  "description": "Stop a watch by its id from list_watches. Requires the token that created it and publish scope on the topic. The card it already sent stays in the inbox.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "Watch ID returned by create_watch or list_watches."
+    }
+   },
+   "required": [
+    "id"
+   ]
+  }
  }
 ]

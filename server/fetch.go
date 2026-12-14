@@ -63,7 +63,10 @@ func blockedIP(ip netip.Addr) bool {
 	return false
 }
 
-var errBlocked = errors.New("address not allowed")
+var (
+	errBlocked       = errors.New("address not allowed")
+	errFetchTooLarge = errors.New("too large")
+)
 
 type fetcher struct {
 	dir    string
@@ -74,10 +77,15 @@ type fetcher struct {
 }
 
 func newFetcher(dir string) *fetcher {
-	f := &fetcher{dir: dir, sem: make(chan struct{}, 8)}
-	f.allow = func(ip netip.Addr, port string) bool {
-		return (port == "80" || port == "443") && !blockedIP(ip)
-	}
+	return newGuardedFetcher(dir, publicFetchAddress)
+}
+
+func publicFetchAddress(ip netip.Addr, port string) bool {
+	return (port == "80" || port == "443") && !blockedIP(ip)
+}
+
+func newGuardedFetcher(dir string, allow func(netip.Addr, string) bool) *fetcher {
+	f := &fetcher{dir: dir, sem: make(chan struct{}, 8), allow: allow}
 	d := &net.Dialer{Timeout: fetchTimeout, Control: func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil || !f.allow(ap.Addr(), address[strings.LastIndexByte(address, ':')+1:]) {
@@ -115,43 +123,58 @@ func checkURL(u *url.URL) error {
 // get fetches u (at most fetchMax bytes) and returns the body and the URL
 // it ended at after redirects.
 func (f *fetcher) get(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, error) {
+	b, final, _, err := f.getStatus(ctx, u, max)
+	return b, final, err
+}
+
+// getStatus also reports the final HTTP status. A zero body limit reads
+// headers only, so a status check need not download or parse a response.
+func (f *fetcher) getStatus(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, int, error) {
 	select {
 	case f.sem <- struct{}{}:
 		defer func() { <-f.sem }()
 	case <-ctx.Done():
-		return nil, nil, ctx.Err()
+		return nil, nil, 0, ctx.Err()
 	}
-	return f.download(ctx, u, max)
+	return f.downloadStatus(ctx, u, max)
 }
 
 // download is the guarded GET for callers that already hold a fetch slot.
 func (f *fetcher) download(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, error) {
+	b, final, _, err := f.downloadStatus(ctx, u, max)
+	return b, final, err
+}
+
+func (f *fetcher) downloadStatus(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, int, error) {
 	if err := checkURL(u); err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	req.Header.Set("User-Agent", fetchUA)
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	defer resp.Body.Close()
+	if max == 0 {
+		return nil, resp.Request.URL, resp.StatusCode, nil
+	}
 	if resp.StatusCode != 200 {
-		return nil, nil, errors.New(resp.Status)
+		return nil, nil, resp.StatusCode, errors.New(resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if int64(len(b)) > max {
-		return nil, nil, errors.New("too large")
+		return nil, nil, 0, errFetchTooLarge
 	}
-	return b, resp.Request.URL, nil
+	return b, resp.Request.URL, resp.StatusCode, nil
 }
 
 // rasterType sniffs b and returns its type if it is a raster image. SVG

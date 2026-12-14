@@ -191,6 +191,7 @@ browsers. Ctrl or Cmd+K still opens the command palette. Agents can send
 | `CLRD_PROXY_AUTH_HEADER` | unset (off) | HTTP header name (for example `Remote-User`) that a login proxy sets to the signed-in clrd user's name, so the web inbox needs no second login. Requires `CLRD_TRUSTED_PROXIES`; requests from any unlisted address ignore the header. See [Sign in from a login proxy](#sign-in-from-a-login-proxy). |
 | `CLRD_IMAGE_ALLOW` | unset | Comma-separated IP:port pairs to allow for [card image fetches](card-images.md). By default only public destinations on ports 80 and 443 are allowed. An entry like `192.168.1.10:8096` allows that exact destination. |
 | `CLRD_HOOK_ALLOW` | `on` | `off` locks the [webhook LAN allow list](integrations/webhooks-out.md#receivers-on-your-lan) empty: webhooks reach only public addresses on ports 80 and 443, whatever an admin saved, and no token can change it. Set it on a box that runs other services on loopback or a private network. |
+| `CLRD_WATCH_ALLOW` | unset | Extra exact IP:port pairs that [watches](watches.md#source-access) may contact, comma-separated. Only public addresses on ports 80 and 443 are allowed by default. |
 | `CLRD_METRICS` | `off` | `on` exposes Prometheus metrics at `GET /metrics` (requires an admin token with no topic limit). |
 | `CLRD_CONFIG` | unset | A JSON file of users and tokens applied at every start. See [Users and tokens in a config file](#users-and-tokens-in-a-config-file). |
 

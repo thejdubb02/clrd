@@ -1058,6 +1058,7 @@
   const disp = $('[data-display-settings]');
   const keep = $('[data-keep-settings]');
   const sil = $('[data-silence-form]');
+  const watch = $('[data-watch-form]');
   const swp = $('[data-swipe-settings]');
   const crf = $('[data-color-rules]');
   const forms = [snz, disp, keep, sil, ttab, crf, swp];
@@ -1229,6 +1230,63 @@
     const b = e.target.closest('[data-silence-end]');
     if (b) e.preventDefault(), silSave([`/api/v1/silences/${encodeURIComponent(b.dataset.silenceEnd)}`, { method: 'DELETE', credentials: 'same-origin' }], $('[data-silence-status]'));
   });
+  if (watch) {
+    const { end, rule, duration, field_path: path, threshold } = watch.elements;
+    const rows = $('[data-watch-list]'), status = $('[data-watch-status]');
+    const button = watch.querySelector('button');
+    const fields = () => {
+      duration.disabled = end.value !== 'duration';
+      $('[data-watch-duration]').hidden = duration.disabled;
+      path.disabled = threshold.disabled = rule.value === 'status_not_200';
+      $('[data-watch-number]').hidden = path.disabled;
+    };
+    const load = async () => {
+      const r = await fetch('/api/v1/watches').catch(() => null);
+      if (!r?.ok) { status.textContent = 'Could not load watches.'; return; }
+      const { watches } = await r.json();
+      const template = $('[data-watch-row]').content;
+      rows.replaceChildren(...watches.map(w => {
+        const row = template.firstElementChild.cloneNode(true), find = sel => row.querySelector(sel);
+        find('[data-watch-title]').textContent = w.title;
+        find('[data-watch-info]').textContent = `${w.topic} · ${w.rule} · Every ${w.interval}`;
+        const card = find('[data-watch-card]'), error = find('[data-watch-error]');
+        if (w.card_id) { card.href = `${B}/app/n/${encodeURIComponent(w.card_id)}`; card.hidden = false; }
+        if (w.last_error) { error.textContent = w.last_error; error.hidden = false; }
+        const del = find('[data-watch-delete]');
+        del.dataset.watchDelete = w.id;
+        del.setAttribute('aria-label', `Delete watch ${w.title}`);
+        return row;
+      }));
+      $('[data-watch-empty]').hidden = !!watches.length;
+    };
+    const save = async (url, opts) => {
+      if (button.disabled) return;
+      button.disabled = true;
+      const r = await fetch(url, opts).catch(() => null);
+      if (r?.ok || (r?.status === 404 && opts.method === 'DELETE')) {
+        if (opts.method === 'POST') { watch.reset(); fields(); }
+        status.textContent = opts.method === 'POST' ? 'Watch created.' : 'Watch deleted.';
+        await load();
+      } else {
+        status.textContent = r ? (await r.json().catch(() => ({}))).error || `Watch not saved (${r.status}).` : 'Watch not saved: no connection.';
+      }
+      button.disabled = false;
+    };
+    fields();
+    load();
+    end.addEventListener('change', fields);
+    rule.addEventListener('change', fields);
+    watch.addEventListener('submit', e => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(watch));
+      if (!threshold.disabled) body.threshold = threshold.valueAsNumber;
+      save('/api/v1/watches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    });
+    rows.addEventListener('click', e => {
+      const del = e.target.closest('[data-watch-delete]');
+      if (del) save(`/api/v1/watches/${encodeURIComponent(del.dataset.watchDelete)}`, { method: 'DELETE' });
+    });
+  }
   // A form that deletes or replaces something asks first: a webhook and its
   // delivery log, a template, a sender's token (#119).
   document.addEventListener('submit', e => {
