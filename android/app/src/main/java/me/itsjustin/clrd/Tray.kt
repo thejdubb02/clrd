@@ -31,12 +31,12 @@ sealed interface TrayStep {
         /**
          * active: show and alert. acknowledged: keep showing, quietly, with who acked it.
          * snoozed: hide (the server re-activates it later, which shows it again).
-         * dismissed / resolved: cancel everywhere. That is the headline feature.
+         * dismissed and ordinary resolves cancel. Retained recoveries show quietly until cleared.
          */
         fun plan(n: Notif, muted: Set<String>): TrayStep = when {
             n.topic in muted -> Cancel(n.id)
             n.state == Notif.ACTIVE -> Show(n, silent = false) // a silenced one still counts as an alert here, so a swiped one comes back; post() keeps it quiet
-            n.state == Notif.ACKNOWLEDGED -> Show(n, silent = true)
+            n.state == Notif.ACKNOWLEDGED || n.retainedRecovery -> Show(n, silent = true)
             else -> Cancel(n.id)
         }
     }
@@ -56,6 +56,7 @@ data class TrayButton(val label: String = "", val res: Int = 0, val url: String?
          * The app inbox also offers Clear. Pure, so it is unit tested on the JVM.
          */
         fun pick(n: Notif): List<TrayButton> {
+            if (n.retainedRecovery) return listOf(CLEAR)
             val objs = objs(n)
             // An answer approves the whole text (#366), so a text the tray may cut answers in the app, where it shows in full.
             // A picture's tray style shows the text as a short summary only.
@@ -369,7 +370,9 @@ class Tray(private val ctx: Context, private val acct: Account) {
             if (silent || (n.pinned && !liveAlert && !again)) return
             acct.keepHidden { it != n.id }
         }
-        val text = Md.tray(n.message, n.isMarkdown && acct.formatting.value)
+        val liveLine = n.liveLine(ctx)
+        val message = Md.tray(n.message, n.isMarkdown && acct.formatting.value)
+        val text = if (liveLine == null) message else android.text.TextUtils.concat(liveLine, "\n", message)
         val channel = Sounds.channel(n.priority, acct.sound)
         val b = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(StatusIcons.drawable(acct.topicStatusIcons.value[n.topic]))
@@ -424,7 +427,43 @@ class Tray(private val ctx: Context, private val acct: Account) {
             else b.addAction(0, label, it.url?.let(::link) ?: it.reply?.let { r -> action(n, ACTION_REPLY, r) }
                 ?: it.device?.let { d -> action(n, ACTION_DEVICE, index = d) } ?: action(n, it.action!!))
         }
+        if (n.checkedAt != null && !n.isFinal) {
+            b.extras.putString(LIVE_LINE, liveLine)
+            tickLiveLines()
+        }
         nm.notify(tag(n.id), 0, b.build())
+    }
+
+    private val liveTickQueued = AtomicBoolean()
+
+    /** Redraw only showing tray entries whose line changed, with no server call. */
+    private fun tickLiveLines() {
+        if (!liveTickQueued.compareAndSet(false, true)) return
+        val app = App.of(ctx)
+        val gen = acct.configGen
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            app.io.execute {
+                synchronized(acct.configLock) {
+                    liveTickQueued.set(false)
+                    if (acct.removed || !acct.configured) return@synchronized
+                    if (gen != acct.configGen) {
+                        // A new sign-in may have posted while this timer was pending.
+                        tickLiveLines()
+                        return@synchronized
+                    }
+                    val active = nm.activeNotifications.filter {
+                        it.id == 0 && owns(it.tag, tagPrefix) && it.notification.extras.containsKey(LIVE_LINE)
+                    }
+                    if (active.isNotEmpty()) tickLiveLines()
+                    val dao = acct.db.dao()
+                    for (entry in active) {
+                        val n = dao.get(entry.tag.removePrefix(tagPrefix)) ?: continue
+                        if (n.isFinal || n.id in acct.trayHidden) continue
+                        if (n.liveLine(ctx) != entry.notification.extras.getString(LIVE_LINE)) post(n, silent = true)
+                    }
+                }
+            }
+        }, 30_000)
     }
 
     private val redrawing = AtomicBoolean()
@@ -489,6 +528,7 @@ class Tray(private val ctx: Context, private val acct: Account) {
     }
 
     companion object {
+        private const val LIVE_LINE = "clrd.live_line"
         const val SERVICE_CHANNEL = "sync"
         const val ACTION_ACK = "me.itsjustin.clrd.ACK"
         const val ACTION_SNOOZE = "me.itsjustin.clrd.SNOOZE"

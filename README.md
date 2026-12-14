@@ -66,7 +66,9 @@ offline catches up the moment it reconnects.
   It clears nothing; everyone on the topic sees who handled it.
 - **Self-resolving alerts.** Senders tag an alert with their own ID and resolve
   it by that ID when the fault clears. Or give one `"expires": "30m"` and it
-  clears itself then.
+  clears itself then. [Live cards](docs/integrations/live-cards.md) show when
+  the monitor last checked, flag stale alerts, and can keep a recovery note
+  in the inbox until you clear it.
 - **Senders.** Every service, app or person that sends shows up on its own, with
   nothing to set up: an admin sees who sent what, where and when, in the web
   inbox, in the Android app's Settings or at `GET /api/v1/senders`. Pause, mute,

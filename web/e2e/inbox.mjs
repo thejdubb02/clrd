@@ -2841,6 +2841,44 @@ try {
     await p.evaluate(() => localStorage.removeItem('clrd.stack'));
     await ctx.close();
   }
+  // Live-card freshness ticks locally. Recovery keeps the same card in the inbox.
+  {
+    const live = await (await browser.newContext()).newPage();
+    await live.clock.install({ time: new Date() });
+    const path = '/api/v1/notifications';
+    const body = { topic: 'live-cards', external_id: 'api', message: 'API is down' };
+    const n = await api(phone, path, { ...body, stale_after: '1m', keep_resolved: true, checked_at: new Date(Date.now() - 45000).toISOString() });
+    const tab = base + '/app?topic=live-cards';
+    const initialSync = live.waitForResponse(res => res.url() === tab && res.request().resourceType() === 'fetch');
+    await live.goto(base + '/app?topic=live-cards&auth=' + link);
+    await initialSync;
+    const row = live.locator(`[data-id="${n.id}"]`);
+    const line = row.locator('[data-live-card]');
+    await line.filter({ hasText: 'Checked just now' }).waitFor();
+    let polls = 0;
+    live.on('request', req => { if (req.url() === tab) polls++; });
+    await live.clock.fastForward(31000);
+    assert.equal(await line.textContent(), 'No update for 1 min');
+    assert.equal(polls, 0, 'the timer fetched the inbox');
+
+    const again = await api(phone, path, body);
+    assert.equal(again.id, n.id);
+    await line.filter({ hasText: 'Checked just now' }).waitFor();
+    const recovered = await api(phone, path, { topic: body.topic, external_id: body.external_id, status: 'resolved' });
+    assert.equal(recovered.id, n.id);
+    await row.locator('[data-state=resolved]').waitFor();
+    assert.match(await line.textContent(), /^Recovered at .+, after less than 1 min$/);
+    assert.equal(await row.locator('[data-snooze-main]').count(), 0);
+    await live.goto(base + '/app/n/' + n.id);
+    assert.match(await live.locator('[data-back]').getAttribute('href'), /^\/app\?topic=live-cards/);
+    await live.goto(tab);
+    await row.locator('[data-act=dismiss]').click();
+    await row.waitFor({ state: 'detached' });
+    await live.goto(base + '/app/cleared?topic=live-cards');
+    await row.locator('[data-state=dismissed]').waitFor();
+    assert.match(await line.textContent(), /^Recovered at /);
+    await live.context().close();
+  }
 } finally {
   await browser?.close();
   server.kill();

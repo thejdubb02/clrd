@@ -128,7 +128,7 @@ func unlinkIdleDays(st Settings) int {
 
 // prunable picks the cleared notifications prune deletes: final, and last
 // changed before the cutoff. The Settings preview counts the same rows.
-const prunable = `state IN ('dismissed', 'resolved') AND updated_at < ?`
+const prunable = clearedRows + ` AND updated_at < ?`
 
 // WouldRemove counts the cleared notifications tok can read that a keep of
 // n days would delete on the next prune run (0 days = forever, so none; -1 =

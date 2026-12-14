@@ -837,7 +837,7 @@ func (s *Server) ntfyAct(action string) func(http.ResponseWriter, *http.Request)
 		tok, topic, sid := s.ntfyAuth(r), r.PathValue("topic"), r.PathValue("sid")
 		n, err := s.ActByKey(r.Context(), tok, topic, sid, action, "ntfy")
 		if isNotFound(err) {
-			n, err = s.act(r.Context(), tok, action, "ntfy", nil, false, `id = ? AND topic = ?`, sid, topic)
+			n, err = s.act(r.Context(), tok, action, "ntfy", nil, false, liveCardUpdate{}, `id = ? AND topic = ?`, sid, topic)
 		}
 		if err != nil {
 			return err
@@ -995,7 +995,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 			if err := json.Unmarshal(raw, &e); err != nil {
 				return err
 			}
-			if e.Type == EventMark { // ntfy has no marks; sending it again would alert again
+			if e.Type == EventMark || e.CheckOnly { // metadata alone must not alert ntfy clients
 				return nil
 			}
 			// Evictions carry only a sequence key, so content filters cannot match them.

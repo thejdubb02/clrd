@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"time"
 )
 
 // Where a device's clears apply (#767). By default a dismiss clears the
@@ -76,7 +77,7 @@ func (s *Server) SetClears(ctx context.Context, tok *Token, id string, everywher
 // hiddenView is n as the device that hid it sees it: cleared by that device.
 func hiddenView(tok *Token, n *Notification) *Notification {
 	c := *n
-	c.State, c.SnoozeUntil = Dismissed, nil
+	c.State, c.SnoozeUntil, c.StaleAt = Dismissed, nil, nil
 	c.setBy(tok)
 	return &c
 }
@@ -84,11 +85,11 @@ func hiddenView(tok *Token, n *Notification) *Notification {
 // isHidden reports whether tok hid n, which is still open for the others.
 func isHidden(ctx context.Context, q querier, tok *Token, n *Notification) bool {
 	var one int
-	return !n.Final() && q.QueryRowContext(ctx, `SELECT 1 FROM hidden WHERE token_id = ? AND notification_id = ?`, tok.ID, n.ID).Scan(&one) == nil
+	return !n.cleared() && q.QueryRowContext(ctx, `SELECT 1 FROM hidden WHERE token_id = ? AND notification_id = ?`, tok.ID, n.ID).Scan(&one) == nil
 }
 
 // notHidden leaves out what the token (the one argument) hid while still open.
-const notHidden = `NOT (state NOT IN ('dismissed', 'resolved') AND id IN (SELECT notification_id FROM hidden WHERE token_id = ?))`
+const notHidden = `(` + clearedRows + ` OR id NOT IN (SELECT notification_id FROM hidden WHERE token_id = ?))`
 
 // hide hides open n for tok alone and returns the event only tok gets, or
 // nil when tok hid it already.
@@ -110,7 +111,7 @@ func hide(ctx context.Context, tx *sql.Tx, tok *Token, n *Notification, via stri
 // is cleared does the reopen go on to change it for everyone.
 func (s *Server) clearLocal(ctx context.Context, tx *sql.Tx, tok *Token, n *Notification, action, via string) (*Notification, []Event, error) {
 	switch {
-	case action == "dismiss" && !n.Final():
+	case action == "dismiss" && !n.cleared():
 		local, err := localClears(ctx, tx)
 		if err != nil || !local[tok.ID] {
 			return nil, nil, err
@@ -125,7 +126,7 @@ func (s *Server) clearLocal(ctx context.Context, tx *sql.Tx, tok *Token, n *Noti
 		if err != nil {
 			return nil, nil, err
 		}
-		if k, _ := res.RowsAffected(); k == 0 || n.Final() {
+		if k, _ := res.RowsAffected(); k == 0 || n.cleared() {
 			return nil, nil, nil
 		}
 		c := *n
@@ -164,11 +165,16 @@ func (h hiddenSet) passes(tok *Token, e Event) bool {
 	if e.Only == "" && len(h) == 0 {
 		return true
 	}
-	n := Notification{ID: e.Notification.ID, State: e.Notification.State}
+	n := Notification{ID: e.Notification.ID, State: e.Notification.State, RecoveredAt: e.Notification.RecoveredAt}
 	if n.ID == "" { // from the log: only the topic was read
-		var c struct{ Notification struct{ ID, State string } }
+		var c struct {
+			Notification struct {
+				ID, State   string
+				RecoveredAt *time.Time `json:"recovered_at"`
+			}
+		}
 		json.Unmarshal(e.Raw, &c)
-		n.ID, n.State = c.Notification.ID, c.Notification.State
+		n.ID, n.State, n.RecoveredAt = c.Notification.ID, c.Notification.State, c.Notification.RecoveredAt
 	}
 	if e.Only != "" {
 		if n.State == Dismissed {
@@ -178,7 +184,7 @@ func (h hiddenSet) passes(tok *Token, e Event) bool {
 		}
 		return true
 	}
-	if n.Final() { // a real clear ends every hide of it (write drops the rows)
+	if n.cleared() { // a real clear ends every hide of it (write drops the rows)
 		delete(h, n.ID)
 		return true
 	}

@@ -1,6 +1,6 @@
 [
  {
-  "description": "Send a notification to a topic. Reusing an id while the previous one is still open updates it instead of making a new one. For a card picture, send {\"topic\":\"media\",\"message\":\"Ready to watch\",\"image\":\"https://raw.githubusercontent.com/thejdubb02/clrd/main/assets/og.png\"}.",
+  "description": "Send a notification to a topic. Reuse id (external_id) to update the same open card and record checked_at. A monitor can send the same message again quietly. Example: {\"topic\":\"infra\",\"id\":\"api\",\"message\":\"API is down\",\"stale_after\":\"10m\",\"keep_resolved\":true}. After recovery, call send with the same topic and id and status \"resolved\". For a card picture, send {\"topic\":\"media\",\"message\":\"Ready to watch\",\"image\":\"https://raw.githubusercontent.com/thejdubb02/clrd/main/assets/og.png\"}.",
   "inputSchema": {
    "properties": {
     "actions": {
@@ -116,7 +116,7 @@
      "type": "boolean"
     },
     "message": {
-     "description": "Body text",
+     "description": "Body text, required unless status is resolved.",
      "type": "string"
     },
     "priority": {
@@ -127,7 +127,7 @@
     },
     "reopen": {
      "default": true,
-     "description": "Make an acknowledged notification active when reusing its id. Set false to keep its state.",
+     "description": "Make an acknowledged card active when its content changes or a reply prompt is reissued. A monitor heartbeat preserves the current state. Set false to keep the state when editing.",
      "type": "boolean"
     },
     "repeat": {
@@ -157,11 +157,30 @@
     "topic": {
      "description": "Topic, e.g. infra",
      "type": "string"
+    },
+    "checked_at": {
+     "description": "Optional RFC3339 time the sender checked the state, at or before server time. Omit to use server time for a keyed card.",
+     "type": "string",
+     "format": "date-time"
+    },
+    "stale_after": {
+     "description": "Show a stale hint after a duration from 1m to 720h (whole seconds, e.g. 10m). Omit to preserve the existing threshold. Empty string turns it off.",
+     "type": "string"
+    },
+    "keep_resolved": {
+     "description": "Keep a resolved card with its recovery time and elapsed duration until a reader clears it. Overrides the topic default (off unless enabled through set_topic).",
+     "type": "boolean"
+    },
+    "status": {
+     "description": "Set to \"resolved\" to resolve the open card with this topic and id. Message is optional for a resolve. A later incident with the same id opens a new card.",
+     "type": "string",
+     "enum": [
+      "resolved"
+     ]
     }
    },
    "required": [
-    "topic",
-    "message"
+    "topic"
    ],
    "type": "object"
   },
@@ -172,7 +191,7 @@
   "inputSchema": {
    "properties": {
     "state": {
-     "description": "open (default), all, active, acknowledged, snoozed, dismissed or resolved",
+     "description": "open (default, includes retained recoveries), all, active, acknowledged, snoozed, dismissed, resolved, inbox or cleared",
      "type": "string"
     },
     "topic": {
@@ -431,7 +450,7 @@
   "name": "get"
  },
  {
-  "description": "Replace the message of an open notification, keeping its id and state. Use it for progress (step 3 of 10) instead of sending a new one each time.",
+  "description": "Update an open notification in place for progress or freshness. Give message, checked_at, stale_after or keep_resolved. Example: {\"id\":\"<server id>\",\"stale_after\":\"10m\"}.",
   "inputSchema": {
    "properties": {
     "id": {
@@ -441,11 +460,23 @@
     "message": {
      "description": "New body text",
      "type": "string"
+    },
+    "checked_at": {
+     "description": "Optional RFC3339 time the sender checked the state, at or before server time. Omit to use server time for a keyed card.",
+     "type": "string",
+     "format": "date-time"
+    },
+    "stale_after": {
+     "description": "Show a stale hint after a duration from 1m to 720h (whole seconds, e.g. 10m). Omit to preserve the existing threshold. Empty string turns it off.",
+     "type": "string"
+    },
+    "keep_resolved": {
+     "description": "Keep a resolved card with its recovery time and elapsed duration until a reader clears it. Overrides the topic default (off unless enabled through set_topic).",
+     "type": "boolean"
     }
    },
    "required": [
-    "id",
-    "message"
+    "id"
    ],
    "type": "object"
   },
@@ -792,7 +823,7 @@
   "name": "end_silence"
  },
  {
-  "description": "Set a topic's icon, its Android status bar icon, its check-in timer, or whether format_check looks at it. With checkin, the topic alerts if nothing arrives for that long (a dead man's switch). \"\" removes the icon, status icon, or timer.",
+  "description": "Set a topic's icon, its Android status bar icon, its check-in timer, or whether format_check looks at it. With checkin, the topic alerts if nothing arrives for that long (a dead man's switch). \"\" removes the icon, status icon, or timer. Set keep_resolved to retain recovery notes until cleared.",
   "inputSchema": {
    "properties": {
     "checkin": {
@@ -818,6 +849,10 @@
     "topic": {
      "description": "Topic",
      "type": "string"
+    },
+    "keep_resolved": {
+     "description": "Default for explicit resolves on this topic when the publish omits keep_resolved. False by default.",
+     "type": "boolean"
     }
    },
    "required": [

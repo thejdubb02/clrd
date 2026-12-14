@@ -340,6 +340,35 @@ fn a_repeat_missed_while_offline_does_not_ring() {
     assert_eq!(log.log(), ["show a alert", "show a quiet"]);
 }
 
+#[test]
+fn check_only_and_recovery_sync_quietly() {
+    let (mut e, log, _) = live_engine();
+    let check = |seq| {
+        let mut ev: serde_json::Value = serde_json::from_str(&frame(
+            seq,
+            "updated",
+            "a",
+            json!({"checked_at":"2026-12-13T14:32:00Z"}),
+        ))
+        .unwrap();
+        ev["check_only"] = json!(true);
+        ev.to_string()
+    };
+    // An empty client can catch up with a heartbeat after an old create was pruned.
+    e.connecting();
+    e.handle(&check(1)).unwrap();
+    e.handle(r#"{"type":"ready","seq":1}"#).unwrap();
+    e.handle(&check(2)).unwrap();
+    let recovery = json!({"state":"resolved","recovered_at":"2026-12-13T14:34:00Z"});
+    e.handle(&frame(3, "state", "a", recovery)).unwrap();
+    e.handle(&frame(4, "state", "a", json!({"state": "dismissed"})))
+        .unwrap();
+    assert_eq!(
+        log.log(),
+        ["show a quiet", "show a quiet", "show a quiet", "close a"]
+    );
+}
+
 /// After a reset (a resubscribed topic, a pruned log, a new epoch) the open
 /// list is shown quietly, as Android does and SPEC section 2.3 says: one
 /// reset must not ring for every open card at once.

@@ -119,6 +119,22 @@ class SyncClientTest {
             .also { it.start() }
     }
 
+    @Test fun checkOnlyUpdatesAreQuietLiveAndOnReplay() {
+        val update = """{"type":"updated","check_only":true,"seq":1,"notification":{"id":"api","state":"active","seq":1,"checked_at":"2026-11-19T10:04:00Z","stale_at":"2026-11-19T10:14:00Z"}}"""
+        onConnect = { _, ws ->
+            ws.send(update)
+            ws.send("""{"type":"ready","seq":1}""")
+        }
+        start()
+        await { statuses.lastOrNull() == SyncClient.Status.CONNECTED }
+        assertEquals(setOf("api"), store.quietIds.last())
+        assertEquals(600_000L, store.rows["api"]!!.staleAt!! - store.rows["api"]!!.checkedAt!!)
+        serverSockets.single().send(update.replace("seq\":1", "seq\":2"))
+        await { store.lastSeq() == 2L }
+        assertTrue(store.quiet.last())
+        assertEquals(emptySet<String>(), store.alerts.last())
+    }
+
     @Test fun switchesAddressesWithoutLosingTheReplayCursor() {
         MockWebServer().use { local ->
             local.start()
@@ -919,11 +935,13 @@ class SyncClientTest {
         val answers = CopyOnWriteArrayList<Boolean>()
         val shown = CopyOnWriteArrayList<Map<String, Long>>()
         val alerts = CopyOnWriteArrayList<Set<String>>()
-        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>) {
+        val quietIds = CopyOnWriteArrayList<Set<String>>()
+        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>, quietIds: Set<String>) {
             if (failOnce) { failOnce = false; throw IllegalStateException("disk full") }
             applies += notifs
             this.shown += shown
             this.alerts += alerts
+            this.quietIds += quietIds
             this.quiet += quiet
             this.again += again
             answers += answer

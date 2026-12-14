@@ -399,7 +399,7 @@
        "type": "string",
        "default": "open"
       },
-      "description": "open (active, acknowledged, snoozed), all, or one state"
+      "description": "open (active, acknowledged, snoozed and retained recoveries), inbox, cleared, all, or one state"
      },
      {
       "name": "q",
@@ -471,21 +471,27 @@
     ]
    },
    "patch": {
-    "summary": "Edit the message",
+    "summary": "Edit the message or live-card fields",
     "tags": [
      "notifications"
     ],
-    "description": "Replaces the message of an open notification in place; its id and state stay. Needs publish scope on the topic. 409 once it is dismissed or resolved.",
+    "description": "Updates an open notification in place without alerting. Supply at least one of message, checked_at, stale_after or keep_resolved. Needs publish scope on the topic. 409 once it is dismissed or resolved.",
     "requestBody": {
      "required": true,
      "content": {
       "application/json": {
        "schema": {
         "type": "object",
-        "required": [
-         "message"
+        "anyOf": [
+         {"required": ["message"]},
+         {"required": ["checked_at"]},
+         {"required": ["stale_after"]},
+         {"required": ["keep_resolved"]}
         ],
         "properties": {
+         "checked_at": {"$ref": "#/components/schemas/PublishInput/properties/checked_at"},
+         "stale_after": {"$ref": "#/components/schemas/PublishInput/properties/stale_after"},
+         "keep_resolved": {"$ref": "#/components/schemas/PublishInput/properties/keep_resolved"},
          "message": {
           "type": "string",
           "example": "step 3 of 10"
@@ -1472,7 +1478,7 @@
   "/api/v1/counts": {
    "get": {
     "summary": "Exact counts by state",
-    "description": "How many notifications this token can read are in each state, plus inbox (active and acknowledged) and cleared (dismissed and resolved). Every key is always present. With keep_cleared_days, also would_remove: how many cleared notifications that setting would delete now.",
+    "description": "How many notifications this token can read are in each state, plus inbox (active, acknowledged and retained recoveries) and cleared (dismissed and ordinary resolves). The resolved count includes all resolved notifications. Every key is always present. With keep_cleared_days, also would_remove: how many cleared notifications that setting would delete now.",
     "tags": [
      "notifications"
     ],
@@ -1547,6 +1553,7 @@
              "icon": {
               "type": "string"
              },
+             "keep_resolved": {"type": "boolean", "description": "True when the topic retains recovery notes by default. Omitted otherwise."},
              "device_actions": {"type": "boolean", "description": "True when the topic accepts HTTP and broadcast actions. Omitted otherwise."},
              "subscribed": {
               "type": "boolean",
@@ -1617,7 +1624,7 @@
   },
   "/api/v1/topics/{topic}": {
    "put": {
-    "summary": "Set a topic's icon, its expected check-in interval, or whether the format check looks at it",
+    "summary": "Set a topic's icon, check-in interval, format check or recovery default",
     "description": "Scope publish on the topic. An empty icon removes it; notifications already published keep their icon. A checkin interval makes the topic a dead man's switch: when no message arrives in time the server publishes an urgent notification with external_id clrd-checkin, and the next message resolves it.",
     "tags": [
      "notifications"
@@ -1641,6 +1648,7 @@
           "type": "string",
           "description": "Expected interval between messages, a Go duration from 1m to 8784h such as \"25h\", or \"\" to turn it off. The timer starts when set."
          },
+         "keep_resolved": {"type": "boolean", "default": false, "description": "Keep explicit resolves in the inbox until cleared, unless the publish overrides it. Needs publish scope."},
          "device_actions": {"type": "boolean", "description": "Allows HTTP and broadcast actions on the topic. Default false. Requires scope admin on the topic."},
          "format_check": {
           "type": "boolean",
@@ -1670,6 +1678,7 @@
           },
           "checkin": {"type": "string"},
           "format_check": {"type": "boolean"},
+          "keep_resolved": {"type": "boolean"},
           "device_actions": {"type": "boolean"}
          }
         }
@@ -6556,6 +6565,11 @@
    "Notification": {
     "type": "object",
     "properties": {
+     "checked_at": {"type": "string", "format": "date-time", "description": "When the sender last checked the card. Absent until a check is recorded."},
+     "stale_after": {"type": "string", "description": "The configured staleness threshold, absent when off."},
+     "stale_at": {"type": "string", "format": "date-time", "description": "When this open card goes stale. Absent when there is no threshold or the card is settled."},
+     "keep_resolved": {"type": "boolean", "description": "The card's recovery retention override, absent when it inherits the topic."},
+     "recovered_at": {"type": "string", "format": "date-time", "description": "Recovery time. A resolved card with this field stays in the inbox until dismissed."},
      "pinned": {
       "type": "boolean",
       "description": "A pin lasts until the notification is cleared or resolved. Defaults to false."
@@ -6753,6 +6767,9 @@
    "PublishInput": {
     "type": "object",
     "properties": {
+     "checked_at": {"type": "string", "format": "date-time", "description": "When the sender last confirmed the state, at or before server time. Omit to use server time on a keyed card. On a retained resolve, supplies the recovery time."},
+     "stale_after": {"type": "string", "description": "Duration from 1m to 720h, in whole seconds, such as 10m. Omit to keep the existing value, or send an empty string to turn it off. Off by default."},
+     "keep_resolved": {"type": "boolean", "description": "Keep a recovery note in the inbox until cleared. Omission on a new alert follows the topic default. On an update it preserves the existing override."},
      "pinned": {
       "type": "boolean",
       "description": "A pin lasts until the notification is cleared or resolved. Defaults to false."
@@ -6859,11 +6876,12 @@
       "type": "string",
       "enum": [
        "resolved"
-      ]
+      ],
+      "description": "Resolve the open card for this topic and external_id. Needs an external_id and returns 404 when no matching incident is open."
      },
      "reopen": {
       "type": "boolean",
-      "description": "If the notification under this external_id is acknowledged, put it back to active in the same write, so a new question does not inherit the old answer."
+      "description": "Put an acknowledged notification back to active on a content change or when reissuing a reply prompt. Identical monitor updates keep the state."
      }
     },
     "required": [
@@ -6889,6 +6907,7 @@
      "notification": {
       "$ref": "#/components/schemas/Notification"
      },
+     "check_only": {"type": "boolean", "description": "True on an updated event when only live-card metadata changed. Refresh the card quietly."},
      "via": {
       "type": "string",
       "description": "On a state event: how the change was made (app, tray_button, web, mcp, api, ...). See docs/SPEC.md section 5."

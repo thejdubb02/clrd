@@ -5,9 +5,10 @@
 //! carrying the app's id, which the installer makes. A build run from the
 //! source tree has none: each toast is then refused, logged and skipped.
 
-use super::{toast_xml, Signal};
+use super::{civil_from_days, toast_xml, Signal};
 use crate::engine::Notification;
 use std::collections::HashMap;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use windows::core::{h, IInspectable, Interface, Ref, Result, HSTRING};
@@ -17,6 +18,33 @@ use windows::UI::Notifications::{
     ToastActivatedEventArgs, ToastDismissalReason, ToastDismissedEventArgs, ToastNotification,
     ToastNotificationManager,
 };
+use windows_sys::Win32::Foundation::SYSTEMTIME;
+use windows_sys::Win32::System::Time::{
+    GetTimeZoneInformationForYear, SystemTimeToTzSpecificLocalTime, TIME_ZONE_INFORMATION,
+};
+
+pub(super) fn local_hour_minute(unix: i64) -> Option<(u32, u32)> {
+    let (year, month, day) = civil_from_days(unix.div_euclid(86_400));
+    let second = unix.rem_euclid(86_400);
+    let utc = SYSTEMTIME {
+        wYear: year.try_into().ok()?,
+        wMonth: month as u16,
+        wDay: day as u16,
+        wHour: (second / 3600) as u16,
+        wMinute: (second % 3600 / 60) as u16,
+        wSecond: (second % 60) as u16,
+        ..Default::default()
+    };
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // SAFETY: zone is writable. NULL selects the machine's active time zone.
+    if unsafe { GetTimeZoneInformationForYear(utc.wYear, ptr::null(), &mut zone) } == 0 {
+        return None;
+    }
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: All pointers refer to initialized time structures.
+    let ok = unsafe { SystemTimeToTzSpecificLocalTime(&zone, &utc, &mut local) };
+    (ok != 0).then_some((local.wHour.into(), local.wMinute.into()))
+}
 
 /// All our toasts are in one group, so a tag is only ever matched to ours.
 const GROUP: &HSTRING = h!("clrd");
@@ -53,10 +81,16 @@ impl Os {
 
     /// Shows `n`, in place of the toast we know as `replaces` (0 for none),
     /// and gives our id for the new one.
-    pub fn notify(&self, n: &Notification, alert: bool, replaces: u32) -> Result<u32> {
+    pub fn notify(
+        &self,
+        n: &Notification,
+        alert: bool,
+        replaces: u32,
+        line: Option<&str>,
+    ) -> Result<u32> {
         let os_id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let xml = XmlDocument::new()?;
-        xml.LoadXml(&toast_xml(n, alert).into())?;
+        xml.LoadXml(&toast_xml(n, alert, line).into())?;
         let toast = ToastNotification::CreateToastNotification(&xml)?;
         // The same tag takes the place of the one before it.
         let tag = HSTRING::from(n.id.as_str());

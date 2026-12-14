@@ -441,4 +441,12 @@
     <string name="server_local_explain">Use a second address for this same server when reachable. Leave blank to use the public address only. A plain http address sends your token unencrypted on any network.</string>
     <string name="server_local_invalid">Enter an http or https address without credentials, a query, or a fragment.</string>
     <string name="server_local_save">Save local address</string>
+    <string name="live_checked_now">Checked just now</string>
+    <string name="live_checked">Checked %1$s ago</string>
+    <string name="live_stale">No update for %1$s</string>
+    <string name="live_recovered">Recovered at %1$s, after %2$s</string>
+    <string name="live_under_minute">less than 1 min</string>
+    <string name="live_minutes">%1$d min</string>
+    <string name="live_hours">%1$d hr</string>
+    <string name="live_days">%1$d d</string>
 </resources>

@@ -24,6 +24,15 @@ class TrayStepTest {
 
     @Test fun resolvedCancels() = assertEquals(TrayStep.Cancel("n1"), TrayStep.plan(event("resolved"), emptySet()))
 
+    @Test fun retainedRecoveryStaysQuietUntilCleared() {
+        val n = Notif.fromJson(JSONObject("""{"id":"n1","state":"resolved","checked_at":"2026-11-19T10:04:00Z","recovered_at":"2026-11-19T10:04:00Z"}"""))
+        assertEquals(1795082640000L, n.checkedAt)
+        assertEquals(n.checkedAt, n.recoveredAt)
+        assertEquals(TrayStep.Show(n, silent = true), TrayStep.plan(n, emptySet()))
+        assertEquals(listOf(TrayButton.CLEAR), TrayButton.pick(n))
+        assertEquals(TrayStep.Cancel(n.id), TrayStep.plan(n.copy(state = Notif.DISMISSED), emptySet()))
+    }
+
     @Test fun snoozedCancels() = assertEquals(TrayStep.Cancel("n1"), TrayStep.plan(event("snoozed"), emptySet()))
 
     /** #328: the server's silenced flag is read; a missing one (older event) means not silenced. */

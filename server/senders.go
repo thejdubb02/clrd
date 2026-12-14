@@ -412,6 +412,13 @@ func (s *Server) Publish(ctx context.Context, tok *Token, in PublishInput) (*Not
 	if err := tok.need(ScopePublish, in.Topic); err != nil {
 		return nil, err
 	}
+	card, err := in.LiveCardInput.parse()
+	if err != nil {
+		return nil, err
+	}
+	if in.Live && in.LiveCardInput != (LiveCardInput{}) {
+		return nil, errf(400, "bad_request", "checked_at, stale_after and keep_resolved need a stored card; omit live or set it to false")
+	}
 	if in.Image != "" {
 		u, err := cardImageURL(in.Image)
 		if err != nil {
@@ -437,7 +444,7 @@ func (s *Server) Publish(ctx context.Context, tok *Token, in PublishInput) (*Not
 		in.Icon = rules.Icon
 	}
 	if rules.none() {
-		return s.publishTo(ctx, tok, in)
+		return s.publishTo(ctx, tok, in, card)
 	}
 	targets := rules.route(in.Topic)
 	if rules.Paused || len(targets) == 0 {
@@ -471,7 +478,7 @@ func (s *Server) Publish(ctx context.Context, tok *Token, in PublishInput) (*Not
 			a := *in.Attachment
 			a.URL, one.Attachment = "/api/v1/files/"+one.file, &a
 		}
-		n, err := s.publishTo(ctx, &rt, one)
+		n, err := s.publishTo(ctx, &rt, one, card)
 		if i == 0 && routeGap != nil {
 			routeGap(in.file)
 		}
