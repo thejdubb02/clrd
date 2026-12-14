@@ -45,6 +45,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_Time",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -54,6 +55,8 @@ windows-sys = { version = "0.61", features = [
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Local recovery time via libc, which the app already links.
+libc = "0.2"
 # D-Bus, for desktop notifications (org.freedesktop.Notifications). Pure Rust,
 # so no libdbus to install or ship. Only the client half is compiled in.
 zbus = { version = "6", default-features = false, features = ["default-rt"] }

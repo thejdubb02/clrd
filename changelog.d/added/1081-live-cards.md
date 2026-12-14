@@ -1,0 +1,1 @@
+- Live cards show when a monitor last checked in, when it goes quiet, and an optional recovery note that stays until you clear it.

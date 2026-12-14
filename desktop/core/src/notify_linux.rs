@@ -1,9 +1,10 @@
 //! The Linux side of `notify`: `org.freedesktop.Notifications` on the
 //! session bus.
 
-use super::{escape, summary, Signal};
+use super::{body, escape, summary, Signal};
 use crate::engine::Notification;
 use std::collections::HashMap;
+use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -15,6 +16,21 @@ const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 /// `NotificationClosed` reason 2: the user dismissed it.
 const BY_USER: u32 = 2;
+
+pub(super) fn local_hour_minute(unix: i64) -> Option<(u32, u32)> {
+    // time_t is narrower on some Linux targets.
+    #[allow(clippy::useless_conversion)]
+    let seconds: libc::time_t = unix.try_into().ok()?;
+    let mut local = MaybeUninit::<libc::tm>::uninit();
+    // SAFETY: Both pointers are valid, and success initializes local.
+    let result = unsafe { libc::localtime_r(&seconds, local.as_mut_ptr()) };
+    if result.is_null() {
+        return None;
+    }
+    // SAFETY: localtime_r succeeded.
+    let local = unsafe { local.assume_init() };
+    Some((local.tm_hour as u32, local.tm_min as u32))
+}
 
 pub struct Os {
     conn: Connection,
@@ -85,7 +101,13 @@ impl Os {
 
     /// Shows `n`, in place of the one the service knows as `replaces` (0 for
     /// none), and gives the service's id for it.
-    pub fn notify(&self, n: &Notification, alert: bool, replaces: u32) -> zbus::Result<u32> {
+    pub fn notify(
+        &self,
+        n: &Notification,
+        alert: bool,
+        replaces: u32,
+        line: Option<&str>,
+    ) -> zbus::Result<u32> {
         // clrd priority is 1 to 5, 5 the most urgent; 0 means not set.
         let urgency: u8 = match n.priority {
             _ if n.silenced => 0,
@@ -93,14 +115,20 @@ impl Os {
             5.. => 2,
             _ => 1,
         };
+        let body = body(n, line);
         let body = if self.markup() {
-            escape(&n.message)
+            escape(&body).into()
         } else {
-            n.message.clone()
+            body
         };
         let actions = ["default", "Open", "clear", "Clear"];
         let summary = summary(n);
-        // -1: the service decides how long it stays up.
+        // A recovery stays until cleared if the service supports no expiry.
+        let expiry = if n.recovered_at.is_some() {
+            0i32
+        } else {
+            -1i32
+        };
         let args = |replaces: u32| {
             let hints: HashMap<&str, Variant<'_>> = HashMap::from([
                 ("urgency", urgency.into()),
@@ -112,10 +140,10 @@ impl Os {
                 replaces,
                 "",
                 summary,
-                body.as_str(),
+                body.as_ref(),
                 actions,
                 hints,
-                -1i32,
+                expiry,
             )
         };
         // An update goes to the run that showed the old one: a later run may

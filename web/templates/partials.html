@@ -83,6 +83,12 @@ Source: https://github.com/thejdubb02/clrd
 
 {{range .Docs}}- [{{.Title}}]({{$.Base}}/docs/{{.Key}})
 {{end}}
+## Live cards
+
+- Publish or MCP send with a stable external_id (MCP id). checked_at records the last check, stale_after sets the stale hint, and keep_resolved retains a recovery note. Report recovery with status: resolved.
+- PATCH or MCP update takes checked_at, stale_after and keep_resolved. PUT the topic or use MCP set_topic to set its keep_resolved default.
+- Cards expose checked_at, stale_after, stale_at, keep_resolved and recovered_at. A resolved card with recovered_at stays in the inbox. The updated event uses check_only when only live-card fields changed.
+
 ## Publish fields
 
 - `image`: optional HTTP(S) card image URL for native publish and MCP `send`. Webhook templates can render an `image` URL too. See [Card images]({{.Base}}/docs/card-images).

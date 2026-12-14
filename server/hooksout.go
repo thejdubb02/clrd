@@ -904,12 +904,12 @@ const hookOffTitle = "Webhook turned off"
 // publisher, so check where the alert came from before clearing it.
 func (s *Server) clearHookOff(ctx context.Context, topic, name string) error {
 	const openOnTopic = `topic = ? AND state NOT IN ('dismissed', 'resolved') AND `
-	_, err := s.act(ctx, serverToken, "resolve", "webhook_on", nil, true,
+	_, err := s.act(ctx, serverToken, "resolve", "webhook_on", nil, true, liveCardUpdate{},
 		openOnTopic+`hook_notice = ? AND hook_notice != ''`, topic, name)
 	if err != nil && !isNotFound(err) {
 		return err
 	}
-	_, err = s.act(ctx, serverToken, "resolve", "webhook_on", nil, true,
+	_, err = s.act(ctx, serverToken, "resolve", "webhook_on", nil, true, liveCardUpdate{},
 		openOnTopic+`external_id = ? AND sender = '' AND title = ?`, topic, "webhook-off-"+name, hookOffTitle)
 	if isNotFound(err) {
 		return nil

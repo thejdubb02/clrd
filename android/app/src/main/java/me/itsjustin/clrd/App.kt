@@ -413,7 +413,7 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
     override fun lastSeq() = dao.lastSeq() ?: 0
     override val sendLock get() = acct.sendLock
 
-    override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>) = ifMine {
+    override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>, quietIds: Set<String>) = ifMine {
         // Only rows Room kept reach the tray, so an older event can never undo a newer state there.
         // A row fetched outside the stream (seq 0, such as a queued action's answer) is not filtered by the server:
         // one from a topic unsubscribed meanwhile must not come back after the reset dropped it (#617).
@@ -435,7 +435,7 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
             acct.tray.apply(
                 when {
                     step !is TrayStep.Show -> step
-                    quiet || n.id in acting -> step.copy(silent = true)
+                    quiet || n.id in quietIds || n.id in acting -> step.copy(silent = true)
                     // #589: a show after a hide in the replay rings like a new one, unless it is this phone's own change.
                     else -> step.copy(
                         again = !step.silent && (again || (shown[n.id] ?: 0) > (dao.answerOf(n.id) ?: 0)),
@@ -452,10 +452,15 @@ class RoomStore(private val app: App, private val acct: Account = app.account) :
         // A reply or ack queued after the Undo does not change what the card shows, so it does not hide the Undo.
         val reopen = dao.pending().filter { it.action != "reply" && it.action != "ack" }.associateBy { it.notifId }.filterValues { it.action == "reopen" }
         return rows.map { n ->
-            val p = reopen[n.id]?.takeIf { n.isFinal } ?: return@map n
+            val p = reopen[n.id]?.takeIf { n.isFinal && !n.retainedRecovery } ?: return@map n
             val until = snoozeEnd(org.json.JSONObject(p.body))
             if (until != null) dao.snooze(n.id, until, true) else dao.setState(n.id, Notif.ACTIVE)
-            n.copy(state = if (until != null) Notif.SNOOZED else Notif.ACTIVE, snoozeUntil = until ?: n.snoozeUntil)
+            val state = when {
+                until != null -> Notif.SNOOZED
+                n.recoveredAt != null -> Notif.RESOLVED
+                else -> Notif.ACTIVE
+            }
+            n.copy(state = state, snoozeUntil = until, recoveredAt = n.recoveredAt.takeIf { until == null })
         }
     }
 

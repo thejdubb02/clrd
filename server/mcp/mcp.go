@@ -324,10 +324,25 @@ func (h *Handler) call(r *http.Request, name string, a map[string]any) (any, err
 	}
 	switch name {
 	case "send":
-		if err := need("topic", "message"); err != nil {
+		if err := need("topic"); err != nil {
 			return nil, err
 		}
-		body := map[string]any{"topic": str(a, "topic"), "message": str(a, "message")}
+		body := map[string]any{"topic": str(a, "topic")}
+		if status, set := a["status"]; set {
+			if status != "resolved" {
+				return nil, fmt.Errorf("status must be \"resolved\"; omit it to send an alert")
+			}
+			if err := need("id"); err != nil {
+				return nil, err
+			}
+			body["status"] = status
+		} else {
+			if err := need("message"); err != nil {
+				return nil, err
+			}
+			body["message"] = str(a, "message")
+		}
+		copyLiveCardFields(body, a)
 		for _, k := range []string{"title", "format", "icon", "color", "click", "repeat", "expires", "snooze_until"} {
 			if v := str(a, k); v != "" {
 				body[k] = v
@@ -452,10 +467,20 @@ func (h *Handler) call(r *http.Request, name string, a map[string]any) (any, err
 		}
 		return h.api(r, "GET", "/api/v1/notifications/"+id, nil)
 	case "update":
-		if err := need("id", "message"); err != nil {
+		if err := need("id"); err != nil {
 			return nil, err
 		}
-		return h.api(r, "PATCH", "/api/v1/notifications/"+id, map[string]any{"message": str(a, "message")})
+		body := make(map[string]any)
+		copyLiveCardFields(body, a)
+		if len(body) == 0 {
+			if err := need("message"); err != nil {
+				return nil, err
+			}
+		}
+		if v, ok := a["message"]; ok {
+			body["message"] = v
+		}
+		return h.api(r, "PATCH", "/api/v1/notifications/"+id, body)
 	case "mark":
 		if err := need("id"); err != nil {
 			return nil, err
@@ -612,6 +637,16 @@ func answered(out map[string]any, state, reply, text string) map[string]any {
 
 // restTools are tools that are one REST call: {x} in the path comes from the
 // argument x, the other arguments are the JSON body.
+// Forward explicit false and empty strings, as well as invalid types for
+// validation by the same endpoint that handles an HTTP publish or edit.
+func copyLiveCardFields(body, args map[string]any) {
+	for _, key := range []string{"checked_at", "stale_after", "keep_resolved"} {
+		if v := args[key]; v != nil {
+			body[key] = v
+		}
+	}
+}
+
 var restTools = map[string]struct {
 	method, path string
 	via          bool // a state change: log it as made by an agent

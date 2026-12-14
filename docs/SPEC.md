@@ -42,6 +42,10 @@ A **notification**:
   "message": "restic exited 1 after 4m 12s.",
   "format": "markdown",        // or "text"; section 2.1. Missing in old events = markdown
   "pinned": true,             // optional, true while the row has a pin
+  "checked_at": "2026-11-19T05:00:00Z", // optional, when the sender confirmed the state
+  "stale_after": "10m",        // optional, freshness threshold
+  "stale_at": "2026-11-19T05:10:00Z", // optional deadline for the stale hint while open
+  "keep_resolved": true,       // optional per-notification override
   "priority": 4,               // 1..5, ntfy scale. 5 = urgent (Signal orange)
   "tags": ["backup"],
   "click": "https://...",      // optional
@@ -92,9 +96,11 @@ as emoji but leave the tag emoji out, since ntfy apps add those themselves.
 
 **States:** `active`, `acknowledged`, `snoozed`, `dismissed`, `resolved`.
 
-- `dismissed` (a user cleared it) and `resolved` (the sender cleared it) are
-  final. Both remove it from every inbox and every phone tray, except a
-  dismiss from a device whose "Clears everywhere" is off (below).
+- `dismissed` (a user cleared it) and `resolved` (the incident ended) are
+  final. By default both remove the notification from every inbox and phone
+  tray. A retained recovery has `recovered_at` and stays visible until a
+  reader clears it. A dismiss from a device whose "Clears everywhere" is off
+  applies to that device (below).
 - **Clears apply everywhere (#767):** a per-device option, on by default.
   Off, a dismiss (single or `/api/v1/notifications/clear`) made with that
   device's token hides the notification on that device only: the shared
@@ -124,10 +130,23 @@ as emoji but leave the tag emoji out, since ntfy apps add those themselves.
   `expires_at`, so a reopen does not expire it again. A publish that updates
   the row replaces `expires_at` with its own (none if it gave none).
 - Publishing again with the same `external_id` while the row is non-final
-  updates that row (title/message/priority) instead of making a new one,
-  and clears `reply`. With `"reopen": true` an acknowledged row also goes
-  back to `active` in the same write. After it is final, a new publish
-  makes a new row.
+  updates that row (title/message/priority) instead of making a new one.
+  An edit or reissued reply prompt clears `reply`. With `"reopen": true`
+  an acknowledged row also goes back to `active` in that write. After it
+  is final, a new publish makes a new row.
+
+**Live cards (#1081):** a keyed publish sets the sender's `checked_at` to
+server time by default. The optional RFC3339 `checked_at` supplies the
+time of the check, including on an unkeyed card or a PATCH. An unchanged
+monitor publish or a metadata-only edit uses a quiet `updated` event
+with `check_only: true`. Repeat schedules and reply buttons stay valid.
+`stale_after` sets a threshold and `stale_at` is its deadline. Readers
+compute freshness locally. Explicit resolves honor `keep_resolved` from
+the resolve, the card, or the topic, in that order. The default clears
+the card. A retained recovery has a `recovered_at` timestamp, stays in
+the inbox and accepts Clear while the incident is settled. Undo restores
+the note. Recoveries do not stay pinned or alert again. See the
+[live cards field reference and examples](integrations/live-cards.md).
 
 **Pins (#1055):** publish with `"pinned": true` through the native API
 or MCP `send` to keep a notification pinned until it is cleared or resolved.
@@ -369,9 +388,9 @@ or `48h`, from 1 minute to 31 days, no two the same length) and
 without the current default makes its first entry the default unless the
 request sets a new default. The initial choices are `1h` and `4h`, with `1h`
 as the default.
-`keep_cleared_days` is how many days a dismissed or resolved notification is
-kept after it was cleared (its `updated_at`); `0` keeps them forever. Open
-notifications stay by default. With `CLRD_NTFY_CACHE_TOPICS` set to exact
+`keep_cleared_days` is how many days a cleared notification is kept after
+its `updated_at`; `0` keeps cleared cards forever. Retained recoveries are
+eligible once dismissed. Open notifications stay by default. With `CLRD_NTFY_CACHE_TOPICS` set to exact
 topic names separated by commas, the hourly prune also deletes active and
 acknowledged rows on those topics after `CLRD_RETENTION` since `updated_at`.
 Snoozed rows and delayed sends survive the prune and start a new retention
@@ -653,8 +672,9 @@ the row change):
 
 `type` is `created`, `updated`, `state`, `repeat` or `mark` (section 2), or
 `subscriptions` (section 2.3, only to the devices it concerns).
-A `mark` event never alerts: clients update the card quietly, and the ntfy
-stream and hooks leave it out. Clients ignore types they do not know. A `state` event also carries `"via"`, how
+A `mark` or an `updated` event with `check_only: true` never alerts:
+clients update the card quietly, and the ntfy stream and hooks leave it
+out. Clients ignore types they do not know. A `state` event also carries `"via"`, how
 the change was made (section 5), when the server knows it. Clients only
 need the full
 notification in the event; they never merge diffs.
@@ -666,7 +686,8 @@ conflict resolution, last write on the server wins.
 **Alerts on catch-up (#589).** A client may keep only the last event per
 notification while it replays, so a phone that was offline does not buzz for
 things already cleared elsewhere. It must still remember, per notification,
-whether any replayed event hid it (`snoozed`, `dismissed` or `resolved`). When
+whether any replayed event hid it (`snoozed`, `dismissed` or `resolved`
+without `recovered_at`). When
 the last one shows it again (a snooze that ended, a reopen), that is a fresh
 show and alerts as it did on the devices that were online, even if the card
 was showing on this device before it went offline. The client keeps the
@@ -1034,16 +1055,16 @@ own these paths): `api`, `app`, `assets`, `docs`, `healthz`, `login`,
 |---|---|---|
 | POST | `/api/v1/notifications` | Publish. Body = notification fields above (topic required). Returns the notification. `image` is an optional [card image URL](card-images.md). `attachment` takes `{"url":"https://...","name":"..."}` (external; `name` optional). To upload a file, send `multipart/form-data` instead: first a part named `notification` holding the JSON, then a part named `file`; its file name becomes `attachment.name`. Over the size cap is a 413. |
 | GET | `/api/v1/files/{id}` | Download an uploaded attachment. Scope read on its topic. 404 once the file is gone. |
-| GET | `/api/v1/notifications?topic=&state=open\|all\|<state>&q=&limit=&before=` | List. `open` = active+acknowledged+snoozed. |
+| GET | `/api/v1/notifications?topic=&state=open\|inbox\|cleared\|all\|<state>&q=&limit=&before=` | List. `open` includes active, acknowledged, snoozed and retained recoveries. `inbox` excludes snoozed. `cleared` includes dismissed and ordinary resolves. |
 | GET | `/api/v1/notifications/{id}` | One. |
-| PATCH | `/api/v1/notifications/{id}` | Body `{"message":"..."}`: replace the message of an open notification in place (same id and state, an `updated` event). Scope publish on its topic; 409 once dismissed or resolved, or if it has reply buttons (a tap answers the text shown; link buttons are fine). |
+| PATCH | `/api/v1/notifications/{id}` | Give `message`, `checked_at`, `stale_after` or `keep_resolved` to update an open card in place. Scope publish on its topic. A settled card returns 409. Reply buttons protect the message from edits and still allow a fresh check. |
 | POST | `/api/v1/notifications/{id}/ack` | Acknowledge. |
 | POST | `/api/v1/notifications/{id}/reply` | Body `{"reply":"yes"}`, plus `"text"` for a text action and optional `"seq"`, `"via"`: answer with one of its reply actions (section 2). 400 if not one of them, or the text is missing, not wanted or over 1000 characters, 409 if already answered or final, 403 `approve_denied` from a device not allowed to approve, 403 `own_request` from the token tree that sent it, 202 with a confirm prompt from an ask device (section 4). |
 | POST | `/api/v1/notifications/{id}/snooze` | Body `{"for":"1h"}` or `{"until":"RFC3339"}`. If both are set, `until` wins. The time must be in the future. A dismissed or resolved notification returns 409. |
 | POST | `/api/v1/notifications/{id}/mark` | Body `{"mark":"seen"\|"actioned","note"?,"link"?}`: set your mark (section 2). Scope read on its topic. Changes no state. |
 | DELETE | `/api/v1/notifications/{id}/mark` | Remove your own mark. |
 | POST | `/api/v1/notifications/{id}/dismiss` | User clears it. |
-| POST | `/api/v1/notifications/{id}/resolve` | Sender clears it. |
+| POST | `/api/v1/notifications/{id}/resolve` | Sender resolves it, keeping a recovery note when configured. |
 | POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. |
 | POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. |
 
@@ -1080,7 +1101,7 @@ resolved`), `ntfy_import` and `cache-expiry` (the cache retention prune).
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/api/v1/counts` | Exact counts of what the token can read: `{"active":3,"acknowledged":1,"snoozed":2,"dismissed":640,"resolved":12,"inbox":4,"cleared":652}`. `inbox` is active plus acknowledged, `cleared` is dismissed plus resolved. |
+| GET | `/api/v1/counts` | Exact counts of what the token can read: `{"active":3,"acknowledged":1,"snoozed":2,"dismissed":640,"resolved":12,"inbox":4,"cleared":652}`. `inbox` includes active and acknowledged cards and retained recoveries. `cleared` includes dismissed cards and ordinary resolves. |
 | GET | `/api/v1/topics` | Topics with open counts, icon and optional `status_icon`: `{"topics":[{"topic":"infra","open":2,"icon":"","status_icon":"server","approvals":false}]}`. `approvals` marks a topic that has carried a message waiting for an answer (section 2.3). |
 | GET/PUT | `/api/v1/subscriptions` | Which topics reach this owner's devices (section 2.3). GET lists every readable topic with `subscribed`, `open` and `last_at`, plus `filtered` and `new_topics`; PUT takes `{"new_topics"?,"topics"?:{"chat":false}}`. Scope read; `?for=` is full admin only. |
 | GET | `/api/v1/format-check?topic=&by=` | Format check (#308), advice only. Plain string rules over the newest 500 notifications the token can read (in `topic` when given): `markdown_as_text` (format `text` with a `**bold**` pair, `](http`, a code fence or a `# ` heading), `unknown_shortcode` (a `:name:` with a letter that is not in the emoji table, outside code; `12:30:45` never counts), `no_title`, `long_body` (over 2000 characters), `json_dump` (the whole message is a valid JSON object or array). `by=sender` (#320) groups by topic and sending token (the top of its token tree, as kept for #187), adding `sender_id` (`"unknown"` for messages with no known sending token, #391) and `sender` (the token name) to each group and naming the token in the prompt; only a full admin, or the token the sender belongs to (as in Linked devices, #245), gets `sender` and the prompt, anyone else gets both blank (#406); the default `by=topic` leaves both out. Returns `{"checked":N,"problems":N,"topics":[{"topic","sender_id"?,"sender"?,"checked","problems","findings":[{"rule","count","example_id","example","fix"}],"prompt"}],"off":["topic"],"dismissed":[{"topic","rule","sender_id"}]}`, only groups with findings, in topic then sender_id order; topics in `off` are not checked or counted, and a dismissed rule does not count for that topic and sender (`sender_id` "" means every sender); `problems` counts messages with at least one finding; `example` is the newest hit's title and first 200 characters, with anything that looks like a secret (a value after `password=`, `token:`, `Bearer` and the like, the password in `user:pass@host`, a run of 20+ letters and digits) shown as `[hidden]`; `prompt` is text for the user's agent to fix the sender and holds `$CLRD_TOKEN`, never a token. |
@@ -1532,12 +1553,12 @@ Full ntfy parity checklist lives in issue #2; tick it off there.
 
 ## 6. MCP (`/mcp`, streamable HTTP, Bearer auth)
 
-Tools: `send(topic, message, title?, format?, priority?, id?, actions?, icon?, color?, attachment?, repeat?, repeat_times?, live?, devices?, click?, expires?, reopen?, snooze_until?, tags?)`.
-With a reused ID, MCP `send` defaults `reopen` to true. Set it to false to keep
-an acknowledged notification in that state. Other tools include `list(topic?, state?)`,
+Tools: `send(topic, message?, title?, format?, priority?, id?, actions?, icon?, image?, color?, attachment?, repeat?, repeat_times?, live?, devices?, click?, expires?, reopen?, snooze_until?, tags?, checked_at?, stale_after?, keep_resolved?, status?)`.
+Give a message unless `status` is `resolved`. On a changed publish or reissued
+reply prompt with a reused ID, `reopen` defaults to true. Other tools include `list(topic?, state?)`,
 `topics()`, `counts(keep_cleared_days?, topic?)`, `format_check(topic?, by?)`, `format_dismiss(topic, rule, sender_id?, dismissed?)` (the format
 check below, same JSON), `settings(...)` (no arguments reads
-the settings, arguments change those fields), `get(id)`, `update(id, message)` (edit the message in place, for progress),
+the settings, arguments change those fields), `get(id)`, `update(id, message?, checked_at?, stale_after?, keep_resolved?)` (edit an open card in place),
 `ack(id)`, `resolve(id | topic+external_id)`, `snooze(id, for)`,
 `mark(id, mark?, note?, link?)` (no `mark` removes yours),
 `wait_for_reply(id, timeout_s)` (blocks until the notification is acked,
@@ -1557,7 +1578,7 @@ from section 5. Setup tools, each one REST call: path arguments go in the URL,
 the rest is the body of a POST or PUT, and state changes add `via: "mcp"`: `dismiss(id)`, `reopen(id)`, `clear(topic | ids)`,
 `device_clears(id, everywhere)` (`PUT /api/v1/devices/{id}/clears`), `silences()`,
 `silence(topic?, tag?, for | until, comment?)`, `end_silence(id)`,
-`set_topic(topic, icon?, status_icon?, checkin?, format_check?, device_actions?)`, `templates(topic)`,
+`set_topic(topic, icon?, status_icon?, checkin?, format_check?, device_actions?, keep_resolved?)`, `templates(topic)`,
 `set_template(topic, name, ...)`, `delete_template(topic, name)`,
 `preview_template(topic, name, payload, headers?, template?)`, and, admin
 only, `hooks(topic)`, `set_hook(topic, name, url, events?, secret?, body?)`,
@@ -1659,7 +1680,8 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   bundle swipe and Clear all, so the app waits one second and clears only when no other row left the
   shade within one second of it. Pinned notifications always only hide on a shade swipe.
   A stack swipe and Clear all on several rows still only hide. Buttons ACK, SNOOZE (for `snooze_default`), CLEAR are deliberate taps and do sync.
-- Incoming `dismissed`/`resolved` event -> `NotificationManager.cancel(tag)`. That is the headline feature.
+- An incoming `dismissed` or ordinary `resolved` event cancels the shade entry.
+  A retained recovery updates it quietly with Clear as its only action.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
 - Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
 - `fastlane/metadata/android/` for F-Droid. Reproducible build, no proprietary deps.
@@ -1731,8 +1753,8 @@ rules. Its token lives in the OS keychain and is sent only as an
   that is the settings portal's `color-scheme`; a desktop with no portal
   keeps the GTK theme's answer. On Windows it is the "app mode" colour
   setting, which the window library reads and follows by itself.
-- An incoming `dismissed` or `resolved` event from any device always closes
-  the system notification.
+- An incoming `dismissed` or ordinary `resolved` event closes the system
+  notification. A retained recovery updates it quietly.
 - Updates (Windows, #719). The update address and a minisign public key are
   build inputs (`CLRD_UPDATE_URL`, `CLRD_UPDATE_PUBKEY`); a build without
   both never asks and shows no update settings. The address serves the JSON

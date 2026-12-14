@@ -780,6 +780,19 @@ func TestAssets(t *testing.T) {
 		if m := inline.FindString(ld.ReplaceAllString(w.Body.String(), "")); m != "" {
 			t.Errorf("%s: inline %q is blocked by the CSP", p, m)
 		}
+		if got := w.Header().Get("Strict-Transport-Security"); got != "" {
+			t.Errorf("%s: plain HTTP sends HSTS %q", p, got)
+		}
+	}
+	// HSTS only when the site is served over HTTPS (#1088).
+	for _, h := range []http.Handler{Handler(NewFake(), "https://clrd.example"), h} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		h.ServeHTTP(w, r)
+		if got := w.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
+			t.Errorf("https: HSTS is %q", got)
+		}
 	}
 }
 
