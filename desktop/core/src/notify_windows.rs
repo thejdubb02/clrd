@@ -5,9 +5,8 @@
 //! carrying the app's id, which the installer makes. A build run from the
 //! source tree has none: each toast is then refused, logged and skipped.
 
-use super::{toast_xml, Signal};
+use super::{civil_from_days, toast_xml, Signal};
 use crate::engine::Notification;
-use chrono::{DateTime, Datelike, Timelike, Utc};
 use std::collections::HashMap;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -24,14 +23,16 @@ use windows_sys::Win32::System::Time::{
     GetTimeZoneInformationForYear, SystemTimeToTzSpecificLocalTime, TIME_ZONE_INFORMATION,
 };
 
-pub(super) fn local_hour_minute(utc: DateTime<Utc>) -> Option<(u32, u32)> {
+pub(super) fn local_hour_minute(unix: i64) -> Option<(u32, u32)> {
+    let (year, month, day) = civil_from_days(unix.div_euclid(86_400));
+    let second = unix.rem_euclid(86_400);
     let utc = SYSTEMTIME {
-        wYear: utc.year().try_into().ok()?,
-        wMonth: utc.month() as u16,
-        wDay: utc.day() as u16,
-        wHour: utc.hour() as u16,
-        wMinute: utc.minute() as u16,
-        wSecond: utc.second() as u16,
+        wYear: year.try_into().ok()?,
+        wMonth: month as u16,
+        wDay: day as u16,
+        wHour: (second / 3600) as u16,
+        wMinute: (second % 3600 / 60) as u16,
+        wSecond: (second % 60) as u16,
         ..Default::default()
     };
     let mut zone = TIME_ZONE_INFORMATION::default();

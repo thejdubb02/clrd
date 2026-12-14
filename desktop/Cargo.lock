@@ -343,7 +343,6 @@ name = "clrd-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "getrandom 0.4.3",
  "libc",
  "log",

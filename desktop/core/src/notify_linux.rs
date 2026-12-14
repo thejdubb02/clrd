@@ -3,7 +3,6 @@
 
 use super::{body, escape, summary, Signal};
 use crate::engine::Notification;
-use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::mem::MaybeUninit;
 use std::pin::Pin;
@@ -18,10 +17,10 @@ const PATH: &str = "/org/freedesktop/Notifications";
 /// `NotificationClosed` reason 2: the user dismissed it.
 const BY_USER: u32 = 2;
 
-pub(super) fn local_hour_minute(utc: DateTime<Utc>) -> Option<(u32, u32)> {
+pub(super) fn local_hour_minute(unix: i64) -> Option<(u32, u32)> {
     // time_t is narrower on some Linux targets.
     #[allow(clippy::useless_conversion)]
-    let seconds: libc::time_t = utc.timestamp().try_into().ok()?;
+    let seconds: libc::time_t = unix.try_into().ok()?;
     let mut local = MaybeUninit::<libc::tm>::uninit();
     // SAFETY: Both pointers are valid, and success initializes local.
     let result = unsafe { libc::localtime_r(&seconds, local.as_mut_ptr()) };
