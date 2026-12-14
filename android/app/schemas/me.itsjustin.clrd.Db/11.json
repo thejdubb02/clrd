@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 11,
-    "identityHash": "b34d503f23972e4a1ebb6a044ac1a24b",
+    "identityHash": "9dba69f756c14bce1d161820001aa07c",
     "entities": [
       {
         "tableName": "notif",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `topic` TEXT NOT NULL, `title` TEXT NOT NULL, `message` TEXT NOT NULL, `priority` INTEGER NOT NULL, `tags` TEXT NOT NULL, `click` TEXT, `actions` TEXT NOT NULL, `state` TEXT NOT NULL, `stateBy` TEXT, `snoozeUntil` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `seq` INTEGER NOT NULL, `reply` TEXT NOT NULL DEFAULT '', `icon` TEXT NOT NULL DEFAULT '', `attachment` TEXT NOT NULL DEFAULT '', `format` TEXT NOT NULL DEFAULT 'markdown', `silenced` INTEGER NOT NULL DEFAULT 0, `marks` TEXT NOT NULL DEFAULT '', `pinned` INTEGER NOT NULL DEFAULT 0, `replyText` TEXT NOT NULL DEFAULT '', `checkedAt` INTEGER, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `topic` TEXT NOT NULL, `title` TEXT NOT NULL, `message` TEXT NOT NULL, `priority` INTEGER NOT NULL, `tags` TEXT NOT NULL, `click` TEXT, `actions` TEXT NOT NULL, `state` TEXT NOT NULL, `stateBy` TEXT, `snoozeUntil` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `seq` INTEGER NOT NULL, `reply` TEXT NOT NULL DEFAULT '', `icon` TEXT NOT NULL DEFAULT '', `attachment` TEXT NOT NULL DEFAULT '', `format` TEXT NOT NULL DEFAULT 'markdown', `silenced` INTEGER NOT NULL DEFAULT 0, `marks` TEXT NOT NULL DEFAULT '', `pinned` INTEGER NOT NULL DEFAULT 0, `checkedAt` INTEGER, `staleAt` INTEGER, `recoveredAt` INTEGER, `replyText` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -142,17 +142,29 @@
             "defaultValue": "0"
           },
           {
+            "fieldPath": "checkedAt",
+            "columnName": "checkedAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "staleAt",
+            "columnName": "staleAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "recoveredAt",
+            "columnName": "recoveredAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
             "fieldPath": "replyText",
             "columnName": "replyText",
             "affinity": "TEXT",
             "notNull": true,
             "defaultValue": "''"
-          },
-          {
-            "fieldPath": "checkedAt",
-            "columnName": "checkedAt",
-            "affinity": "INTEGER",
-            "notNull": false
           }
         ],
         "primaryKey": {
@@ -265,7 +277,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b34d503f23972e4a1ebb6a044ac1a24b')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9dba69f756c14bce1d161820001aa07c')"
     ]
   }
 }

@@ -18,18 +18,21 @@
 # Measured 2026-11-25 (#673) in CI: Discord webhook follow-ups add 11,280 on top of #661. Raised by 15,000.
 # Measured 2026-11-25 (#680) in CI: GitHub issue hook follow-ups add 11,192 on top of #673. Raised by 12,000.
 # Measured 2026-11-25 (#821): server 16,351,321 not counting CHANGELOG.md, with the notification deep link (#814) on top of the Discord URL fixes (#816), leaving 679 bytes. Raised by 10,000 of room.
-# Measured 2026-12-14 (#1082): watches add about 57,300 measured locally against main a5957a19, on top of live cards (#1081, about 24,500). Main is 16,359,596 in CI. Raised to cover both plus about 8,500 of room.
+# Measured 2026-12-14 (#1081): main at 16,359,596 in CI; live cards (last checked, stale hint, recovery note) add about 24,500 measured locally. Raised by 33,000: the feature plus about 8,000 of room.
+# Measured 2026-12-14 (#1082): watches add about 57,300 measured locally on top of live cards. Raised by 55,000: the feature plus the room left over from #1081.
 server 16450000
 # Measured 2026-11-23: apk 2,110,792 with card motion (#598), main 2,091,964 (+18,828, after dropping animateItem and reusing two strings).
 # Measured 2026-11-30: apk 2,059,431 with native libraries stored compressed (main was 2,101,763). Stored uncompressed they sat on 16 KB pages, so a few hundred bytes of code moved every library a whole page and broke the budget. Lowered to that plus about 13,000.
 # Measured 2026-12-10 (#1072) in CI: apk 2,073,461 with the Android account, tray and sync fixes on top of pinned and full-screen alerts (#1065, 2,072,189). Raised by 5,000: the fixes plus about 4,000 of room.
-apk 2077500
+# Measured 2026-12-14 (#1081) in CI: apk 2,081,413 with live cards (last checked line, stale hint, recovery note; main is 2,075,881). Raised by 8,500: the feature plus about 3,000 of room.
+apk 2086000
 # The four desktop lines are set about 2% above the measured size.
 # Measured 2026-11-23: desktop 4,416,696 (Linux x86_64 release binary, tray and window, #162).
 desktop 4505000
 # Measured 2026-11-23: desktop-deb 1,439,836 (the Linux .deb, xz, #625).
 desktop-deb 1468000
 # Measured 2026-11-23: desktop-windows 3,096,064 (Windows x86_64 release exe, the web view is the system's WebView2, #719).
-desktop-windows 3158000
+# Measured 2026-12-14 (#1081) in CI: desktop-windows 3,177,472 with live cards in the Windows toasts and the hand-written time parser (main is 3,144,704). Raised to that plus about 17,500 of room.
+desktop-windows 3195000
 # Measured 2026-11-23: desktop-windows-setup 1,374,021 (the Windows installer, NSIS, lzma, #719).
 desktop-windows-setup 1401000

@@ -134,7 +134,7 @@ func TestWatchPriceLifecycle(t *testing.T) {
 	if err != nil || card.CheckedAt == nil || card.CheckedAt.Before(*created.Notification.CheckedAt) {
 		t.Fatalf("checked_at was not stored: %+v, %v", card, err)
 	}
-	if rings(updated) || updated.Via != viaWatchCheck || card.State != Acknowledged ||
+	if rings(updated) || !updated.CheckOnly || card.State != Acknowledged ||
 		card.Title != "BTC: 105" || card.Message != "Now 105\n\nChange since alert: +4 (+3.96%)." {
 		t.Fatalf("refresh should be quiet and keep the same acknowledged card: %s", updated.Raw)
 	}

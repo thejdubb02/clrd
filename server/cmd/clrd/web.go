@@ -176,11 +176,17 @@ func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 	if q.Topic != "" {
 		topics = []string{q.Topic}
 	}
-	for _, st := range []string{"active", "acknowledged", "snoozed", "dismissed", "resolved"} {
+	for _, st := range []string{"active", "acknowledged", "snoozed", "dismissed", "resolved", "recovered"} {
 		if !want[st] {
 			continue
 		}
-		rows, err := a.s.List(ctx, tok, server.ListQuery{State: st, Topics: topics, Q: q.Q, Limit: webLimit, PinnedFirst: st != server.Dismissed && st != server.Resolved, All: q.Topic != ""})
+		list := server.ListQuery{State: st, Topics: topics, Q: q.Q, Limit: webLimit,
+			PinnedFirst: st != server.Dismissed && st != server.Resolved && st != "recovered", All: q.Topic != ""}
+		if st == server.Resolved || st == "recovered" {
+			recovered := st == "recovered"
+			list.State, list.Recovery = server.Resolved, &recovered
+		}
+		rows, err := a.s.List(ctx, tok, list)
 		if err != nil {
 			return snap, err
 		}

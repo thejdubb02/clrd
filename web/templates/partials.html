@@ -85,7 +85,13 @@ Source: https://github.com/thejdubb02/clrd
 {{end}}
 ## Watches
 
-Create with POST /api/v1/watches or MCP create_watch. Input fields: topic, url, field_path, interval, rule, threshold, title, message, end, duration. The response also has id, next_at, and optional ends_at, card_id, last_error. List with GET /api/v1/watches or list_watches. Stop with DELETE /api/v1/watches/{id} or delete_watch. Requires publish scope on the topic and the same token to manage the watch. Watch cards include checked_at. [Watch examples and field reference]({{.Base}}/docs/watches)
+Create with POST /api/v1/watches or MCP create_watch. Input fields: topic, url, field_path, interval, rule, threshold, title, message, end, duration. The response also has id, next_at, and optional ends_at, card_id, last_error. List with GET /api/v1/watches or list_watches. Stop with DELETE /api/v1/watches/{id} or delete_watch. Requires publish scope on the topic and the same token to manage the watch. Watch cards include checked_at, and a refresh arrives as an updated event with check_only. [Watch examples and field reference]({{.Base}}/docs/watches)
+
+## Live cards
+
+- Publish or MCP send with a stable external_id (MCP id). checked_at records the last check, stale_after sets the stale hint, and keep_resolved retains a recovery note. Report recovery with status: resolved.
+- PATCH or MCP update takes checked_at, stale_after and keep_resolved. PUT the topic or use MCP set_topic to set its keep_resolved default.
+- Cards expose checked_at, stale_after, stale_at, keep_resolved and recovered_at. A resolved card with recovered_at stays in the inbox. The updated event uses check_only when only live-card fields changed.
 
 ## Publish fields
 

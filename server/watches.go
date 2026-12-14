@@ -25,7 +25,6 @@ const (
 	watchDuration = 365 * 24 * time.Hour
 	watchLimit    = 10
 	watchFailures = 3
-	viaWatchCheck = "watch_check"
 )
 
 // WatchInput is the specification stored with each watch.

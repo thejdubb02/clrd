@@ -119,6 +119,22 @@ class SyncClientTest {
             .also { it.start() }
     }
 
+    @Test fun checkOnlyUpdatesAreQuietLiveAndOnReplay() {
+        val update = """{"type":"updated","check_only":true,"seq":1,"notification":{"id":"api","state":"active","seq":1,"checked_at":"2026-11-19T10:04:00Z","stale_at":"2026-11-19T10:14:00Z"}}"""
+        onConnect = { _, ws ->
+            ws.send(update)
+            ws.send("""{"type":"ready","seq":1}""")
+        }
+        start()
+        await { statuses.lastOrNull() == SyncClient.Status.CONNECTED }
+        assertEquals(setOf("api"), store.quietIds.last())
+        assertEquals(600_000L, store.rows["api"]!!.staleAt!! - store.rows["api"]!!.checkedAt!!)
+        serverSockets.single().send(update.replace("seq\":1", "seq\":2"))
+        await { store.lastSeq() == 2L }
+        assertTrue(store.quiet.last())
+        assertEquals(emptySet<String>(), store.alerts.last())
+    }
+
     @Test fun switchesAddressesWithoutLosingTheReplayCursor() {
         MockWebServer().use { local ->
             local.start()
@@ -323,43 +339,6 @@ class SyncClientTest {
         start()
         await { store.rows["r"]?.seq == 5L }
         assertEquals(listOf(false, true), store.again.toList()) // only the repeat rings while it is showing
-    }
-
-    @Test fun aWatchCheckUpdatesTheCardQuietly() {
-        val checked = "2026-11-19T10:01:00Z"
-        onConnect = { _, ws ->
-            ws.send("""{"type":"ready","seq":0}""")
-            ws.send(ev(1, "watch", "active"))
-            ws.send(ev(2, "watch", "active")
-                .replace("\"type\":\"created\"", "\"type\":\"updated\",\"via\":\"watch_check\"")
-                .replace("\"message\":\"m\"", "\"message\":\"BTC 101000\",\"checked_at\":\"$checked\""))
-        }
-        start()
-        await { store.lastSeq() == 2L }
-        assertEquals(listOf("watch:true", "watch:false"), store.lives.toList())
-        assertTrue(store.quiet.last())
-        assertTrue(store.alerts.last().isEmpty())
-        assertEquals("BTC 101000", store.rows["watch"]!!.message)
-        assertEquals(java.time.Instant.parse(checked).toEpochMilli(), store.rows["watch"]!!.checkedAt)
-    }
-
-    @Test fun aReplayedWatchCheckKeepsTheOriginalAlertDecision() {
-        val changed = java.time.Instant.now().toString()
-        fun update(seq: Long, id: String) = ev(seq, id, "active")
-            .replace("\"type\":\"created\"", "\"type\":\"updated\",\"via\":\"watch_check\"")
-            .replace("\"message\":\"m\"", "\"message\":\"new price\"")
-        onConnect = { _, ws ->
-            ws.send(update(1, "old"))
-            ws.send(ev(2, "new", "active").replace("2026-11-19T10:00:00Z", changed))
-            ws.send(update(3, "new"))
-            ws.send("""{"type":"ready","seq":3}""")
-        }
-        start()
-        await { store.lastSeq() == 3L }
-        assertEquals(listOf(true, false), store.quiet.toList())
-        assertEquals(listOf(emptySet<String>(), setOf("new")), store.alerts.toList())
-        assertEquals("new price", store.rows["old"]!!.message)
-        assertEquals("new price", store.rows["new"]!!.message)
     }
 
     @Test fun readyTellsThePhoneWhichMarksAreItsOwn() { // #451: never guessed, and an older server sends none
@@ -956,11 +935,13 @@ class SyncClientTest {
         val answers = CopyOnWriteArrayList<Boolean>()
         val shown = CopyOnWriteArrayList<Map<String, Long>>()
         val alerts = CopyOnWriteArrayList<Set<String>>()
-        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>) {
+        val quietIds = CopyOnWriteArrayList<Set<String>>()
+        @Synchronized override fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean, again: Boolean, answer: Boolean, shown: Map<String, Long>, alerts: Set<String>, quietIds: Set<String>) {
             if (failOnce) { failOnce = false; throw IllegalStateException("disk full") }
             applies += notifs
             this.shown += shown
             this.alerts += alerts
+            this.quietIds += quietIds
             this.quiet += quiet
             this.again += again
             answers += answer

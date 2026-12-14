@@ -10,19 +10,22 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
+private const val RECOVERED = "(state = 'resolved' AND recoveredAt IS NOT NULL)"
+private const val CLEARED = "(state = 'dismissed' OR (state = 'resolved' AND recoveredAt IS NULL))"
+
 @Dao
 interface NotifDao {
     /** A row whose latest queued action is a Clear or Snooze stays out, even when a newer event from the server came in first. */
-    @Query("SELECT * FROM notif WHERE state IN ('active','acknowledged') AND id NOT IN (SELECT p.notifId FROM pending p WHERE p.action IN ('dismiss','snooze') AND p.`key` = (SELECT MAX(q.`key`) FROM pending q WHERE q.notifId = p.notifId)) ORDER BY createdAt DESC")
+    @Query("SELECT * FROM notif WHERE (state IN ('active','acknowledged') OR $RECOVERED) AND id NOT IN (SELECT p.notifId FROM pending p WHERE p.action IN ('dismiss','snooze') AND p.`key` = (SELECT MAX(q.`key`) FROM pending q WHERE q.notifId = p.notifId)) ORDER BY createdAt DESC")
     fun inbox(): Flow<List<Notif>>
 
     @Query("SELECT * FROM notif WHERE state = 'snoozed' ORDER BY snoozeUntil")
     fun snoozed(): Flow<List<Notif>>
 
-    @Query("SELECT * FROM notif WHERE state IN ('dismissed','resolved') ORDER BY updatedAt DESC LIMIT 200")
+    @Query("SELECT * FROM notif WHERE $CLEARED ORDER BY updatedAt DESC LIMIT 200")
     fun cleared(): Flow<List<Notif>>
 
-    @Query("SELECT * FROM notif WHERE state IN ('active','acknowledged','snoozed')")
+    @Query("SELECT * FROM notif WHERE state IN ('active','acknowledged','snoozed') OR $RECOVERED")
     fun openNow(): List<Notif>
 
     @Query("SELECT DISTINCT topic FROM notif ORDER BY topic")
@@ -35,11 +38,11 @@ interface NotifDao {
     fun put(n: Notif)
 
     // Only Reopen brings back a cleared row. A tap that raced a dismiss or resolve must not, since the server then refuses it.
-    @Query("UPDATE notif SET state = :state WHERE id = :id AND (:state = 'active' OR state NOT IN ('dismissed', 'resolved'))")
+    @Query("UPDATE notif SET state = CASE WHEN :state = 'active' AND recoveredAt IS NOT NULL THEN 'resolved' ELSE :state END WHERE id = :id AND (:state = 'active' OR (:state = 'dismissed' AND $RECOVERED) OR state NOT IN ('dismissed', 'resolved'))")
     fun setState(id: String, state: String)
 
     /** A snooze shown at once with its time (#473). [reopen] lets an Undo of a Clear bring a cleared row back snoozed. */
-    @Query("UPDATE notif SET state = 'snoozed', snoozeUntil = :until WHERE id = :id AND (:reopen OR state NOT IN ('dismissed', 'resolved'))")
+    @Query("UPDATE notif SET state = 'snoozed', snoozeUntil = :until, recoveredAt = NULL WHERE id = :id AND (:reopen OR state NOT IN ('dismissed', 'resolved'))")
     fun snooze(id: String, until: Long, reopen: Boolean)
 
     @Query("DELETE FROM notif")
@@ -49,17 +52,17 @@ interface NotifDao {
      * Final rows are history only: drop those cleared before [before], outside the topics in [skip].
      * A row with a queued action stays: a refused one must find it again, or the refetch could not bring it back (#34).
      */
-    @Query("DELETE FROM notif WHERE state IN ('dismissed','resolved') AND updatedAt < :before AND topic NOT IN (:skip) AND id NOT IN (SELECT notifId FROM pending)")
+    @Query("DELETE FROM notif WHERE $CLEARED AND updatedAt < :before AND topic NOT IN (:skip) AND id NOT IN (SELECT notifId FROM pending)")
     fun prune(before: Long, skip: List<String>)
 
     /**
      * Every cleared row, whatever its age or topic (#151), once it is safe to forget: the stream cursor has passed
      * its seq, so no older event can bring it back, and nothing is waiting to send, so an offline Undo still finds it.
      */
-    @Query("DELETE FROM notif WHERE state IN ('dismissed','resolved') AND seq <= (SELECT v FROM meta WHERE k = 'seq') AND NOT EXISTS (SELECT 1 FROM pending)")
+    @Query("DELETE FROM notif WHERE $CLEARED AND seq <= (SELECT v FROM meta WHERE k = 'seq') AND NOT EXISTS (SELECT 1 FROM pending)")
     fun dropCleared()
 
-    @Query("DELETE FROM notif WHERE state IN ('dismissed','resolved') AND updatedAt < :before AND topic = :topic AND id NOT IN (SELECT notifId FROM pending)")
+    @Query("DELETE FROM notif WHERE $CLEARED AND updatedAt < :before AND topic = :topic AND id NOT IN (SELECT notifId FROM pending)")
     fun pruneTopic(topic: String, before: Long)
 
     @Query("SELECT v FROM meta WHERE k = 'seq'")

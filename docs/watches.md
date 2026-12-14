@@ -94,7 +94,7 @@ timestamp without alerting again. Numeric cards show the change since the
 alert. Acknowledging a card keeps updates coming. A device-only clear leaves
 the shared card and the watch running. The inboxes show a relative check time.
 Native subscriptions receive quiet refreshes as `updated` events with
-`via: "watch_check"`. ntfy subscriptions receive the alert and skip refreshes.
+`check_only: true`. ntfy subscriptions receive the alert and skip refreshes.
 
 After three failed checks, an open card says “Source not answering.” once.
 A good check removes that note. A numeric watch without an open card waits for

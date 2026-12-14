@@ -31,7 +31,7 @@ interface Store {
      * [alerts]: cards that are a new alert and may open the full-screen alert: a live `created`, `repeat` or snooze end,
      * or a replayed `created` younger than [FRESH_ALERT_MS] (#1067).
      */
-    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), alerts: Set<String> = emptySet())
+    fun apply(notifs: Collection<Notif>, seq: Long, quiet: Boolean = false, again: Boolean = false, answer: Boolean = false, shown: Map<String, Long> = emptyMap(), alerts: Set<String> = emptySet(), quietIds: Set<String> = emptySet())
 
     /**
      * Said just before [apply] for a live event, never for a replay (#598): the inbox may move these cards.
@@ -112,11 +112,12 @@ class SyncClient(
     @Volatile private var streamConfirmed = false
     private var replaying = false
     private val buffer = LinkedHashMap<String, Notif>()
-    private val quietRows = LinkedHashMap<String, Notif>() // replayed marks and watch checks on cards not in [buffer]
+    private val marks = LinkedHashMap<String, Notif>() // replayed marks on cards not in [buffer]: saved quietly with it, after `ready` checks the epoch
     private var bufferSeq = 0L
     // #589: cards a buffered event hid, and the seq of the event that showed each one again (a fresh alert on `ready`).
     private val hid = HashSet<String>()
     private val shown = HashMap<String, Long>()
+    private val checksOnly = mutableSetOf<String>()
     private val fresh = HashSet<String>() // #1067: cards created while offline, recently enough to still be an alert
     private var replayEpochOk = false // this socket's database was probed and is ours, so a full buffer may be saved
     private var replayQuiet = false // part of this replay was already saved quietly, so the rest is too
@@ -192,10 +193,11 @@ class SyncClient(
         val myGen = ++gen
         replaying = true
         buffer.clear()
-        quietRows.clear()
+        marks.clear()
         hid.clear()
         shown.clear()
         fresh.clear()
+        checksOnly.clear()
         replayQuiet = false
         replayEpochOk = false
         bufferSeq = 0 // or a silent new socket would save the dropped replay's cursor with none of its rows
@@ -225,33 +227,30 @@ class SyncClient(
 
     private fun handle(text: String) {
         val o = JSONObject(text)
-        val type = o.optString("type")
-        when (type) {
+        when (o.optString("type")) {
             "created", "updated", "state", "repeat" -> {
                 val n = Notif.fromJson(o.getJSONObject("notification"))
                 val seq = o.optLong("seq", n.seq)
-                val via = o.optString("via")
-                val quiet = type == "updated" && via == "watch_check"
+                val checkOnly = o.optBoolean("check_only")
                 if (replaying) {
-                    if (quiet && n.id !in buffer) {
-                        quietRows[n.id] = n
-                    } else {
-                        when {
-                            n.state == Notif.SNOOZED || n.state == Notif.DISMISSED || n.state == Notif.RESOLVED -> { hid += n.id; shown -= n.id }
-                            // Only the event that brings it back is the show: a later edit or repeat carries it forward.
-                            n.state == Notif.ACTIVE && n.id in hid && type != "repeat" -> { hid -= n.id; shown[n.id] = seq }
-                        }
-                        if (type == "created" && System.currentTimeMillis() - n.createdAt < FRESH_ALERT_MS) fresh += n.id
-                        buffer.remove(n.id) // re-insert so order follows the latest event
-                        buffer[n.id] = n
+                    if (!checkOnly) checksOnly -= n.id
+                    else if (n.id !in buffer) checksOnly += n.id
+                    when {
+                        n.state == Notif.SNOOZED || n.isFinal && !n.retainedRecovery -> { hid += n.id; shown -= n.id }
+                        // Only the event that brings it back is the show: a later edit or repeat carries it forward.
+                        n.state == Notif.ACTIVE && n.id in hid && !checkOnly && o.optString("type") != "repeat" -> { hid -= n.id; shown[n.id] = seq }
                     }
+                    if (o.optString("type") == "created" && System.currentTimeMillis() - n.createdAt < FRESH_ALERT_MS) fresh += n.id
+                    buffer.remove(n.id) // re-insert so order follows the latest event
+                    buffer[n.id] = n
                     bufferSeq = maxOf(bufferSeq, seq)
-                    if (buffer.size + quietRows.size >= 500) overflow()
+                    if (buffer.size + marks.size >= 500) overflow()
                 } else {
+                    val type = o.optString("type")
                     saved {
-                        val alert = type == "created" || type == "repeat" || via == "snooze_end"
+                        val alert = type == "created" || type == "repeat" || o.optString("via") == "snooze_end"
                         store.live(listOf(n), alert)
-                        store.apply(listOf(n), seq, quiet = quiet, again = type == "repeat", alerts = if (alert) setOf(n.id) else emptySet()) // a missed repeat in a replay does not ring
+                        store.apply(listOf(n), seq, quiet = checkOnly, again = type == "repeat", alerts = if (alert) setOf(n.id) else emptySet()) // a missed repeat in a replay does not ring
                     }
                 }
             }
@@ -261,9 +260,9 @@ class SyncClient(
                 if (replaying) {
                     // Only the marks change: the earlier event in this replay still decides whether it rings.
                     // The mark's seq too, or a row from before it (our own action's answer) counts as newer and drops the mark.
-                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { quietRows[n.id] = n }
+                    buffer[n.id]?.let { buffer[n.id] = it.copy(marks = n.marks, seq = n.seq) } ?: run { marks[n.id] = n }
                     bufferSeq = maxOf(bufferSeq, seq)
-                    if (buffer.size + quietRows.size >= 500) overflow()
+                    if (buffer.size + marks.size >= 500) overflow()
                 } else {
                     saved { store.apply(listOf(n), seq, quiet = true) }
                 }
@@ -319,16 +318,17 @@ class SyncClient(
     }
 
     private fun applyBuffer(quiet: Boolean = false) = saved {
-        if (quietRows.isNotEmpty()) { // before the buffer, which can hold newer copies
-            store.apply(quietRows.values.toList(), 0, quiet = true) // 0: the cursor moves with the buffer
-            quietRows.clear()
+        if (marks.isNotEmpty()) { // before the buffer, which holds newer copies of the same cards
+            store.apply(marks.values.toList(), 0, quiet = true) // 0: the cursor moves with the buffer
+            marks.clear()
         }
         if (buffer.isEmpty() && bufferSeq <= store.lastSeq()) return@saved
-        store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap(), alerts = if (quiet) emptySet() else fresh.toSet())
+        store.apply(buffer.values.toList(), bufferSeq, quiet, shown = if (quiet) emptyMap() else shown.toMap(), alerts = if (quiet) emptySet() else fresh.toSet(), quietIds = checksOnly.toSet())
         buffer.clear()
         hid.clear()
         shown.clear()
         fresh.clear()
+        checksOnly.clear()
     }
 
     /**

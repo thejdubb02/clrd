@@ -950,13 +950,11 @@ func (s *Server) routesSetup() {
 		return nil
 	})
 	s.api("PATCH /api/v1/notifications/{id}", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
-		var in struct {
-			Message string `json:"message"`
-		}
+		var in editInput
 		if err := decodeJSON(r, &in); err != nil {
 			return err
 		}
-		n, err := s.Edit(r.Context(), tok, r.PathValue("id"), in.Message)
+		n, err := s.editCard(r.Context(), tok, r.PathValue("id"), in)
 		if err != nil {
 			return err
 		}
@@ -1128,12 +1126,13 @@ func (s *Server) routesSetup() {
 			FormatCheck *bool   `json:"format_check"` // false turns the format check off for the topic (#320)
 			// DeviceActions lets publishers add http and broadcast actions (#401). Admin only.
 			DeviceActions *bool `json:"device_actions"`
+			KeepResolved  *bool `json:"keep_resolved"`
 		}
 		if err := decodeJSON(r, &in); err != nil {
 			return err
 		}
-		if in.Icon == nil && in.StatusIcon == nil && in.Checkin == nil && in.FormatCheck == nil && in.DeviceActions == nil { // a missing key must not wipe anything
-			return errf(400, "bad_request", `body needs "icon" (a URL, or "" to remove it), "status_icon" (a built-in name, or "" for default), "checkin" (like "25h", or "" for off), "format_check" or "device_actions" (true or false)`)
+		if in.Icon == nil && in.StatusIcon == nil && in.Checkin == nil && in.FormatCheck == nil && in.DeviceActions == nil && in.KeepResolved == nil { // a missing key must not wipe anything
+			return errf(400, "bad_request", `body needs "icon" (a URL, or "" to remove it), "status_icon" (a built-in name, or "" for default), "checkin" (like "25h", or "" for off), "format_check", "device_actions" or "keep_resolved" (true or false)`)
 		}
 		topic, out := r.PathValue("topic"), map[string]any{"topic": r.PathValue("topic")}
 		if in.DeviceActions != nil { // checked first, so a publisher's mixed body changes nothing
@@ -1188,6 +1187,12 @@ func (s *Server) routesSetup() {
 				return err
 			}
 			out["device_actions"] = *in.DeviceActions
+		}
+		if in.KeepResolved != nil {
+			if err := s.SetTopicKeepResolved(r.Context(), tok, topic, *in.KeepResolved); err != nil {
+				return err
+			}
+			out["keep_resolved"] = *in.KeepResolved
 		}
 		writeJSON(w, 200, out)
 		return nil

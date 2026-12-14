@@ -155,13 +155,14 @@
       {{if eq $n.State "acknowledged"}}<span class="badge" data-state="acknowledged">{{if $n.Reply}}Answered {{$n.Answer}}{{else}}Acknowledged{{end}}{{with $n.StateBy}} on {{.}}{{end}}</span>
       {{else if eq $n.State "snoozed"}}<span class="badge" data-state="snoozed">Snoozed{{with $n.SnoozeUntil}} until <time datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time>{{end}}</span>
       {{else if eq $n.State "dismissed"}}<span class="badge" data-state="dismissed">Cleared{{with $n.StateBy}} on {{.}}{{end}}</span>
-      {{else if eq $n.State "resolved"}}<span class="badge" data-state="resolved">Resolved{{with $n.StateBy}} by {{.}}{{end}}</span>
+      {{else if eq $n.State "resolved"}}<span class="badge" data-state="resolved">Resolved{{if not $n.RecoveredAt}}{{with $n.StateBy}} by {{.}}{{end}}{{end}}</span>
       {{else if ge $n.Priority 5}}<span class="badge" data-state="active">Urgent</span>{{end}}
       {{if $n.Pinned}}<span class="badge">Pinned</span>{{end}}
       <span class="js-only -my-1.5 -me-2 ms-auto inline-flex"><button type="button" class="btn [.no-share_&]:hidden" data-variant="ghost" data-size="icon" data-act="share" aria-label="Share" title="Share">{{template "i-share"}}</button><button type="button" class="btn [.no-copy_&]:hidden" data-variant="ghost" data-size="icon" data-act="copy" aria-label="Copy" title="Copy">{{template "i-copy"}}</button></span>
     </div>
     <div class="col-start-2 min-w-0">
       {{if $n.Body}}<div class="msg text-body mt-1 text-[15px]/normal [overflow-wrap:anywhere]" data-body{{if .Preview}} data-preview="{{$n.Topic}}"{{end}}>{{.Text}}</div>{{end}}
+      {{with $n.LiveLine}}<p class="meta mt-1.5" data-live-card data-created="{{iso $n.CreatedAt}}"{{with $n.RecoveredAt}} data-recovered-at="{{iso .}}"{{else}}{{with $n.CheckedAt}} data-checked-at="{{iso .}}"{{end}}{{with $n.StaleAt}} data-stale-at="{{iso .}}"{{end}}{{end}}>{{.}}</p>{{end}}
       {{with $n.ReplyText}}<p class="text-body mt-1.5 text-[15px]/normal whitespace-pre-wrap [overflow-wrap:anywhere]" data-reply-text><span class="font-medium text-foreground">Answer:</span> {{.}}</p>{{end}}
       {{with $n.Attachment}}{{if .Image}}<a class="mt-2 block w-fit" href="{{local .URL}}" rel="noopener noreferrer" data-attachment><img class="max-h-64 max-w-full rounded-md border" src="{{local .URL}}" alt="{{.Name}}" loading="lazy" referrerpolicy="no-referrer"></a>
       {{else}}<p class="mt-2 text-sm font-medium" data-attachment><a class="inline-flex items-center gap-1 underline decoration-foreground/35 underline-offset-3 hover:decoration-foreground [&_svg]:size-3.5" href="{{local .URL}}" download="{{.Name}}" rel="noopener noreferrer">{{template "i-paperclip"}}{{or .Name "Attachment"}}</a></p>{{end}}{{end}}
@@ -170,7 +171,7 @@
       {{with $n.DeviceActions}}<ul class="meta mt-2 grid gap-0.5" data-device-actions>{{range .}}<li class="[overflow-wrap:anywhere]"><span class="font-medium text-foreground">{{.Label}}</span> runs on a phone: {{with .HTTP}}{{or .Method "POST"}} {{.URL}}{{else}}Android broadcast {{or .Broadcast.Intent "(the app's default)"}}{{end}}</li>{{end}}</ul>{{end}}
     </div>
   </div>
-  {{if ne .View "cleared"}}{{with $n.TextReply}}<form class="flex flex-wrap gap-1.5 pb-2 ps-5" method="post" action="{{base}}/app/act" data-text-reply>
+  {{if and (ne .View "cleared") (not (eq $n.State "resolved" "dismissed"))}}{{with $n.TextReply}}<form class="flex flex-wrap gap-1.5 pb-2 ps-5" method="post" action="{{base}}/app/act" data-text-reply>
     <input type="hidden" name="id" value="{{$n.ID}}"><input type="hidden" name="next" value="{{$.Here}}"><input type="hidden" name="seq" value="{{$n.Seq}}">
     <textarea class="textarea min-h-9 min-w-0 flex-1 basis-48" name="text" rows="1" required autocomplete="off" placeholder="Type an answer" aria-label="{{.Label}}: type an answer"></textarea>
     <button class="btn" data-variant="outline" name="reply" value="{{.Reply}}" data-act="reply">{{.Label}}</button>
@@ -183,6 +184,7 @@
     <input type="hidden" data-share value="{{$n.Title}}" data-message="{{$n.Message}}" data-click="{{$n.Click}}">
     {{if eq .View "cleared"}}{{if eq $n.State "dismissed"}}<button class="btn" data-variant="outline" name="act" value="reopen" data-act="reopen">{{template "i-rotate-ccw"}}Restore</button>{{end}}
     {{else}}
+      {{if not (eq $n.State "resolved" "dismissed")}}
       {{range $n.Replies}}<button class="btn" data-variant="outline" name="reply" value="{{.Reply}}" data-act="reply">{{.Label}}</button>{{end}}
       {{range $n.Copies}}<button type="button" class="btn js-only" data-variant="outline" data-copy-action="{{.Copy}}"{{if .Clear}} data-copy-clear{{end}}>{{.Label}}</button>{{end}}
       {{if ne $n.State "acknowledged"}}<button class="btn" data-variant="outline" name="act" value="ack" data-act="ack">Ack</button>{{end}}
@@ -199,6 +201,7 @@
           {{if .Unsub}}<button class="btn justify-start border-t" data-variant="ghost" data-size="sm" formaction="{{base}}/app/subscriptions" name="subscribe" value="0" data-unsub="{{$n.Topic}}"{{if .Approvals}} data-approvals{{end}} title="Stop showing {{$n.Topic}} in the inbox and on your devices. Nothing is cleared.">Unsubscribe from {{$n.Topic}}</button>{{end}}
         </div>
       </details></span>{{end}}
+      {{end}}
       <details class="popover static" data-mark-menu>
         <summary class="btn" data-variant="outline" title="Tell everyone on {{$n.Topic}} you saw or dealt with it. It clears nothing.">{{with .Mine}}Marked {{.Mark}}{{else}}Mark{{end}}{{template "i-chevron-down"}}</summary>
         <div data-popover class="start-5 top-full mt-1 grid w-72 gap-1 p-1 max-w-[calc(100%-1.25rem)] min-w-0">
@@ -208,7 +211,7 @@
           {{if .Mine}}<button class="btn justify-start border-t" data-variant="ghost" data-size="sm" form="mk-{{$n.ID}}" name="mark" value="" formnovalidate data-act="mark">Remove my mark</button>{{end}}
         </div>
       </details>
-      <button class="btn" data-variant="clear" name="act" value="dismiss" data-act="dismiss">{{template "i-check"}}Clear</button>
+      {{if or (not (eq $n.State "resolved" "dismissed")) (and (eq $n.State "resolved") $n.RecoveredAt)}}<button class="btn" data-variant="clear" name="act" value="dismiss" data-act="dismiss">{{template "i-check"}}Clear</button>{{end}}
     {{end}}
   </form>
   {{if ne .View "cleared"}}<form id="mk-{{$n.ID}}" method="post" action="{{base}}/app/mark" hidden><input type="hidden" name="id" value="{{$n.ID}}"><input type="hidden" name="next" value="{{.Here}}"></form>{{end}}

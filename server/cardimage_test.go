@@ -247,12 +247,20 @@ func TestCardImageFetchOnceWhenRouted(t *testing.T) {
 	}); code != 200 {
 		t.Fatalf("route setup: %d %v", code, out)
 	}
-	image := PublishInput{Topic: "media", Image: origin.URL, ExternalID: "episode"}
+	staleAfter := "10m"
+	image := PublishInput{
+		Topic: "media", Image: origin.URL, ExternalID: "episode",
+		LiveCardInput: LiveCardInput{StaleAfter: &staleAfter},
+	}
 	if code, out := call(t, ts, "POST", "/api/v1/notifications", svc, image); code != 200 {
 		t.Fatalf("route publish: %d %v", code, out)
 	}
-	shows := attachment(t, latest(t, ts.URL, admin, "shows"))["url"].(string)
-	films := attachment(t, latest(t, ts.URL, admin, "films"))["url"].(string)
+	showCard, filmCard := latest(t, ts.URL, admin, "shows"), latest(t, ts.URL, admin, "films")
+	if showCard["stale_after"] != staleAfter || filmCard["stale_after"] != staleAfter {
+		t.Fatalf("route lost the freshness threshold: %v, %v", showCard, filmCard)
+	}
+	shows := attachment(t, showCard)["url"].(string)
+	films := attachment(t, filmCard)["url"].(string)
 	if hits.Load() != 1 || shows == films || len(files(t, s)) != 2 {
 		t.Fatalf("route fetched %d times, files %s and %s", hits.Load(), shows, films)
 	}

@@ -85,6 +85,41 @@ type Notification struct {
 	UpdatedAt   time.Time   `json:"updated_at"`
 	CheckedAt   *time.Time  `json:"checked_at,omitempty"`
 	Seq         int64       `json:"seq"`
+	CheckedAt   *time.Time  `json:"checked_at,omitempty"`
+	StaleAt     *time.Time  `json:"stale_at,omitempty"`
+	RecoveredAt *time.Time  `json:"recovered_at,omitempty"`
+}
+
+// LiveLine renders a useful fallback before the inbox script localizes it.
+func (n Notification) LiveLine() string {
+	if n.RecoveredAt != nil {
+		return "Recovered at " + n.RecoveredAt.Format("15:04 UTC") + ", after " + liveAge(n.RecoveredAt.Sub(n.CreatedAt))
+	}
+	if n.CheckedAt == nil || n.State == "dismissed" || n.State == "resolved" {
+		return ""
+	}
+	t := time.Now()
+	age := liveAge(t.Sub(*n.CheckedAt))
+	if n.StaleAt != nil && !t.Before(*n.StaleAt) {
+		return "No update for " + age
+	}
+	if age == "less than 1 min" {
+		return "Checked just now"
+	}
+	return "Checked " + age + " ago"
+}
+
+func liveAge(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "less than 1 min"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", d/time.Minute)
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d hr", d/time.Hour)
+	default:
+		return fmt.Sprintf("%d d", d/(24*time.Hour))
+	}
 }
 
 // Mark is one reader's note that they saw or actioned a notification. It
@@ -1009,7 +1044,7 @@ var ErrNotFound = errors.New("web: not found")
 
 // Views of the inbox and the states each one shows.
 var views = map[string][]string{
-	"inbox":   {"active", "acknowledged"},
+	"inbox":   {"active", "acknowledged", "recovered"},
 	"snoozed": {"snoozed"},
 	"cleared": {"dismissed", "resolved"},
 }
@@ -1693,11 +1728,11 @@ func Handler(api API, baseURL string) http.Handler {
 				Tips                          []Tip
 				Tip                           int
 			}{
-				meta: meta{Title: badge(c["active"]+c["acknowledged"]) + titles[view] + ": clrd", Path: r.URL.Path, Base: base(r), Palette: snap.Palette},
+				meta: meta{Title: badge(c["inbox"]) + titles[view] + ": clrd", Path: r.URL.Path, Base: base(r), Palette: snap.Palette},
 				View: view, Heading: titles[view], Topic: q.Topic, Q: q.Q, Here: r.URL.RequestURI(), One: card, Added: added, Snap: snap, Tips: ts, Tip: tip,
-				Inbox:   c["active"] + c["acknowledged"],
+				Inbox:   c["inbox"],
 				Snoozed: c["snoozed"],
-				Cleared: c["dismissed"] + c["resolved"],
+				Cleared: c["cleared"],
 			})
 		}
 	}
@@ -1757,8 +1792,12 @@ func Handler(api API, baseURL string) http.Handler {
 			return
 		}
 		view := "inbox"
+		state := snap.Items[0].State
+		if state == "resolved" && snap.Items[0].RecoveredAt != nil {
+			state = "recovered"
+		}
 		for v, states := range views {
-			if slices.Contains(states, snap.Items[0].State) {
+			if slices.Contains(states, state) {
 				view = v
 			}
 		}
@@ -2055,6 +2094,9 @@ func Handler(api API, baseURL string) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
+		if strings.HasPrefix(base(r), "https://") { // only over HTTPS: a plain HTTP install must stay reachable (#1088)
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if prefix != "" {
 			w = prefixed{w, prefix}
 		}

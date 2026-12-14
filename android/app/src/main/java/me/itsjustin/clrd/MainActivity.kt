@@ -153,7 +153,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -608,7 +607,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                                         toward[n.id] = dir to t
                                     }
                                     val snoozeTimes = snooze.times.map { t -> snoozeLabel(t) to { swiped(); app.act(n.id, "snooze", Snooze.body(t)) } }
-                                    Swipes.shown(names, n.state == Notif.ACTIVE, tab == Tab.Inbox).map { name ->
+                                    Swipes.shown(names, n.state == Notif.ACTIVE, tab == Tab.Inbox && !n.retainedRecovery).map { name ->
                                         when (name) {
                                             "clear" -> RevealAction(clearLabel, Icons.Filled.Check, b.clear, "reveal_clear") { swiped(); clear(n) }
                                             "snooze" -> RevealAction(snoozeLabelText, Icons.Filled.DateRange, b.snooze, "reveal_snooze", snoozeTimes) {
@@ -622,7 +621,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                                     val snoozeFor = stringResource(R.string.snooze_for, snoozeLabel(snooze.default))
                                     Card(n, topicItems(n.topic), listOfNotNull(
                                         if (n.state == Notif.ACTIVE) CardAction(ackLabel, { app.act(n.id, "ack") }) else null,
-                                        if (tab == Tab.Inbox) CardAction(snoozeFor, { app.act(n.id, "snooze", Snooze.body(snooze.default)) },
+                                        if (tab == Tab.Inbox && !n.retainedRecovery) CardAction(snoozeFor, { app.act(n.id, "snooze", Snooze.body(snooze.default)) },
                                             moved = snooze.times.map { t -> stringResource(R.string.snooze_for, snoozeLabel(t)) to { app.act(n.id, "snooze", Snooze.body(t)) } }) { SnoozeButton(app, n.id) } else null,
                                         CardAction(clearLabel, { clear(n) }, strong = true),
                                     ), copyAccount = a)
@@ -889,6 +888,7 @@ internal fun Card(
                 if (open && (topics[n.topic] ?: on)) PreviewCard(n, text) // fetched only once someone opens the card
             }
             n.file?.let { f -> Attached(f) }
+            LiveCardLine(n)
             val ctx = LocalContext.current
             // The sender's answers (Allow, Deny) show only once the whole text does: an answer approves all of it (#366).
             val answers = if (n.isFinal) emptyList() else TrayButton.replies(n)
@@ -917,16 +917,6 @@ internal fun Card(
             if (n.replyText.isNotEmpty() && open) Text(stringResource(R.string.answered_text, n.replyText), color = b.body, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
             Spacer(Modifier.height(8.dp))
             Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = 2, overflow = TextOverflow.Ellipsis) // 2: a full date is long
-            n.checkedAt?.let { checked ->
-                var clock by remember(checked) { mutableStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(checked) {
-                    while (true) {
-                        delay(30_000)
-                        clock = System.currentTimeMillis()
-                    }
-                }
-                Text(ctx.getString(R.string.card_checked, ago(ctx, checked, clock)), style = Mono, color = b.slate)
-            }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val measure = rememberTextMeasurer()
                 val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) // the widest a label draws
@@ -950,6 +940,20 @@ internal fun Card(
             }
         }
     }
+}
+
+@Composable
+private fun LiveCardLine(n: Notif) {
+    if (n.recoveredAt == null && (n.checkedAt == null || n.isFinal)) return
+    val ctx = LocalContext.current
+    var line by remember(n) { mutableStateOf(n.liveLine(ctx)) }
+    if (n.recoveredAt == null) LaunchedEffect(n) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            line = n.liveLine(ctx)
+        }
+    }
+    line?.let { Text(it, color = LocalBrand.current.slate, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp)) }
 }
 
 /** A picture attachment shows inline; any other file, or a picture that would not load, is a download button. */

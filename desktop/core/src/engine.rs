@@ -21,6 +21,10 @@ pub struct Notification {
     pub silenced: bool,
     pub click: String,
     pub seq: u64,
+    pub created_at: String,
+    pub checked_at: Option<String>,
+    pub stale_at: Option<String>,
+    pub recovered_at: Option<String>,
 }
 
 impl Notification {
@@ -28,6 +32,7 @@ impl Notification {
     /// state this version does not know hides, so nothing is stuck on screen.
     fn shows(&self) -> bool {
         matches!(self.state.as_str(), "active" | "acknowledged")
+            || (self.state == "resolved" && self.recovered_at.is_some())
     }
 
     /// Only an active row that no silence matched may make a sound.
@@ -74,7 +79,16 @@ struct Msg {
     seq: u64,
     #[serde(default)]
     epoch: String,
+    #[serde(default)]
+    check_only: bool,
     notification: Option<Notification>,
+}
+
+struct Replay {
+    notification: Notification,
+    hid: bool,
+    fresh: bool,
+    checks_only: bool,
 }
 
 pub struct Engine<S: Sink> {
@@ -92,7 +106,7 @@ pub struct Engine<S: Sink> {
     // forward but never makes one.
     // ponytail: the whole replay sits in memory; the server's retention
     // bounds it. Apply in batches if that ever gets large.
-    buffer: BTreeMap<String, (Notification, bool, bool)>,
+    buffer: BTreeMap<String, Replay>,
     buffer_seq: u64,
 }
 
@@ -149,17 +163,25 @@ impl<S: Sink> Engine<S> {
                 let seq = m.seq.max(n.seq);
                 if self.replaying {
                     self.buffer_seq = self.buffer_seq.max(seq);
-                    let (was_hid, was_fresh) = self
-                        .buffer
-                        .get(&n.id)
-                        .map_or((false, false), |b| (b.1, b.2));
-                    let fresh = if was_hid { n.may_alert() } else { was_fresh };
+                    let prior = self.buffer.get(&n.id);
                     let hid = !n.shows();
-                    self.buffer.insert(n.id.clone(), (n, hid, fresh && !hid));
+                    let fresh = !hid
+                        && prior
+                            .is_some_and(|p| p.fresh || (p.hid && !m.check_only && n.may_alert()));
+                    let checks_only = m.check_only && prior.is_none_or(|p| p.checks_only);
+                    self.buffer.insert(
+                        n.id.clone(),
+                        Replay {
+                            notification: n,
+                            hid,
+                            fresh,
+                            checks_only,
+                        },
+                    );
                 } else {
                     // Only a live repeat rings again; one missed while
                     // offline is old news.
-                    self.apply(n, m.kind == "repeat");
+                    self.apply(n, m.kind == "repeat", m.check_only);
                     self.state.seq = self.state.seq.max(seq);
                     self.save()?;
                 }
@@ -185,8 +207,8 @@ impl<S: Sink> Engine<S> {
                 if !m.epoch.is_empty() {
                     self.state.epoch = m.epoch;
                 }
-                for (_, (n, _, fresh)) in std::mem::take(&mut self.buffer) {
-                    self.apply(n, fresh);
+                for (_, event) in std::mem::take(&mut self.buffer) {
+                    self.apply(event.notification, event.fresh, event.checks_only);
                 }
                 // Events this token may not see still move the cursor, or a
                 // limited token would fall behind retention.
@@ -229,7 +251,7 @@ impl<S: Sink> Engine<S> {
 
     /// `again` is a live repeat, or a show that follows a hide in a replay:
     /// it alerts even over a card that was already showing as active.
-    fn apply(&mut self, n: Notification, again: bool) {
+    fn apply(&mut self, n: Notification, again: bool, quiet: bool) {
         let old = self.state.open.remove(&n.id);
         if !n.shows() {
             if old.is_some() {
@@ -238,7 +260,8 @@ impl<S: Sink> Engine<S> {
             return;
         }
         let was_active = old.is_some_and(|o| o.state == "active");
-        self.sink.show(&n, n.may_alert() && (!was_active || again));
+        self.sink
+            .show(&n, !quiet && n.may_alert() && (!was_active || again));
         self.state.open.insert(n.id.clone(), n);
     }
 

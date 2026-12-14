@@ -254,7 +254,7 @@ func (s *Server) applyWatch(ctx context.Context, tx *sql.Tx, tok *Token, w *Watc
 	}
 	e := Event{Type: eventType, Notification: card}
 	if eventType == EventUpdated {
-		e.Via = viaWatchCheck
+		e.CheckOnly = true
 	}
 	return []Event{e}, nil
 }
