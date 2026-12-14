@@ -2054,6 +2054,9 @@ func Handler(api API, baseURL string) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
+		if strings.HasPrefix(base(r), "https://") { // only over HTTPS: a plain HTTP install must stay reachable (#1088)
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if prefix != "" {
 			w = prefixed{w, prefix}
 		}
