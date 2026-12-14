@@ -232,7 +232,11 @@ func (s *Server) followWith(ctx context.Context, tok *Token, since int64, topics
 		if st.cut.Load() {
 			return errDropped
 		}
-		return inner(msg, seq)
+		err := inner(msg, seq)
+		if err != nil && tok.expired() {
+			return errRevoked
+		}
+		return err
 	}
 	if opened != nil {
 		if err := opened(); err != nil {
@@ -375,6 +379,9 @@ replay:
 				return errRevoked
 			}
 			if err := ping(); err != nil {
+				if tok.expired() {
+					return errRevoked
+				}
 				return err
 			}
 		case e, ok := <-sub:
@@ -474,12 +481,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, tok *Token) er
 	ctx := c.CloseRead(r.Context())
 	err = s.followWith(ctx, followsSubs(r, tok), sinceParam(r), splitList(r.URL.Query().Get("topics")), true, false, "", nil,
 		func(msg []byte, _ int64) error {
-			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			wctx, cancel := context.WithDeadline(ctx, writeDeadline(tok.ends))
 			defer cancel()
 			return c.Write(wctx, websocket.MessageText, msg)
 		},
 		func() error {
-			pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			pctx, cancel := context.WithDeadline(ctx, writeDeadline(tok.ends))
 			defer cancel()
 			return c.Ping(pctx)
 		})
@@ -493,11 +500,21 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, tok *Token) er
 // client that stops reading holds the stream open on a blocked write, past a revoke.
 var streamWriteTimeout = 10 * time.Second
 
+// writeDeadline caps a single stream write at streamWriteTimeout, or at
+// ends (an expiring token's deadline) when that comes sooner (#1040).
+func writeDeadline(ends time.Time) time.Time {
+	d := time.Now().Add(streamWriteTimeout)
+	if !ends.IsZero() && ends.Before(d) {
+		return ends
+	}
+	return d
+}
+
 // boundEnd bounds the write net/http does after the handler returns (the end of the chunked body).
 func boundEnd(rc *http.ResponseController) { rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout)) }
 
-func flushWrite(rc *http.ResponseController, w io.Writer, b []byte) error {
-	rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+func flushWrite(rc *http.ResponseController, w io.Writer, b []byte, ends time.Time) error {
+	rc.SetWriteDeadline(writeDeadline(ends))
 	defer rc.SetWriteDeadline(time.Time{})
 	if _, err := w.Write(b); err != nil {
 		return err
@@ -516,7 +533,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, tok *Token) e
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(200)
 	write := func(format string, args ...any) error {
-		return flushWrite(rc, w, fmt.Appendf(nil, format, args...))
+		return flushWrite(rc, w, fmt.Appendf(nil, format, args...), tok.ends)
 	}
 	s.followWith(r.Context(), followsSubs(r, tok), sinceParam(r), splitList(r.URL.Query().Get("topics")), true, false, "", nil,
 		func(msg []byte, seq int64) error {

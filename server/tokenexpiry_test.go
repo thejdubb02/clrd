@@ -4,8 +4,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +156,124 @@ func TestTokenExpiryInput(t *testing.T) {
 	for _, tk := range list["tokens"].([]any) {
 		if m := tk.(map[string]any); m["name"] == "dated" && m["expires_at"] != at {
 			t.Fatalf("listed: %v", m)
+		}
+	}
+}
+
+// Setup counts only unexpired admins, checking the whole parent chain so a
+// browser session row (null expires_at) under an expired admin does not keep
+// setup closed (#1040).
+func TestTokenExpirySetupIgnoresExpiredAdmin(t *testing.T) {
+	ctx := context.Background()
+	s, err := New(Options{DB: filepath.Join(t.TempDir(), "expired-admin.db"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	// Create an expiring admin token, sign a browser in under it (null
+	// expires_at on the session row), and link a browser under that too.
+	adminTok, adminRaw, err := s.CreateTokenExpiring(ctx, "temp-admin", ApproveAllowed, "1h", []string{ScopeAdmin}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, cookie := signIn(t, ts, `{"token":"`+adminRaw+`"}`, firefoxLinux, nil)
+	if cookie == nil {
+		t.Fatal("sign in with expiring admin")
+	}
+	sessTok := s.lookupToken(ctx, cookie.Value)
+	if sessTok == nil {
+		t.Fatal("lookup browser session")
+	}
+	if _, _, err := s.childToken(ctx, sessTok, sessTok.ID, "nested-phone", true); err != nil {
+		t.Fatalf("create grandchild session: %v", err)
+	}
+	// While the admin is still unexpired, setup stays closed.
+	if err := s.bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.setupCode != "" {
+		t.Fatalf("bootstrap opened with unexpired admin: %q", s.setupCode)
+	}
+
+	// Expire the root admin token. Its browser session carries scope admin
+	// with a null expires_at, so setup must walk the parent chain.
+	if _, err := s.db.Exec(`UPDATE tokens SET expires_at = ? WHERE id = ?`, ms(time.Now().Add(-time.Second)), adminTok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.setupCode == "" {
+		t.Fatal("bootstrap stayed closed when the only admin (and its session) expired")
+	}
+	res, err := http.Get(ts.URL + "/setup?code=" + s.setupCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("GET /setup with expired admin: %d, want 200", res.StatusCode)
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err = noRedirect.PostForm(ts.URL+"/setup", url.Values{"code": {s.setupCode}, "name": {"recovered"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(b), "clrd_") {
+		t.Fatalf("POST /setup recovery: %d %s", res.StatusCode, b)
+	}
+
+	// Now an unexpired admin exists, so another bootstrap stays closed.
+	if err := s.bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.setupCode != "" {
+		t.Fatalf("bootstrap reopened after recovery: %q", s.setupCode)
+	}
+}
+
+// A stream blocked in an in-flight write closes at the token's expiry instead
+// of waiting for the full streamWriteTimeout (10 s) (#1040).
+func TestTokenExpiryCutsInFlightWrite(t *testing.T) {
+	s, _, admin := newTest(t)
+	doneCh := make(chan string, 4)
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.ServeHTTP(w, r)
+		if strings.Contains(r.URL.Path, "sse") {
+			doneCh <- r.URL.Path
+		}
+	}))
+	ts.Listener = smallBufs{ts.Listener}
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	big := strings.Repeat("x", 100_000)
+	for range 20 { // 2 MB of replay, far past both socket buffers
+		if code, _ := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "t", "message": big}); code != 200 {
+			t.Fatalf("publish: %d", code)
+		}
+	}
+
+	for _, path := range []string{"/api/v1/events/sse", "/t/sse?since=all"} {
+		_, out := call(t, ts, "POST", "/api/v1/tokens", admin, map[string]any{"name": "stalled", "scopes": []string{"read"}, "expires": "1s"})
+		raw := out["token"].(string)
+		c, err := net.Dial("tcp", ts.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.(*net.TCPConn).SetReadBuffer(4096)
+		// Send the request and read nothing so the server blocks mid-write.
+		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n\r\n", path, raw)
+		select {
+		case <-doneCh:
+		case <-time.After(4 * time.Second): // well under the 10 s streamWriteTimeout
+			t.Fatalf("%s: in-flight write outlived token expiry", path)
 		}
 	}
 }

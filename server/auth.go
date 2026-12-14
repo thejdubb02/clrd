@@ -1140,10 +1140,23 @@ func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// hasAdmin reports whether at least one unexpired admin token exists.
+// Browser sessions carry admin scope with a null expires_at, so each row
+// is checked against the earliest expiry in its parent chain, as withEnds
+// does (#1040).
 func (s *Server) hasAdmin(ctx context.Context) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tokens WHERE ','||scopes||',' LIKE '%,admin,%'`).Scan(&n)
-	return n > 0, err
+	var ok bool
+	err := s.db.QueryRowContext(ctx, `WITH RECURSIVE chain(root_id, id) AS (
+	  SELECT id, id FROM tokens WHERE ','||scopes||',' LIKE '%,admin,%'
+	  UNION
+	  SELECT c.root_id, s.parent_id FROM sessions s JOIN chain c ON s.token_id = c.id
+	)
+	SELECT EXISTS(
+	  SELECT 1 FROM chain c JOIN tokens t ON t.id = c.id
+	  GROUP BY c.root_id
+	  HAVING MIN(t.expires_at) IS NULL OR MIN(t.expires_at) > ?
+	)`, ms(time.Now())).Scan(&ok)
+	return ok, err
 }
 
 // bootstrap creates a one-time setup code when no admin token exists.

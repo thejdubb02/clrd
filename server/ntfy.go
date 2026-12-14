@@ -936,7 +936,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 			ctx = c.CloseRead(ctx)
 			write = func(m ntfyMsg) error {
 				b, _ := json.Marshal(m)
-				wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				wctx, cancel := context.WithDeadline(ctx, writeDeadline(tok.ends))
 				defer cancel()
 				return c.Write(wctx, websocket.MessageText, b)
 			}
@@ -961,7 +961,7 @@ func (s *Server) ntfySubscribe(format string) func(http.ResponseWriter, *http.Re
 				default:
 					b = []byte("\n")
 				}
-				return flushWrite(rc, w, b)
+				return flushWrite(rc, w, b, tok.ends)
 			}
 		}
 		joined := strings.Join(topics, ",")
