@@ -254,8 +254,8 @@ func (readOnly) UndoSenderChange(*http.Request, string, int64) error { return Er
 func (readOnly) RenameToken(*http.Request, string, string) error     { return ErrUnauthorized }
 func (readOnly) RotateToken(*http.Request, string) (string, error)   { return "", ErrUnauthorized }
 func (readOnly) RevokeToken(*http.Request, string) error             { return ErrUnauthorized }
-func (readOnly) AddService(*http.Request, string, string) (string, string, error) {
-	return "", "", ErrUnauthorized
+func (readOnly) AddService(*http.Request, string, string, string) (string, string, *time.Time, error) {
+	return "", "", nil, ErrUnauthorized
 }
 func (readOnly) DeleteTemplate(*http.Request, string, string) error           { return ErrUnauthorized }
 func (readOnly) SetSubscriptions(*http.Request, *bool, map[string]bool) error { return ErrUnauthorized }

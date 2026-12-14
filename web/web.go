@@ -946,8 +946,10 @@ type API interface {
 	RotateToken(r *http.Request, id string) (string, error)
 	RevokeToken(r *http.Request, id string) error
 	// AddService mints a token named name that may only publish to topic,
-	// for the Add a service page (#119): its id and its secret, shown once.
-	AddService(r *http.Request, name, topic string) (id, secret string, err error)
+	// optionally expiring at expires (duration or RFC 3339 time, "" for
+	// never), for the Add a service page (#119, #1040): its id, its secret
+	// (shown once), and its expiry time (nil for never).
+	AddService(r *http.Request, name, topic, expires string) (id, secret string, expiresAt *time.Time, err error)
 }
 
 // Service is one entry on the Add a service page (#119). Kind is "" for a
@@ -1000,7 +1002,8 @@ type Added struct {
 	Service         Service
 	ID              string
 	Secret, Snippet string
-	Sender          *Sender // its sender once something arrived
+	ExpiresAt       *time.Time // non-nil when minted with an expiry (#1040)
+	Sender          *Sender    // its sender once something arrived
 }
 
 // Here is the page's own address without the secret: the live refresh and
@@ -1795,14 +1798,15 @@ func Handler(api API, baseURL string) http.Handler {
 			return
 		}
 		sv, ok := service(r.PostForm.Get("service"))
-		topic, name := strings.TrimSpace(r.PostForm.Get("topic")), strings.TrimSpace(r.PostForm.Get("name"))
+		topic, name, expires := strings.TrimSpace(r.PostForm.Get("topic")), strings.TrimSpace(r.PostForm.Get("name")), strings.TrimSpace(r.PostForm.Get("expires"))
 		if name == "" {
 			name = sv.Name
 		}
 		err := errors.New("pick a service from the list")
 		var id, secret string
+		var expiresAt *time.Time
 		if ok {
-			id, secret, err = api.AddService(r, name, topic)
+			id, secret, expiresAt, err = api.AddService(r, name, topic, expires)
 		}
 		if errors.Is(err, ErrUnauthorized) {
 			http.Redirect(w, r, "/app/senders/add", http.StatusSeeOther)
@@ -1811,7 +1815,7 @@ func Handler(api API, baseURL string) http.Handler {
 			http.Error(w, "Not added: "+err.Error()+". Go back and try again.", http.StatusBadRequest)
 			return
 		}
-		added := &Added{Service: sv, ID: id, Secret: secret, Snippet: sv.Snippet(base(r), topic, secret)}
+		added := &Added{Service: sv, ID: id, Secret: secret, Snippet: sv.Snippet(base(r), topic, secret), ExpiresAt: expiresAt}
 		addPage(w, r.WithContext(context.WithValue(r.Context(), addedKey{}, added)))
 	})
 	// One notification's own address (#814), as a GitHub issue links it: a

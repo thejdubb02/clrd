@@ -976,7 +976,7 @@
 <div class="grid max-w-2xl gap-3">
   {{if not .Snap.CanSenders}}<p class="text-body text-sm">Only an admin token for every topic can add a service.</p>
   {{else if .Added}}{{with .Added}}{{$a := .}}
-  {{with .Secret}}<div class="bg-card grid gap-2 rounded-xl border p-4" role="status"><p class="text-body text-sm/relaxed">Its token, shown this once: copy it now. It may only send, and only to the topic you picked.</p>
+  {{with .Secret}}<div class="bg-card grid gap-2 rounded-xl border p-4" role="status"><p class="text-body text-sm/relaxed">Its token, shown this once: copy it now. It may only send, and only to the topic you picked.{{with $a.ExpiresAt}} Expires <time datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time>.{{end}}</p>
     <pre tabindex="0" class="bg-muted/50 w-full border-transparent text-start whitespace-pre-wrap [overflow-wrap:anywhere]"><code data-secret>{{.}}</code></pre>
     <div class="js-only [.no-copy_&]:hidden"><button type="button" class="btn" data-variant="ghost" data-size="sm" data-secret-copy>{{template "i-copy"}}Copy</button></div></div>{{end}}
   {{with .Snippet}}<div class="bg-card grid gap-2 rounded-xl border p-4"><p class="text-body text-sm/relaxed">{{if $a.Service.Kind}}Run this to send a test, or use it in your script.{{else}}Paste this into {{$a.Service.Name}} as its webhook URL. It carries the token.{{end}}</p>
@@ -996,6 +996,9 @@
     <div class="grid gap-1.5"><label class="label" for="as-topic">Topic</label>
       <input id="as-topic" class="input" name="topic" list="as-topics" required pattern="[A-Za-z0-9_\-]{1,64}" autocomplete="off" spellcheck="false" placeholder="alerts">
       <datalist id="as-topics">{{range .Snap.Topics}}<option value="{{.Name}}"></option>{{end}}</datalist></div>
+    <div class="field"><label for="as-expires">Expires <span class="text-muted-foreground font-normal">(optional)</span></label>
+      <input id="as-expires" name="expires" type="text" autocomplete="off" spellcheck="false" placeholder="30d" aria-describedby="as-expires-hint">
+      <p id="as-expires-hint">How long the token works, like 30d or 12h, or an RFC 3339 time. Empty means never.</p></div>
     <div><button class="btn">Add</button></div>
   </form>{{end}}
 </div>

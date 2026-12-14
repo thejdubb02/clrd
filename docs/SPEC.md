@@ -776,13 +776,14 @@ scheme.
   work everywhere a `clrd_` token does.
 - **Expiry:** optional. `expires` on `POST /api/v1/tokens` (a duration like
   `30d` or `12h`, or an RFC3339 time, in the future; anything else is 400),
-  `--expires` on `clrd token create`, `expires` on the MCP `create_token`.
+  `--expires` on `clrd token create`, `expires` on the MCP `create_token`,
+  and the optional expiry field on the web Add a service page (`/app/senders/add`).
   Metadata shows `expires_at` (RFC3339, or null for never). From that moment
   the token, and every browser or phone signed in or linked from it, is 401
   everywhere, and its open WebSocket and SSE streams, ntfy-compatible ones
   included, close at once (close reason `token revoked`), without waiting
-  for a request. A pairing or link approved before expiry and claimed after
-  it is 401. A token with no
+  for a request or an in-flight write timeout. A pairing or link approved
+  before expiry and claimed after it is 401. A token with no
   expiry never expires. Expired rows stay in the list until revoked.
 - **Per-topic grants:** a token may instead carry an ordered list of grants,
   each a topic pattern (`*` matches any run of characters) and the scopes it
@@ -994,7 +995,8 @@ scheme.
   later change to the creator does not change the agent; an admin changes it
   with `PUT /api/v1/users/{id}`. The agent's own request for approve rights
   goes to a person (`request_approve`); it cannot answer its own requests.
-- Setup: with no admin token in the database the server logs
+- Setup: with no unexpired admin token in the database (checked across each
+  session's parent chain) the server logs
   `<CLRD_BASE_URL>/setup?code=<one-time code>`. Opening it shows a form; posting
   it creates an admin token, shows it once and signs the browser in.
 - **Who may approve:** every token has `approve`: `allowed`, `ask` or
@@ -1248,7 +1250,8 @@ the new secret unseen; the API and MCP allow it. The form sends `base_seq`, so s
 newer change is refused rather than undoing that change.
 `/app/senders/add` (Add a service, only for an admin with no topic limit;
 anyone else gets 403) takes a service (a built-in webhook template, curl,
-ntfy, Gotify or Pushover), a name and a topic, makes a `publish` token for
+ntfy, Gotify or Pushover), a name, a topic and an optional expiry (`expires`,
+as `POST /api/v1/tokens` takes it), makes a `publish` token for
 that one topic, and shows the secret and a ready-to-paste URL or command once,
 with a link to the service's guide. The page then waits for the token's first
 message and links its sender page once it arrives (live with JavaScript, a

@@ -534,21 +534,21 @@ func fullAdmin(tok *server.Token) bool {
 	return tok.Has(server.ScopeAdmin) && len(tok.Topics) == 0 && len(tok.Grants) == 0
 }
 
-// AddService mints the token the Add a service page shows (#119): what
-// POST /api/v1/tokens makes for {name, scopes:[publish], topics:[topic]}.
-func (a webAPI) AddService(r *http.Request, name, topic string) (string, string, error) {
+// AddService mints the token the Add a service page shows (#119, #1040): what
+// POST /api/v1/tokens makes for {name, scopes:[publish], topics:[topic], expires}.
+func (a webAPI) AddService(r *http.Request, name, topic, expires string) (string, string, *time.Time, error) {
 	tok := a.s.Authenticate(r)
 	if tok == nil {
-		return "", "", web.ErrUnauthorized
+		return "", "", nil, web.ErrUnauthorized
 	}
-	if !fullAdmin(tok) { // CreateToken checks no caller itself
-		return "", "", errors.New("only an admin token for every topic can add a service")
+	if !fullAdmin(tok) { // CreateTokenExpiring checks no caller itself
+		return "", "", nil, errors.New("only an admin token for every topic can add a service")
 	}
-	t, raw, err := a.s.CreateToken(r.Context(), name, server.ApproveDenied, []string{server.ScopePublish}, []string{topic})
+	t, raw, err := a.s.CreateTokenExpiring(r.Context(), name, server.ApproveDenied, expires, []string{server.ScopePublish}, []string{topic})
 	if err != nil {
-		return "", "", webError(err)
+		return "", "", nil, webError(err)
 	}
-	return t.ID, raw, nil
+	return t.ID, raw, t.ExpiresAt, nil
 }
 
 func (a webAPI) DeleteTemplate(r *http.Request, topic, name string) error {

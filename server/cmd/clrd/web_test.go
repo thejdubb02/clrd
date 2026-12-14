@@ -438,8 +438,8 @@ func TestAddService(t *testing.T) {
 	if _, page, _ := fetch(t, c, ts.URL+"/app/senders"); !strings.Contains(page, `href="/app/senders/add"`) {
 		t.Fatal("the Senders page does not link to Add a service")
 	}
-	if code, page, _ := fetch(t, c, ts.URL+"/app/senders/add"); code != 200 || !strings.Contains(page, `<option value="github">GitHub</option>`) {
-		t.Fatalf("add page: %d, no GitHub in the list", code)
+	if code, page, _ := fetch(t, c, ts.URL+"/app/senders/add"); code != 200 || !strings.Contains(page, `<option value="github">GitHub</option>`) || !strings.Contains(page, `name="expires"`) {
+		t.Fatalf("add page: %d, no GitHub or expires field", code)
 	}
 
 	// Anyone but a full admin mints nothing.
@@ -524,6 +524,40 @@ func TestAddService(t *testing.T) {
 	postForm(t, c, ts.URL, "/app/senders/"+mustTok(t, s, unused[1]).ID, url.Values{"revoke": {"1"}})
 	if count() != n-1 {
 		t.Error("Revoke it on the waiting page left the token")
+	}
+
+	// Optional expiry on Add a service (#1040): bad values mint nothing,
+	// valid durations or RFC 3339 timestamps set ExpiresAt and show it.
+	n = count()
+	for _, bad := range []string{"soon", "-1h", "0s", "2001-01-01T00:00:00Z"} {
+		if code, page, _ := postForm(t, c, ts.URL, "/app/senders/add", url.Values{"service": {"curl"}, "topic": {"dev"}, "expires": {bad}}); code != 400 || strings.Contains(page, "data-secret") {
+			t.Errorf("expires %q: %d, want 400", bad, code)
+		}
+	}
+	if count() != n {
+		t.Fatalf("bad expires minted tokens: %d, want %d", count(), n)
+	}
+	at := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	code, page, _ = postForm(t, c, ts.URL, "/app/senders/add", url.Values{"service": {"curl"}, "name": {"temp"}, "topic": {"dev"}, "expires": {at}})
+	expSecret := regexp.MustCompile(`<code data-secret>(clrd_[A-Za-z0-9]+)</code>`).FindStringSubmatch(page)
+	if code != 200 || expSecret == nil || !strings.Contains(page, `datetime="`+at+`"`) {
+		t.Fatalf("add with expires: %d, missing secret or expiry %s", code, at)
+	}
+	expTok := mustTok(t, s, expSecret[1])
+	if expTok.ExpiresAt == nil || expTok.ExpiresAt.UTC().Format(time.RFC3339) != at {
+		t.Fatalf("expires_at %v, want %s", expTok.ExpiresAt, at)
+	}
+	// Duration form works too; empty expires still mints a non-expiring token.
+	code, page, _ = postForm(t, c, ts.URL, "/app/senders/add", url.Values{"service": {"curl"}, "name": {"dur"}, "topic": {"dev"}, "expires": {"24h"}})
+	durSecret := regexp.MustCompile(`<code data-secret>(clrd_[A-Za-z0-9]+)</code>`).FindStringSubmatch(page)
+	if code != 200 || durSecret == nil || !strings.Contains(page, "Expires <time ") {
+		t.Fatalf("add with duration expires: %d, missing secret or expiry time", code)
+	}
+	if durTok := mustTok(t, s, durSecret[1]); durTok.ExpiresAt == nil || time.Until(*durTok.ExpiresAt) < 23*time.Hour {
+		t.Fatalf("duration expires_at %v, want ~24h ahead", durTok.ExpiresAt)
+	}
+	if tk.ExpiresAt != nil {
+		t.Fatalf("default service token expired at %v, want nil", tk.ExpiresAt)
 	}
 
 	// Gotify's key goes in a header, never the query string access logs keep.
