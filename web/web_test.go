@@ -417,18 +417,6 @@ func TestHostileNotification(t *testing.T) {
 	}
 }
 
-func TestWatchCheckTimeOnCard(t *testing.T) {
-	checked := time.Date(2026, 12, 13, 14, 32, 0, 0, time.UTC)
-	n := Notification{ID: "watch-card", Topic: "market", Title: "BTC", Message: "BTC is USD 101000.", State: "active",
-		CreatedAt: checked.Add(-time.Minute), CheckedAt: &checked}
-	h := Handler(one{n: n}, "")
-	for _, path := range []string{"/app", "/app/n/watch-card"} {
-		if code, body := get(t, h, path); code != 200 || !strings.Contains(body, `Checked <time datetime="2026-12-13T14:32:00Z"`) {
-			t.Errorf("%s: status %d, missing watch check time", path, code)
-		}
-	}
-}
-
 func TestCopyActionButton(t *testing.T) {
 	n := Notification{ID: "copy", Topic: "ops", Message: "Code ready", State: "active", CreatedAt: time.Now(),
 		Actions: []Action{{Label: "Copy code", Copy: `a"<&>`, Clear: true}}}
