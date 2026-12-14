@@ -1361,8 +1361,48 @@ func tips(b, topic string, topics []Topic) []Tip {
 }
 
 type doc struct {
-	Key, Title string
-	HTML       template.HTML
+	Key, Title, Desc string
+	HTML             template.HTML
+}
+
+var (
+	mdLink  = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	docSkip = regexp.MustCompile(`^([#|<>]|[-*+] |\d+[.)] |!\[)`) // heading, table, HTML, quote, list item, image
+)
+
+// docDesc is a doc's meta description: its opening prose as plain text,
+// about 100 to 155 characters, so each page gets its own search snippet
+// (#1087). Headings, lists, tables and code are skipped.
+func docDesc(src, title string) string {
+	var para []string
+	n, fence := 0, false
+	for _, raw := range strings.Split(src, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "```") {
+			fence = !fence
+			continue
+		}
+		// Indented lines continue a list item or are code.
+		if fence || line == "" || strings.ContainsAny(raw[:1], " \t") || docSkip.MatchString(line) {
+			if n >= 100 {
+				break
+			}
+			continue
+		}
+		para = append(para, line)
+		n += len(line)
+	}
+	d := strings.NewReplacer("`", "", "**", "", "*", "").Replace(mdLink.ReplaceAllString(strings.Join(para, " "), "$1"))
+	if len(d) < 60 {
+		d = strings.TrimSpace(title + " with clrd, the self-hosted notification server. " + d)
+	}
+	if len(d) > 155 {
+		if i := strings.LastIndexByte(d[:152], ' '); i > 0 {
+			d = d[:i]
+		}
+		d = strings.TrimRight(d, ",.;:") + "..."
+	}
+	return d
 }
 
 // docs/*.md (and subdirectories) rendered once at start, keyed by lowercase
@@ -1423,7 +1463,7 @@ func loadDocs() (map[string]doc, []doc) {
 		if line, _, _ := strings.Cut(string(src), "\n"); strings.HasPrefix(line, "# ") {
 			title = strings.TrimPrefix(line, "# ")
 		}
-		m[key] = doc{key, title, template.HTML(html)}
+		m[key] = doc{key, title, docDesc(string(src), title), template.HTML(html)}
 		return nil
 	}
 	err := fs.WalkDir(clrd.Files, "docs", func(p string, d fs.DirEntry, err error) error {
@@ -1617,7 +1657,7 @@ func Handler(api API, baseURL string) http.Handler {
 				return
 			}
 			d.HTML = template.HTML(strings.ReplaceAll(string(d.HTML), `href="/docs/`, `href="`+prefix+`/docs/`))
-			data.Doc, data.Title, data.Path = d, d.Title+": clrd docs", "/docs/"+key
+			data.Doc, data.Title, data.Desc, data.Path = d, d.Title+": clrd docs", d.Desc, "/docs/"+key
 		}
 		page(w, "docs", 200, data)
 	})

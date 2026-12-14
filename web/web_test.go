@@ -141,6 +141,45 @@ func TestLandingDemo(t *testing.T) {
 	}
 }
 
+// Every doc page has its own meta description, short enough for a search
+// snippet (#1087).
+func TestDocDescriptions(t *testing.T) {
+	h := Handler(NewFake(), "")
+	desc := regexp.MustCompile(`<meta name="description" content="([^"]*)">`)
+	seen := map[string]string{}
+	for _, p := range append([]string{""}, func() (keys []string) {
+		for _, d := range docList {
+			keys = append(keys, d.Key)
+		}
+		return
+	}()...) {
+		_, body := get(t, h, "/docs/"+p)
+		m := desc.FindStringSubmatch(body)
+		if m == nil {
+			t.Errorf("/docs/%s: no description", p)
+			continue
+		}
+		d := html.UnescapeString(m[1])
+		if len(d) < 40 || len(d) > 160 {
+			t.Errorf("/docs/%s: description is %d long: %q", p, len(d), d)
+		}
+		if other, dup := seen[d]; dup {
+			t.Errorf("/docs/%s and /docs/%s share the description %q", p, other, d)
+		}
+		seen[d] = p
+	}
+	long := strings.Repeat("word ", 40)
+	for src, want := range map[string]string{
+		"# T\n\n```\ncode\n```\n\nSee [the spec](SPEC.md) and `clrd`, a server for alerts that clear everywhere.\n\n1. step\n\nNext.": "See the spec and clrd, a server for alerts that clear everywhere. Next.",
+		"# T\n\nShort.":  "T with clrd, the self-hosted notification server. Short.",
+		"# T\n\n" + long: strings.TrimSpace(long[:150]) + "...",
+	} {
+		if got := docDesc(src, "T"); got != want {
+			t.Errorf("docDesc: %q, want %q", got, want)
+		}
+	}
+}
+
 // Every internal link on every page resolves, relative ones from the page they
 // are on, and every #fragment names an id on the target page.
 func TestLinks(t *testing.T) {
