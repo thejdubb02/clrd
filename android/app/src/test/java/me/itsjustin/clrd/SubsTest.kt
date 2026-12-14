@@ -1,5 +1,6 @@
 package me.itsjustin.clrd
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -27,8 +28,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Collections
+import java.util.concurrent.TimeUnit
 
 /** #617: topic subscriptions from the settings message, and the Topics page in Settings (SPEC 2.3). */
 @RunWith(RobolectricTestRunner::class)
@@ -51,7 +54,7 @@ class SubsTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
                 request.bare == "/api/v1/subscriptions" && request.method == "PUT" -> {
-                    puts += request.body.readUtf8(); MockResponse().setBody(list).apply { if (slow) setBodyDelay(1, java.util.concurrent.TimeUnit.SECONDS) }
+                    puts += request.body.readUtf8(); MockResponse().setBody(list).apply { if (slow) setBodyDelay(1, TimeUnit.SECONDS) }
                 }
                 request.bare == "/api/v1/subscriptions" -> MockResponse().setResponseCode(listCode).setBody(if (listCode == 200) list else """{"error":"not found"}""")
                 request.bare.startsWith("/api/v1/notifications?") -> {
@@ -66,10 +69,23 @@ class SubsTest {
         app.token = "tok"
     }
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() {
+        try {
+            // The server records a PUT before it replies. Finish saves and reloads, then run
+            // their Compose callbacks before Robolectric drops the main queue (#1069).
+            app.io.submit {}.get(10, TimeUnit.SECONDS)
+            Snapshot.sendApplyNotifications()
+            shadowOf(app.mainLooper).idle()
+        } finally {
+            server.shutdown()
+        }
+    }
 
     private fun settings(subs: String?) = app.saveSettings(JSONObject(if (subs == null) "{}" else """{"subscriptions":$subs}"""))
-    private fun show() = rule.setContent { SettingsScreen(app, null, 0) {} }
+    private fun show() {
+        rule.setContent { SettingsScreen(app, null, 0) {} }
+        rule.awaitVersionCheck(app)
+    }
     private fun search(text: String) = rule.onNodeWithTag("settings-search").performTextReplacement(text)
     private fun waitFor(tag: String) = rule.waitUntil(5000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
 
@@ -152,7 +168,7 @@ class SubsTest {
         assertTrue(lists.single(), lists.single().contains("&subscribed=all&topic=deploys"))
         val db = app.db.dao()
         assertTrue(app.io.submit<List<Notif>> { db.openNow() }.get().isEmpty()) // nothing saved, so nothing in the tray
-        assertNull(org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).getNotification("d1", 0))
+        assertNull(shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).getNotification("d1", 0))
         rule.onNodeWithTag("reader-subscribe").performClick()
         rule.waitUntil(5000) { puts.isNotEmpty() }
         assertEquals("""{"topics":{"deploys":true}}""", puts.single())

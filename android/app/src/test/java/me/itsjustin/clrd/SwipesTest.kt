@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.QueueDispatcher
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -155,7 +156,11 @@ class SwipesTest {
     }
 
     @Test fun theLabelsFollowTheGesturesInRightToLeft() { // #568: a start swipe goes right there
+        // Answer the background Settings requests instead of blocking them until shutdown.
+        server.dispatcher = QueueDispatcher().apply { setFailFast(true) }
         rule.setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { SettingsScreen(app, null, 0) {} } }
+        rule.awaitVersionCheck(app)
+        onIo {}
         rule.onNodeWithTag("settings-search").performTextReplacement("gesture")
         fun top(id: Int) = rule.onNodeWithText(app.getString(id)).fetchSemanticsNode().boundsInRoot.top
         assertTrue(top(R.string.swipe_right) < top(R.string.swipe_left)) // the start side is listed first
