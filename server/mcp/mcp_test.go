@@ -191,6 +191,8 @@ func TestTools(t *testing.T) {
 			"POST /api/v1/notifications", map[string]any{"topic": "infra", "message": "Disk 91%", "title": "build", "priority": float64(4), "external_id": "disk-build", "reopen": true}},
 		{"send", map[string]any{"topic": "infra", "message": "*raw*", "format": "text"},
 			"POST /api/v1/notifications", map[string]any{"topic": "infra", "message": "*raw*", "format": "text", "reopen": true}},
+		{"send", map[string]any{"topic": "media", "message": "Ready", "image": "https://x.test/cover"},
+			"POST /api/v1/notifications", map[string]any{"topic": "media", "message": "Ready", "image": "https://x.test/cover", "reopen": true}},
 		{"send", map[string]any{"topic": "infra", "message": "m", "icon": "https://x.test/i.png", "attachment": map[string]any{"url": "https://x.test/r.pdf", "name": "r.pdf", "size": 9}},
 			"POST /api/v1/notifications", map[string]any{"attachment": map[string]any{"name": "r.pdf", "url": "https://x.test/r.pdf"}, "icon": "https://x.test/i.png", "message": "m", "reopen": true, "topic": "infra"}},
 		{"send", map[string]any{"topic": "infra", "message": "m", "id": "build", "reopen": false,

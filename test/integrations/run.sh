@@ -44,7 +44,11 @@ for name in "${names[@]}"; do
     export WATCH_SOURCE_PORT
     watch_allow=127.0.0.1:$WATCH_SOURCE_PORT
   fi
-  CLRD_WATCH_ALLOW=$watch_allow "$BIN" >"$WORK/server.log" 2>&1 &
+  card_image_allow=
+  if [ "$name" = card-images ]; then
+    card_image_allow=127.0.0.1:$CLRD_PORT # serve the fixture from clrd's own static assets
+  fi
+  CLRD_WATCH_ALLOW=$watch_allow CLRD_IMAGE_ALLOW=$card_image_allow "$BIN" >"$WORK/server.log" 2>&1 &
   server=$!
   echo "== $name"
   # A hung tool must not hold the shared runner: 5 minutes per case.

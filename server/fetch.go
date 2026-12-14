@@ -50,7 +50,7 @@ var blockedNets = func() []netip.Prefix {
 // blockedIP reports whether a fetch may never reach ip: loopback, private,
 // link-local (cloud metadata), multicast, unspecified and special-use.
 func blockedIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
+	ip = ip.Unmap().WithZone("")
 	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
 		return true
@@ -130,14 +130,24 @@ func (f *fetcher) get(ctx context.Context, u *url.URL, max int64) ([]byte, *url.
 // getStatus also reports the final HTTP status. A zero body limit reads
 // headers only, so a status check need not download or parse a response.
 func (f *fetcher) getStatus(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, int, error) {
-	if err := checkURL(u); err != nil {
-		return nil, nil, 0, err
-	}
 	select {
 	case f.sem <- struct{}{}:
 		defer func() { <-f.sem }()
 	case <-ctx.Done():
 		return nil, nil, 0, ctx.Err()
+	}
+	return f.downloadStatus(ctx, u, max)
+}
+
+// download is the guarded GET for callers that already hold a fetch slot.
+func (f *fetcher) download(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, error) {
+	b, final, _, err := f.downloadStatus(ctx, u, max)
+	return b, final, err
+}
+
+func (f *fetcher) downloadStatus(ctx context.Context, u *url.URL, max int64) ([]byte, *url.URL, int, error) {
+	if err := checkURL(u); err != nil {
+		return nil, nil, 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()

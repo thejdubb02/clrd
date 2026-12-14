@@ -60,9 +60,10 @@ type Options struct {
 
 	NtfyImplicitUploads bool // CLRD_NTFY_IMPLICIT_UPLOADS=on, off by default
 
-	Attachments     string // CLRD_ATTACHMENTS, default "attachments" next to DB
-	AttachmentMax   int64  // CLRD_ATTACHMENT_MAX_MB, bytes, default 15 MB
-	AttachmentTotal int64  // CLRD_ATTACHMENT_TOTAL_MB, bytes, default 5000 MB
+	Attachments     string           // CLRD_ATTACHMENTS, default "attachments" next to DB
+	AttachmentMax   int64            // CLRD_ATTACHMENT_MAX_MB, bytes, default 15 MB
+	AttachmentTotal int64            // CLRD_ATTACHMENT_TOTAL_MB, bytes, default 5000 MB
+	ImageAllow      []netip.AddrPort // CLRD_IMAGE_ALLOW, exact extra image fetch destinations
 
 	RateToken int // CLRD_RATE_TOKEN, publishes a minute per token, default 60, -1 off
 	RateTopic int // CLRD_RATE_TOPIC, publishes a minute per topic, default 60, -1 off
@@ -106,6 +107,13 @@ func ConfigFromEnv() (Options, error) {
 		}
 	}
 	o.Attachments = os.Getenv("CLRD_ATTACHMENTS")
+	for _, v := range splitList(os.Getenv("CLRD_IMAGE_ALLOW")) {
+		ap, err := netip.ParseAddrPort(v)
+		if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" {
+			return o, fmt.Errorf("CLRD_IMAGE_ALLOW: %q must be an IP address and port, like 192.168.1.10:8096", v)
+		}
+		o.ImageAllow = append(o.ImageAllow, netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()))
+	}
 	o.NtfyTemplateDir = os.Getenv("CLRD_NTFY_TEMPLATE_DIR")
 	if v := os.Getenv("CLRD_NTFY_IMPLICIT_UPLOADS"); v == "on" {
 		o.NtfyImplicitUploads = true
@@ -329,6 +337,7 @@ type Server struct {
 	devicesChanged  signal // fires when a stream connects, catches up or ends (#300)
 	fetch           *fetcher
 	watchFetch      *fetcher
+	imageFetch      *fetcher
 
 	mux    *http.ServeMux
 	prefix string   // the path of CLRD_BASE_URL, "" at the root: every route is served under it
@@ -458,6 +467,7 @@ func New(opt Options) (*Server, error) {
 	s.pruned.Store(pruned)
 	s.fetch = newFetcher(filepath.Join(filepath.Dir(opt.DB), "cache"))
 	s.watchFetch = newWatchFetcher(opt.WatchAllow)
+	s.imageFetch = newImageFetcher(opt.ImageAllow)
 	if opt.LockHookAllow { // set before any read, so the saved list is never loaded
 		s.hookAllow.Store(&hookAllow{Networks: []string{}, Ports: []int{}, Locked: true})
 	}
@@ -516,6 +526,7 @@ func (s *Server) saveEpoch(context.Context) error {
 // Close saves the epoch file, then closes the database.
 func (s *Server) Close() error {
 	s.watchFetch.client.CloseIdleConnections()
+	s.imageFetch.client.CloseIdleConnections()
 	s.saveEpoch(context.Background())
 	return s.db.Close()
 }
@@ -534,11 +545,15 @@ func (s *Server) DBPath() string { return s.opt.DB }
 // Nothing in Options is a secret.
 func (s *Server) effectiveEnv() map[string]string {
 	o, base, proxies := s.opt, "", make([]string, len(s.opt.TrustedProxies))
+	imageAllow := make([]string, len(o.ImageAllow))
 	if u, err := url.Parse(o.BaseURL); s.baseSet && err == nil {
 		base = u.Redacted() // a password in it stays hidden
 	}
 	for i, p := range o.TrustedProxies {
 		proxies[i] = p.String()
+	}
+	for i, ap := range o.ImageAllow {
+		imageAllow[i] = ap.String()
 	}
 	public, hookAllow, metrics, implicitUploads := "on", "on", "off", "off"
 	if o.HidePublicPages {
@@ -558,7 +573,8 @@ func (s *Server) effectiveEnv() map[string]string {
 		"CLRD_LISTEN": o.Listen, "CLRD_DB": o.DB, "CLRD_BASE_URL": base, "CLRD_RETENTION": o.Retention.String(),
 		"CLRD_ATTACHMENTS": o.Attachments, "CLRD_ATTACHMENT_MAX_MB": strconv.FormatInt(o.AttachmentMax>>20, 10),
 		"CLRD_ATTACHMENT_TOTAL_MB": strconv.FormatInt(o.AttachmentTotal>>20, 10), "CLRD_PUBLIC_PAGES": public,
-		"CLRD_RATE_TOKEN": rate(o.RateToken), "CLRD_RATE_TOPIC": rate(o.RateTopic), "CLRD_TRUSTED_PROXIES": strings.Join(proxies, ","),
+		"CLRD_IMAGE_ALLOW": strings.Join(imageAllow, ","),
+		"CLRD_RATE_TOKEN":  rate(o.RateToken), "CLRD_RATE_TOPIC": rate(o.RateTopic), "CLRD_TRUSTED_PROXIES": strings.Join(proxies, ","),
 		"CLRD_PROXY_AUTH_HEADER": o.ProxyAuthHeader, "CLRD_CONFIG": o.Config, "CLRD_HOOK_ALLOW": hookAllow, "CLRD_METRICS": metrics,
 		"CLRD_NTFY_TEMPLATE_DIR":     o.NtfyTemplateDir,
 		"CLRD_NTFY_IMPLICIT_UPLOADS": implicitUploads, "CLRD_NTFY_CACHE_TOPICS": strings.Join(o.NtfyCacheTopics, ","),

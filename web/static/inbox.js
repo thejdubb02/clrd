@@ -1285,7 +1285,7 @@
       if (i > 0) headers[line.slice(0, i).trim()] = line.slice(i + 1).trim();
     }
     const template = {};
-    for (const k of ['each', 'title', 'message', 'priority', 'tags', 'click', 'id', 'resolve']) if (v(k).trim()) template[k] = v(k);
+    for (const k of ['each', 'title', 'message', 'priority', 'tags', 'click', 'image', 'id', 'resolve']) if (v(k).trim()) template[k] = v(k);
     status.textContent = 'Running...';
     const run = box.dataset.run = String(+(box.dataset.run || 0) + 1); // only the latest click shows
     const r = await fetch(`/api/v1/topics/${encodeURIComponent(topic)}/templates/${encodeURIComponent(name)}/preview`,
@@ -1303,7 +1303,7 @@
       meta.className = 'meta [overflow-wrap:anywhere]';
       h.textContent = n.title || '(no title)';
       m.textContent = n.message || '';
-      meta.textContent = [n.status === 'resolved' ? 'Resolves' : `Priority ${n.priority || 3}`, n.external_id && `ID ${n.external_id}`, n.tags?.length && `Tags ${n.tags.join(', ')}`, n.click].filter(Boolean).join('. ');
+      meta.textContent = [n.status === 'resolved' ? 'Resolves' : `Priority ${n.priority || 3}`, n.external_id && `ID ${n.external_id}`, n.tags?.length && `Tags ${n.tags.join(', ')}`, n.click, n.image && `Card image: ${n.image}`].filter(Boolean).join('. ');
       card.append(h, m, meta);
       out.append(card);
     }

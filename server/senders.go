@@ -412,6 +412,13 @@ func (s *Server) Publish(ctx context.Context, tok *Token, in PublishInput) (*Not
 	if err := tok.need(ScopePublish, in.Topic); err != nil {
 		return nil, err
 	}
+	if in.Image != "" {
+		u, err := cardImageURL(in.Image)
+		if err != nil {
+			return nil, err
+		}
+		in.imageSource = &cardImageSource{url: u}
+	}
 	top, err := topIn(ctx, s.db, tok.ID)
 	if err != nil {
 		return nil, err

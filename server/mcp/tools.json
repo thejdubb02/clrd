@@ -1,6 +1,6 @@
 [
  {
-  "description": "Send a notification to a topic. Reusing an id while the previous one is still open updates it instead of making a new one.",
+  "description": "Send a notification to a topic. Reusing an id while the previous one is still open updates it instead of making a new one. For a card picture, send {\"topic\":\"media\",\"message\":\"Ready to watch\",\"image\":\"https://raw.githubusercontent.com/thejdubb02/clrd/main/assets/og.png\"}.",
   "inputSchema": {
    "properties": {
     "actions": {
@@ -96,6 +96,12 @@
     "icon": {
      "description": "Optional http(s) image URL shown with the notification; the topic's icon when omitted",
      "type": "string"
+    },
+    "image": {
+     "description": "Optional card picture URL, empty by default. Use an absolute http(s) URL without credentials, up to 2048 bytes. clrd fetches PNG, JPEG or GIF (first frame), up to 5 MiB, 8,388,608 pixels and 8192 pixels per side, fits it within 1024 by 1024, and returns it in attachment. Public hosts on ports 80 and 443 by default. The message still sends if the image cannot be fetched or stored. Use attachment.url for an ordinary link.",
+     "type": "string",
+     "maxLength": 2048,
+     "default": ""
     },
     "id": {
      "description": "Optional stable key (external_id), e.g. disk-build. Use it later with resolve(topic, external_id).",
@@ -852,6 +858,11 @@
     "id": {
      "description": "Renders to an external id, so the same id updates one notification",
      "type": "string"
+    },
+    "image": {
+     "description": "Optional Go template for the card picture URL, e.g. {{get . \"poster\"}}. Output must be empty or an absolute http(s) URL without credentials, up to 2048 bytes. Publish uses the send.image rules. Preview returns the URL without fetching it.",
+     "type": "string",
+     "maxLength": 16384
     },
     "message": {
      "description": "Message template",

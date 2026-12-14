@@ -202,6 +202,7 @@ dismisses, acks, resolves, snoozes or replies. Setup for each, and which ones re
 - [Install the web inbox](docs/web-app.md)
 - [docs/self-host.md](docs/self-host.md): run it, put HTTPS in front, tokens, backups
 - [docs/integrations/mcp.md](docs/integrations/mcp.md): MCP tools for agents, and phone approval of agent prompts
+- [docs/card-images.md](docs/card-images.md): add cover art and posters from an image URL
 - [docs/formatting.md](docs/formatting.md): Markdown, emoji, display settings and the format check
 - [docs/repeat.md](docs/repeat.md): alerts that ring again until someone acts, 10 more times by default
 - [docs/watches.md](docs/watches.md): poll prices and health endpoints from clrd
