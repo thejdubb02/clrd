@@ -15,7 +15,7 @@ const POLL: Duration = Duration::from_secs(2);
 
 struct Pending {
     link: Arc<Link>,
-    base: String,
+    target: link::Target,
     asked: Option<Instant>,
     polling: bool,
 }
@@ -190,10 +190,15 @@ impl Device {
                 "This computer is already linked. Unlink it first.".into()
             ));
         }
-        if self.inner.lock().unwrap().pending.is_some() {
-            return Ok(true); // keep the existing claim and its check number
+        let target = link::parse(text);
+        if let Some(pending) = &self.inner.lock().unwrap().pending {
+            return if target.as_ref() == Some(&pending.target) {
+                Ok(true)
+            } else {
+                Err("A link is already waiting. Cancel it first.".into())
+            };
         }
-        let Some(target) = link::parse(text) else {
+        let Some(target) = target else {
             return done(Err(
                 "That is not a clrd device link. Copy the link from Settings, Devices, Add a device."
                     .into(),
@@ -213,7 +218,7 @@ impl Device {
         };
         self.inner.lock().unwrap().pending = Some(Pending {
             link: Arc::new(link),
-            base: target.base,
+            target,
             asked: None,
             polling: false,
         });
@@ -247,7 +252,7 @@ impl Device {
             }
             p.polling = true;
             p.asked = Some(Instant::now());
-            (Arc::clone(&p.link), p.base.clone())
+            (Arc::clone(&p.link), p.target.base.clone())
         };
         let outcome = link.claim();
         let mut i = self.inner.lock().unwrap();
@@ -280,7 +285,7 @@ impl Device {
             }
         };
         let linked = Linked {
-            base: i.pending.take()?.base,
+            base: i.pending.take()?.target.base,
             token,
             session: String::new(),
         };
@@ -413,7 +418,7 @@ mod concurrency_tests {
         let device = Arc::new(Device::new(Err("test keychain disabled".into()), "test"));
         device.inner.lock().unwrap().pending = Some(Pending {
             link: link.into(),
-            base: parsed.base,
+            target: parsed,
             asked: None,
             polling: false,
         });
@@ -436,7 +441,18 @@ mod concurrency_tests {
         arrived.recv_timeout(Duration::from_secs(10)).unwrap();
         let (tx, seen) = mpsc::channel();
         let read = std::thread::spawn(move || {
-            tx.send((device.view(), device.start(&target, true, "")))
+            let same = device.start(&target, true, "");
+            let other_code = device.start(
+                &target.replace("ABCDEFGHIJKLMNOPQRSTUV", "second"),
+                true,
+                "",
+            );
+            let other_server = device.start(
+                "https://other.example/link?c=ABCDEFGHIJKLMNOPQRSTUV",
+                true,
+                "",
+            );
+            tx.send((device.view(), same, other_code, other_server))
                 .unwrap();
         });
         let observed = seen.recv_timeout(Duration::from_secs(2));
@@ -444,8 +460,15 @@ mod concurrency_tests {
         peer.join().unwrap();
         assert!(poll.join().unwrap().is_none());
         read.join().unwrap();
-        let (view, second) = observed.expect("reading the pending claim must not wait for HTTP");
+        let (view, second, other_code, other_server) =
+            observed.expect("reading the pending claim must not wait for HTTP");
         assert_eq!(view.check, check);
         assert_eq!(second, Ok(true), "a second start keeps the existing claim");
+        for result in [other_code, other_server] {
+            assert_eq!(
+                result,
+                Err("A link is already waiting. Cancel it first.".into())
+            );
+        }
     }
 }

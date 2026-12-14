@@ -291,11 +291,11 @@ class MainActivity : ComponentActivity() {
                 app.io.execute {
                     app.saveTo(link.server, got.token)
                     SyncService.start(this, restart = true)
-                    pair.value = PairUi.Note(getString(R.string.link_done))
+                    runOnUiThread { pair.finishLink(waiting, getString(R.string.link_done)) }
                 }
             } else {
                 // A failed last attempt says why; otherwise it was refused, denied or ran out of time.
-                pair.value = PairUi.Note(error?.let { pairError(it) } ?: getString(R.string.link_expired))
+                runOnUiThread { pair.finishLink(waiting, error?.let { pairError(it) } ?: getString(R.string.link_expired)) }
             }
         }
     }
@@ -342,6 +342,11 @@ class MainActivity : ComponentActivity() {
         const val LINK_TTL_NS = 125_000_000_000L // 2 minutes, plus a poll or two after an approval near expiry (#184)
         const val LINK_POLL_MS = 1_500L
     }
+}
+
+/** Called on the UI thread, where the dialog can also be dismissed or replaced. */
+internal fun androidx.compose.runtime.MutableState<PairUi?>.finishLink(waiting: PairUi.Waiting, message: String) {
+    if (value === waiting) value = PairUi.Note(message)
 }
 
 /** Sends the approve; a picked row gone meanwhile asks again with the list read afresh, as the code still works (#1012). */
@@ -1579,9 +1584,13 @@ private fun DeviceSettings(app: App, resumes: Int) {
             if (d.optBoolean("can_unlink")) TextButton(onClick = { unlink = d }) { Text(stringResource(R.string.device_unlink), color = b.signal) }
         }
     }
-    val hold = androidx.lifecycle.ViewModelProvider(ctx as ComponentActivity)[AgentHold::class.java]
+    val activity = ctx as ComponentActivity
+    val hold = androidx.lifecycle.ViewModelProvider(activity)[AgentHold::class.java]
+    androidx.compose.runtime.DisposableEffect(hold) {
+        onDispose { if (!activity.isChangingConfigurations) hold.close() }
+    }
     TextButton(onClick = { hold.open.value = true }) { Text(stringResource(R.string.agent_add), color = b.ink) }
-    if (hold.open.value) AgentInvite(app, hold) { hold.open.value = false; hold.made.value = null; reload++ }
+    if (hold.open.value) AgentInvite(app, hold) { hold.close(); reload++ }
     error?.let { Text(it, color = b.signal, fontSize = 13.sp) }
     if (log.isNotEmpty()) TextButton(onClick = { showLog = !showLog }) {
         Text(stringResource(if (showLog) R.string.device_log_hide else R.string.device_log_show), color = b.ink)
@@ -1923,6 +1932,30 @@ internal fun agentInviteBody(name: String, topics: String, minutes: Int): org.js
 class AgentHold : androidx.lifecycle.ViewModel() {
     val open = mutableStateOf(false)
     val made = mutableStateOf<org.json.JSONObject?>(null)
+    val sending = mutableStateOf(false)
+    val error = mutableStateOf<String?>(null)
+    private var generation = 0
+
+    fun begin(): Int {
+        sending.value = true
+        error.value = null
+        return generation
+    }
+
+    fun finish(request: Int, invite: org.json.JSONObject?, message: String?) {
+        if (request != generation) return
+        made.value = invite
+        error.value = message
+        sending.value = false
+    }
+
+    fun close() {
+        generation++
+        sending.value = false
+        open.value = false
+        made.value = null
+        error.value = null
+    }
 }
 
 @Composable
@@ -1932,9 +1965,9 @@ private fun AgentInvite(app: App, hold: AgentHold, close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var topics by remember { mutableStateOf("") }
     var minutes by remember { mutableStateOf(15) }
-    var sending by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf<String?>(null) }
-    var made by hold.made
+    val sending by hold.sending
+    val err by hold.error
+    val made by hold.made
     val body = agentInviteBody(name, topics, minutes)
     val done = made
     AlertDialog(
@@ -1976,14 +2009,14 @@ private fun AgentInvite(app: App, hold: AgentHold, close: () -> Unit) {
         confirmButton = {
             if (done != null) TextButton(onClick = close) { Text(stringResource(R.string.agent_done)) }
             else TextButton(enabled = body != null && !sending, onClick = {
-                sending = true
-                err = null
+                val request = hold.begin()
                 val api = app.api()
                 app.io.execute {
-                    runCatching { org.json.JSONObject(api.post("/api/v1/agents/invite", body.toString())) }
-                        .onSuccess { made = it }
-                        .onFailure { err = ctx.getString(R.string.agent_failed, it.message) }
-                    sending = false
+                    val result = runCatching { org.json.JSONObject(api.post("/api/v1/agents/invite", body.toString())) }
+                    android.os.Handler(app.mainLooper).post {
+                        val message = result.exceptionOrNull()?.let { ctx.getString(R.string.agent_failed, it.message) }
+                        hold.finish(request, result.getOrNull(), message)
+                    }
                 }
             }) { Text(stringResource(R.string.agent_make)) }
         },

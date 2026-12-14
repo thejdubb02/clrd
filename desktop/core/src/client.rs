@@ -543,7 +543,20 @@ mod tests {
 
     #[test]
     fn streams_from_an_ipv6_literal() {
-        let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+        check_ipv6_stream(std::net::TcpListener::bind("[::1]:0"));
+    }
+
+    #[test]
+    fn ipv6_stream_test_skips_an_unavailable_loopback() {
+        check_ipv6_stream(Err(std::io::ErrorKind::AddrNotAvailable.into()));
+    }
+
+    fn check_ipv6_stream(bound: std::io::Result<std::net::TcpListener>) {
+        let listener = match bound {
+            Ok(listener) => listener,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => return,
+            Err(e) => panic!("binding IPv6 loopback: {e}"),
+        };
         let base = format!("http://{}", listener.local_addr().unwrap());
         let peer = std::thread::spawn(move || {
             let (conn, _) = listener.accept().unwrap();

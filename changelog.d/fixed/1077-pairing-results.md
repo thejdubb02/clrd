@@ -1,0 +1,1 @@
+- Starting a different desktop link now returns an error while a link is waiting. On Android, late replies no longer replace a newer pairing dialog or restore a closed agent invite.
