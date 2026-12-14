@@ -30,6 +30,7 @@ desktop 4505000
 # Measured 2026-11-23: desktop-deb 1,439,836 (the Linux .deb, xz, #625).
 desktop-deb 1468000
 # Measured 2026-11-23: desktop-windows 3,096,064 (Windows x86_64 release exe, the web view is the system's WebView2, #719).
-desktop-windows 3158000
+# Measured 2026-12-14 (#1081) in CI: desktop-windows 3,177,472 with live cards in the Windows toasts and the hand-written time parser (main is 3,144,704). Raised to that plus about 17,500 of room.
+desktop-windows 3195000
 # Measured 2026-11-23: desktop-windows-setup 1,374,021 (the Windows installer, NSIS, lzma, #719).
 desktop-windows-setup 1401000

@@ -946,13 +946,11 @@ internal fun Card(
 private fun LiveCardLine(n: Notif) {
     if (n.recoveredAt == null && (n.checkedAt == null || n.isFinal)) return
     val ctx = LocalContext.current
-    val line by androidx.compose.runtime.produceState(n.liveLine(ctx), n, ctx) {
-        value = n.liveLine(ctx)
-        if (n.recoveredAt == null) {
-            while (true) {
-                kotlinx.coroutines.delay(30_000)
-                value = n.liveLine(ctx)
-            }
+    var line by remember(n) { mutableStateOf(n.liveLine(ctx)) }
+    if (n.recoveredAt == null) LaunchedEffect(n) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            line = n.liveLine(ctx)
         }
     }
     line?.let { Text(it, color = LocalBrand.current.slate, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp)) }
