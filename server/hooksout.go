@@ -41,15 +41,18 @@ const (
 
 // OutHook is one outgoing webhook on a topic.
 type OutHook struct {
-	Name         string     `json:"name"`
-	URL          string     `json:"url"`
-	Events       []string   `json:"events"`
-	Secret       string     `json:"secret,omitempty"` // write only
-	HasSecret    bool       `json:"has_secret"`
-	Enabled      bool       `json:"enabled"`
-	FailingSince *time.Time `json:"failing_since"`
-	Body         string     `json:"body"` // a template for the POST body; "" sends the event (#239)
-	Kind         string     `json:"kind"` // "" POSTs events; "discord", "slack" and "github" post, then follow up (#166, #168)
+	Name         string            `json:"name"`
+	URL          string            `json:"url"`
+	Method       string            `json:"method,omitempty"` // HTTP method for plain hooks; "" is POST (#1096)
+	Events       []string          `json:"events"`
+	Secret       string            `json:"secret,omitempty"`  // write only
+	HasSecret    bool              `json:"has_secret"`
+	Headers      map[string]string `json:"headers,omitempty"` // write only (#1096)
+	HasHeaders   bool              `json:"has_headers"`
+	Enabled      bool              `json:"enabled"`
+	FailingSince *time.Time        `json:"failing_since"`
+	Body         string            `json:"body"` // a template for the POST body; "" sends the event (#239)
+	Kind         string            `json:"kind"` // "" POSTs events; "discord", "slack" and "github" post, then follow up (#166, #168)
 	// A github hook's address and key for GitHub's signed issue events: a
 	// close on GitHub resolves the notification (#849). Read only.
 	InboundURL    string `json:"inbound_url,omitempty"`
@@ -217,33 +220,50 @@ type hookJob struct {
 	id                 int64
 	topic, name, event string
 	url, secret, body  string
+	method, headers    string
 	kind               string
 	tmpl               string // the hook's body template, rendered at each try
 	attempts           int
 	rev                int64 // the hook's rev when claimed; a new URL or kind changes it (#878)
 }
 
-// parseHookBody compiles a hook's body template with the incoming
-// templates' functions and limits, plus json, which quotes a value so a title
-// with a quote or a newline still makes valid JSON.
-func parseHookBody(src string) (*template.Template, error) {
-	if len(src) > webhookFieldMax {
-		return nil, errf(400, "bad_request", "template body: over 16 KB")
+func parseHookTemplate(name, src string, maxLen int) (*template.Template, error) {
+	if len(src) > maxLen {
+		return nil, errf(400, "bad_request", "template %s: over %d bytes", name, maxLen)
 	}
-	t, err := template.New("body").Funcs(webhookFuncs(nil)).Funcs(template.FuncMap{"json": func(v any) (string, error) {
-		b, _ := json.Marshal(v) // capped: json of json grows each time
-		return capResult(string(b))
-	}}).Option("missingkey=zero").Parse(src)
+	t, err := template.New(name).Funcs(webhookFuncs(nil)).Option("missingkey=zero").Parse(src)
 	if err != nil {
-		return nil, errf(400, "bad_request", "template body: %v", err)
+		return nil, errf(400, "bad_request", "template %s: %v", name, err)
 	}
 	if len(t.Templates()) > 1 {
 		return nil, errf(400, "bad_request", "template: define and block are not allowed")
 	}
 	if err := plain(t.Root); err != nil {
-		return nil, errf(400, "bad_request", "template body: %v", err)
+		return nil, errf(400, "bad_request", "template %s: %v", name, err)
 	}
 	return t, nil
+}
+
+// parseHookBody compiles a hook's body template with the incoming
+// templates' functions and limits, plus json, which quotes a value so a title
+// with a quote or a newline still makes valid JSON.
+func parseHookBody(src string) (*template.Template, error) {
+	return parseHookTemplate("body", src, webhookFieldMax)
+}
+
+// parseHookURL compiles a hook's URL template with the same functions and limits.
+func parseHookURL(src string) (*template.Template, error) {
+	return parseHookTemplate("url", src, 2048)
+}
+
+func decodeHookEvent(event string) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(event))
+	dec.UseNumber() // a seq of 1000000 prints as 1000000, not 1e+06
+	var data any
+	if err := dec.Decode(&data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // renderHookBody renders src against one sync stream event and checks the
@@ -253,10 +273,8 @@ func renderHookBody(src, event string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dec := json.NewDecoder(strings.NewReader(event))
-	dec.UseNumber() // a seq of 1000000 prints as 1000000, not 1e+06
-	var data any
-	if err := dec.Decode(&data); err != nil {
+	data, err := decodeHookEvent(event)
+	if err != nil {
 		return "", err
 	}
 	out, err := render(t, "body", data)
@@ -265,6 +283,30 @@ func renderHookBody(src, event string) (string, error) {
 	}
 	if !json.Valid([]byte(out)) {
 		return "", errf(400, "bad_request", "template body: output is not valid JSON")
+	}
+	return out, nil
+}
+
+// renderHookURL renders a plain hook's URL template (or validates a static URL)
+// against one sync stream event.
+func renderHookURL(src, event string) (string, error) {
+	out := src
+	if strings.Contains(src, "{{") {
+		t, err := parseHookURL(src)
+		if err != nil {
+			return "", err
+		}
+		data, err := decodeHookEvent(event)
+		if err != nil {
+			return "", err
+		}
+		if out, err = render(t, "url", data); err != nil {
+			return "", err
+		}
+	}
+	u, err := url.Parse(out)
+	if err != nil || len(out) == 0 || len(out) > 2048 || checkURL(u) != nil {
+		return "", errf(400, "bad_request", "template url: rendered url must be an http(s) URL of at most 2048 characters")
 	}
 	return out, nil
 }
@@ -278,7 +320,7 @@ func (s *Server) deliverHooks(ctx context.Context) error {
 	}
 	// ponytail: a discord hook sends one delivery per tick, oldest first, so an
 	// edit never passes the post it edits; a burst of 100 takes about 200 s.
-	rows, err := s.db.QueryContext(ctx, `SELECT d.id, d.topic, d.name, d.event, h.url, h.secret, d.body, h.body, h.kind, d.attempts, h.rev
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id, d.topic, d.name, d.event, h.url, h.secret, d.body, h.body, h.kind, h.method, h.headers, d.attempts, h.rev
 		FROM hook_deliveries d JOIN hooks_out h ON h.topic = d.topic AND h.name = d.name
 		WHERE d.status = 'pending' AND d.next_at <= ? AND h.enabled = 1 AND (h.kind != 'github' OR NOT ?)
 		AND (h.kind = '' OR NOT EXISTS (SELECT 1 FROM hook_deliveries p
@@ -289,7 +331,7 @@ func (s *Server) deliverHooks(ctx context.Context) error {
 	var jobs []hookJob
 	for rows.Next() {
 		var j hookJob
-		if err := rows.Scan(&j.id, &j.topic, &j.name, &j.event, &j.url, &j.secret, &j.body, &j.tmpl, &j.kind, &j.attempts, &j.rev); err != nil {
+		if err := rows.Scan(&j.id, &j.topic, &j.name, &j.event, &j.url, &j.secret, &j.body, &j.tmpl, &j.kind, &j.method, &j.headers, &j.attempts, &j.rev); err != nil {
 			rows.Close()
 			return err
 		}
@@ -355,25 +397,49 @@ func (s *Server) sendHook(ctx context.Context, j hookJob) (int, error) {
 	if j.event == "posted" || j.event == "updated" {
 		return 204, nil // queued under another kind: a plain hook gets state changes only
 	}
-	if j.tmpl != "" {
-		body, err := renderHookBody(j.tmpl, j.body)
-		if err != nil {
-			return 0, err
-		}
-		j.body = body // what is signed is what is sent
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", j.url, strings.NewReader(j.body))
+	targetURL, err := renderHookURL(j.url, j.body)
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	method := j.method
+	if method == "" {
+		method = "POST"
+	}
+	var bodyReader io.Reader
+	sendBody := ""
+	if method != "GET" && method != "HEAD" {
+		sendBody = j.body
+		if j.tmpl != "" {
+			body, err := renderHookBody(j.tmpl, j.body)
+			if err != nil {
+				return 0, err
+			}
+			sendBody = body // what is signed is what is sent
+		}
+		bodyReader = strings.NewReader(sendBody)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+	if err != nil {
+		return 0, err
+	}
+	if bodyReader != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("User-Agent", "clrd")
 	req.Header.Set("X-Clrd-Event", j.event)
 	req.Header.Set("X-Clrd-Delivery", strconv.FormatInt(j.id, 10))
 	if j.secret != "" {
 		mac := hmac.New(sha256.New, []byte(j.secret))
-		mac.Write([]byte(j.body))
+		mac.Write([]byte(sendBody))
 		req.Header.Set("X-Clrd-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	if j.headers != "" {
+		var hdrs map[string]string
+		if err := json.Unmarshal([]byte(j.headers), &hdrs); err == nil {
+			for k, v := range hdrs {
+				req.Header.Set(k, v)
+			}
+		}
 	}
 	code, _, err := s.hookDo(ctx, req, 0)
 	return code, err
@@ -837,19 +903,35 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	// nor one that moved to another URL or kind during the send (#878).
 	const mine = ` AND rev = ? AND EXISTS (SELECT 1 FROM hook_deliveries WHERE id = ?)`
 	if sendErr == nil && code >= 200 && code < 300 {
-		if _, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = 'ok', attempts = attempts + 1, code = ?, error = '', updated_at = ? WHERE id = ?`,
-			code, ms(t), j.id); err != nil {
+		res, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = 'ok', attempts = attempts + 1, code = ?, error = '', updated_at = ? WHERE id = ?`,
+			code, ms(t), j.id)
+		if err != nil {
 			return err
 		}
 		// Only while on: a hook another send just turned off keeps its streak.
-		_, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET failing_since = NULL WHERE topic = ? AND name = ? AND enabled = 1`+mine, j.topic, j.name, j.rev, j.id)
-		return err
+		if _, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET failing_since = NULL WHERE topic = ? AND name = ? AND enabled = 1`+mine, j.topic, j.name, j.rev, j.id); err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return s.markActionHook(ctx, j, true, "")
+		}
+		return nil
 	}
 	msg := "HTTP " + strconv.Itoa(code)
 	if sendErr != nil {
 		msg = sendErr.Error()
 		if j.kind == "slack" && j.secret != "" {
 			msg = strings.ReplaceAll(msg, j.secret, "[hidden]")
+		}
+		if j.headers != "" {
+			var hdrs map[string]string
+			if json.Unmarshal([]byte(j.headers), &hdrs) == nil {
+				for _, v := range hdrs {
+					if v != "" {
+						msg = strings.ReplaceAll(msg, v, "[hidden]")
+					}
+				}
+			}
 		}
 		if len(msg) > 300 {
 			msg = msg[:300]
@@ -862,13 +944,19 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	if j.attempts+1 >= hookTries {
 		status = "failed"
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = ?, attempts = attempts + 1, next_at = ?, code = ?, error = ?, updated_at = ? WHERE id = ?`,
-		status, ms(next), code, msg, ms(t), j.id); err != nil {
+	dres, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = ?, attempts = attempts + 1, next_at = ?, code = ?, error = ?, updated_at = ? WHERE id = ?`,
+		status, ms(next), code, msg, ms(t), j.id)
+	if err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET failing_since = COALESCE(failing_since, ?) WHERE topic = ? AND name = ?`+mine,
 		ms(t), j.topic, j.name, j.rev, j.id); err != nil {
 		return err
+	}
+	if n, _ := dres.RowsAffected(); n > 0 {
+		if err := s.markActionHook(ctx, j, false, msg); err != nil {
+			return err
+		}
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET enabled = 0 WHERE topic = ? AND name = ? AND enabled = 1 AND failing_since <= ?`+mine,
 		j.topic, j.name, ms(t.Add(-hookDisableAfter)), j.rev, j.id)
@@ -876,8 +964,9 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
+		rawURL, _, _ := strings.Cut(j.url, "{{")
 		host := j.url
-		if u, err := url.Parse(j.url); err == nil {
+		if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
 			host = u.Host
 		}
 		_, err = s.Publish(ctx, serverToken, PublishInput{Topic: j.topic, hookNotice: j.name, Priority: 4,
@@ -895,6 +984,28 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 		}
 	}
 	return err
+}
+
+// markActionHook marks the notification card with an outgoing action hook's
+// outcome: actioned on 2xx, failed with the error on failure (#1096).
+func (s *Server) markActionHook(ctx context.Context, j hookJob, ok bool, errMsg string) error {
+	if j.kind != "" || j.event != "action" {
+		return nil
+	}
+	var ev struct {
+		Notification struct {
+			ID    string `json:"id"`
+			Reply string `json:"reply"`
+		} `json:"notification"`
+	}
+	if err := json.Unmarshal([]byte(j.body), &ev); err != nil || ev.Notification.ID == "" {
+		return nil
+	}
+	kind, note := MarkFailed, errMsg
+	if ok {
+		kind, note = MarkActioned, ev.Notification.Reply
+	}
+	return s.setSystemMark(ctx, ev.Notification.ID, "hook:"+j.name, j.name, kind, note)
 }
 
 const hookOffTitle = "Webhook turned off"
@@ -943,7 +1054,7 @@ func (s *Server) OutHooks(ctx context.Context, tok *Token, topic string) ([]Topi
 	if err := hookOwner(tok, topic, ""); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT topic, name, url, events, secret != '', enabled, failing_since, body, kind, in_secret
+	rows, err := s.db.QueryContext(ctx, `SELECT topic, name, url, events, secret != '', enabled, failing_since, body, kind, in_secret, method, headers != ''
 		FROM hooks_out WHERE ? = '' OR topic = ? ORDER BY topic, name`, topic, topic)
 	if err != nil {
 		return nil, err
@@ -954,7 +1065,7 @@ func (s *Server) OutHooks(ctx context.Context, tok *Token, topic string) ([]Topi
 		var h TopicHook
 		var events string
 		var since sql.NullInt64
-		if err := rows.Scan(&h.Topic, &h.Name, &h.URL, &events, &h.HasSecret, &h.Enabled, &since, &h.Body, &h.Kind, &h.InboundSecret); err != nil {
+		if err := rows.Scan(&h.Topic, &h.Name, &h.URL, &events, &h.HasSecret, &h.Enabled, &since, &h.Body, &h.Kind, &h.InboundSecret, &h.Method, &h.HasHeaders); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(events), &h.Events)
@@ -967,19 +1078,72 @@ func (s *Server) OutHooks(ctx context.Context, tok *Token, topic string) ([]Topi
 	return out, rows.Err()
 }
 
+func checkHookHeaders(hdrs map[string]string) (string, error) {
+	if len(hdrs) == 0 {
+		return "", nil
+	}
+	if len(hdrs) > 10 {
+		return "", errf(400, "bad_request", "at most 10 headers")
+	}
+	seen := map[string]bool{}
+	for k, v := range hdrs {
+		if !headerRe.MatchString(k) {
+			return "", errf(400, "bad_request", "invalid header name %q", k)
+		}
+		low := strings.ToLower(k)
+		if low == "host" || low == "content-length" || low == "transfer-encoding" {
+			return "", errf(400, "bad_request", "header %q is not allowed", k)
+		}
+		if seen[low] {
+			return "", errf(400, "bad_request", "duplicate header %q", k)
+		}
+		seen[low] = true
+		if len(v) > 1024 || strings.ContainsAny(v, "\r\n") {
+			return "", errf(400, "bad_request", "invalid header value for %q", k)
+		}
+	}
+	b, err := json.Marshal(hdrs)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 // SaveHook adds or replaces a hook. With keepSecret, an empty h.Secret keeps
 // the one already saved instead of removing it; keepBody does the same for
-// h.Body, for the web form, which has no body field.
-func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h OutHook, keepSecret, keepBody bool) error {
+// h.Body, and keepHeaders does the same for h.Headers.
+func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h OutHook, keepSecret, keepBody, keepHeaders bool) error {
 	if err := hookOwner(tok, topic, name); err != nil {
 		return err
 	}
 	if topic == "" || name == "" {
 		return errf(400, "bad_request", "a webhook needs a topic and a name")
 	}
-	u, err := url.Parse(h.URL)
-	if err != nil || len(h.URL) > 2048 || checkURL(u) != nil {
+	if !slices.Contains(hookKinds, h.Kind) {
+		return errf(400, "bad_request", "kind must be \"\", discord, slack or github")
+	}
+	if h.URL == "" || len(h.URL) > 2048 {
 		return errf(400, "bad_request", "url must be an http(s) URL of at most 2048 characters")
+	}
+	var u *url.URL
+	if strings.Contains(h.URL, "{{") {
+		if h.Kind != "" {
+			return errf(400, "bad_request", "a %s webhook takes a plain http(s) URL", h.Kind)
+		}
+		if _, err := parseHookURL(h.URL); err != nil {
+			return err
+		}
+		prefix, _, _ := strings.Cut(h.URL, "{{")
+		if prefix != "" && !strings.HasPrefix(prefix, "http://") && !strings.HasPrefix(prefix, "https://") &&
+			!strings.HasPrefix("http://", prefix) && !strings.HasPrefix("https://", prefix) {
+			return errf(400, "bad_request", "url must be an http(s) URL of at most 2048 characters")
+		}
+	} else {
+		var err error
+		u, err = url.Parse(h.URL)
+		if err != nil || checkURL(u) != nil {
+			return errf(400, "bad_request", "url must be an http(s) URL of at most 2048 characters")
+		}
 	}
 	if len(h.Events) == 0 {
 		h.Events = hookEvents
@@ -992,11 +1156,19 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 	if _, err := parseHookBody(h.Body); err != nil {
 		return err
 	}
-	if !slices.Contains(hookKinds, h.Kind) {
-		return errf(400, "bad_request", "kind must be \"\", discord, slack or github")
+	h.Method = strings.ToUpper(strings.TrimSpace(h.Method))
+	if h.Method != "" && !slices.Contains(methodsOK, h.Method) {
+		return errf(400, "bad_request", "method must be one of %s", strings.Join(methodsOK, ", "))
 	}
-	if h.Kind != "" && h.Body != "" || h.Kind == "discord" && h.Secret != "" {
-		return errf(400, "bad_request", "a %s webhook takes no body or secret: it sends its own message", h.Kind)
+	if h.Kind != "" && (h.Body != "" || h.Method != "" || len(h.Headers) > 0) || h.Kind == "discord" && h.Secret != "" {
+		return errf(400, "bad_request", "a %s webhook takes no body, method, headers or secret: it sends its own message", h.Kind)
+	}
+	if h.Body != "" && (h.Method == "GET" || h.Method == "HEAD") {
+		return errf(400, "bad_request", "a %s webhook takes no body", h.Method)
+	}
+	headersJSON, err := checkHookHeaders(h.Headers)
+	if err != nil {
+		return err
 	}
 	if h.Kind == "discord" {
 		keepSecret = false
@@ -1004,6 +1176,7 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 	}
 	if h.Kind != "" {
 		keepBody = false
+		keepHeaders = false
 	}
 	// A GitHub hook can only send its token to the GitHub API.
 	if h.Kind == "github" && !strings.HasPrefix(h.URL, githubAPI) {
@@ -1050,8 +1223,8 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 		}
 	}
 	// Saving again turns a hook back on and starts a fresh failure streak.
-	// Keep an existing secret only when the kind stays the same, so switching
-	// github -> plain never carries a GitHub token to an arbitrary URL (#673).
+	// Keep an existing secret or headers only when the kind stays the same, so
+	// switching github -> plain never carries a GitHub token to an arbitrary URL (#673).
 	// rev is random, not a count, so a hook deleted and made again never
 	// matches a send claimed before (#878).
 	// A github hook keeps its inbound key across saves, so GitHub's copy stays good (#849).
@@ -1059,13 +1232,15 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 	if h.Kind == "github" {
 		in = randomString(40)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO hooks_out (topic, name, url, events, secret, body, kind, rev, in_secret) VALUES (?, ?, ?, ?, ?, ?, ?, random(), ?)
-		ON CONFLICT(topic, name) DO UPDATE SET url = excluded.url, events = excluded.events, kind = excluded.kind,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO hooks_out (topic, name, url, events, secret, body, kind, rev, in_secret, method, headers) VALUES (?, ?, ?, ?, ?, ?, ?, random(), ?, ?, ?)
+		ON CONFLICT(topic, name) DO UPDATE SET url = excluded.url, events = excluded.events, kind = excluded.kind, method = excluded.method,
 		in_secret = CASE WHEN excluded.in_secret != '' AND hooks_out.in_secret != '' THEN hooks_out.in_secret ELSE excluded.in_secret END,
 		rev = CASE WHEN ? THEN excluded.rev ELSE hooks_out.rev END,
 		secret = CASE WHEN ? AND excluded.secret = '' AND hooks_out.kind = excluded.kind THEN hooks_out.secret ELSE excluded.secret END,
-		body = CASE WHEN ? AND excluded.body = '' THEN hooks_out.body ELSE excluded.body END, enabled = 1, failing_since = NULL`,
-		topic, name, h.URL, string(events), h.Secret, h.Body, h.Kind, in, moved, keepSecret, keepBody); err != nil {
+		body = CASE WHEN ? AND excluded.body = '' THEN hooks_out.body ELSE excluded.body END,
+		headers = CASE WHEN ? AND excluded.headers = '' AND hooks_out.kind = excluded.kind THEN hooks_out.headers ELSE excluded.headers END,
+		enabled = 1, failing_since = NULL`,
+		topic, name, h.URL, string(events), h.Secret, h.Body, h.Kind, in, h.Method, headersJSON, moved, keepSecret, keepBody, keepHeaders); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1171,13 +1346,14 @@ func (s *Server) hookOutRoutes() {
 		if err := decodeJSON(r, &h); err != nil {
 			return err
 		}
-		if err := s.SaveHook(r.Context(), tok, topic, name, h, false, false); err != nil {
+		if err := s.SaveHook(r.Context(), tok, topic, name, h, false, false, false); err != nil {
 			return err
 		}
 		if len(h.Events) == 0 {
 			h.Events = hookEvents
 		}
-		h.Name, h.HasSecret, h.Secret, h.Enabled = name, h.Secret != "", "", true
+		h.Method = strings.ToUpper(strings.TrimSpace(h.Method))
+		h.Name, h.HasSecret, h.Secret, h.HasHeaders, h.Headers, h.Enabled = name, h.Secret != "", "", len(h.Headers) > 0, nil, true
 		h.InboundURL, h.InboundSecret = "", "" // set by the server only; GET shows them
 		writeJSON(w, 200, h)
 		return nil
@@ -1189,7 +1365,7 @@ func (s *Server) hookOutRoutes() {
 		writeJSON(w, 200, map[string]bool{"deleted": true})
 		return nil
 	})
-	// preview: what a body template renders for an event, sent nowhere (#241).
+	// preview: what a body or URL template renders for an event, sent nowhere (#241, #1096).
 	s.api("POST /api/v1/topics/{topic}/hooks/preview", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
 		topic := r.PathValue("topic")
 		if err := hookOwner(tok, topic, ""); err != nil {
@@ -1197,13 +1373,14 @@ func (s *Server) hookOutRoutes() {
 		}
 		var in struct {
 			Body  string          `json:"body"`
+			URL   string          `json:"url"`
 			Event json.RawMessage `json:"event"`
 		}
 		if err := decodeJSON(r, &in); err != nil {
 			return err
 		}
-		if in.Body == "" {
-			return errf(400, "bad_request", "body is required: the template to try")
+		if in.Body == "" && in.URL == "" {
+			return errf(400, "bad_request", "body is required (or url): the template to try")
 		}
 		ev := string(in.Event)
 		if ev == "" {
@@ -1214,11 +1391,22 @@ func (s *Server) hookOutRoutes() {
 				State: "resolved", StateBy: "pixel-9", CreatedAt: now, UpdatedAt: now, Seq: 1}})
 			ev = string(b)
 		}
-		out, err := renderHookBody(in.Body, ev)
-		if err != nil {
-			return errf(400, "bad_request", "%v", err)
+		resp := map[string]string{}
+		if in.Body != "" {
+			out, err := renderHookBody(in.Body, ev)
+			if err != nil {
+				return errf(400, "bad_request", "%v", err)
+			}
+			resp["body"] = out // a string: the exact bytes sent
 		}
-		writeJSON(w, 200, map[string]string{"body": out}) // a string: the exact bytes sent
+		if in.URL != "" {
+			out, err := renderHookURL(in.URL, ev)
+			if err != nil {
+				return errf(400, "bad_request", "%v", err)
+			}
+			resp["url"] = out
+		}
+		writeJSON(w, 200, resp)
 		return nil
 	})
 	s.api("POST /api/v1/topics/{topic}/hooks/{name}/github", s.githubIn)

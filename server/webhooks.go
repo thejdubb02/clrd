@@ -36,17 +36,18 @@ type Webhook struct {
 	Tags     string `json:"tags,omitempty"`     // renders to a comma separated list
 	Click    string `json:"click,omitempty"`
 	Image    string `json:"image,omitempty"`   // renders to an http(s) card image URL
+	Actions  string `json:"actions,omitempty"` // renders to a JSON array of reply actions
 	ID       string `json:"id,omitempty"`      // external_id: the same id updates one notification
 	Resolve  string `json:"resolve,omitempty"` // renders to "true" to resolve the notification with ID
 	Secret   string `json:"secret,omitempty"`  // never returned by the API
 	sign     signer // how the service signs; nil = the secret comes back in X-Clrd-Secret or ?secret=
 }
 
-var webhookFields = []string{"title", "message", "priority", "tags", "click", "image", "id", "resolve"}
+var webhookFields = []string{"title", "message", "priority", "tags", "click", "image", "actions", "id", "resolve"}
 
 func (h *Webhook) field(name string) *string {
 	return map[string]*string{"title": &h.Title, "message": &h.Message, "priority": &h.Priority, "tags": &h.Tags,
-		"click": &h.Click, "image": &h.Image, "id": &h.ID, "resolve": &h.Resolve}[name]
+		"click": &h.Click, "image": &h.Image, "actions": &h.Actions, "id": &h.ID, "resolve": &h.Resolve}[name]
 }
 
 // signer reports whether r carries a valid signature of body under secret.
@@ -191,6 +192,10 @@ func webhookFuncs(h http.Header) template.FuncMap {
 		"contains": func(s any, sub string) bool { return strings.Contains(text(s), sub) },
 		"lower":    func(s any) string { return strings.ToLower(text(s)) },
 		"split":    func(s any, sep string) []string { return strings.Split(text(s), sep) },
+		"json": func(v any) (string, error) {
+			b, _ := json.Marshal(v) // capped: json of json grows each time
+			return capResult(string(b))
+		},
 		// The builtins that can grow a string, capped: a variable doubled
 		// with print 30 times is refused at 16 KB, not after it allocates.
 		"print":    capFunc(fmt.Sprint),
@@ -454,6 +459,21 @@ func renderWebhook(r *http.Request, topic string, h *Webhook, body []byte) ([]Pu
 			Click: out["click"], Image: out["image"], Priority: prio, Markdown: md, Tags: append(splitList(out["tags"]), splitList(param(r, "Tags", "Tag", "Ta"))...)}
 		if _, err := cardImageURL(p.Image); err != nil {
 			return nil, err
+		}
+		if out["actions"] != "" {
+			var actions []Action
+			if err := json.Unmarshal([]byte(out["actions"]), &actions); err != nil {
+				return nil, errf(400, "bad_request", "template actions: must be a JSON array of reply actions")
+			}
+			for _, a := range actions {
+				if a.Reply == "" || a.URL != "" || a.Copy != "" || a.HTTP != nil || a.Broadcast != nil || a.Clear {
+					return nil, errf(400, "bad_request", "template actions: only reply actions are allowed")
+				}
+			}
+			if err := checkActions(actions); err != nil {
+				return nil, err
+			}
+			p.Actions = actions
 		}
 		if attach := ntfyAttachURL(r); p.Image == "" && attach != "" {
 			ntfySetAttachment(&p, attach, ntfyFilename(r))
@@ -809,5 +829,17 @@ var builtinWebhooks = map[string]Webhook{
 		ID:       `{{if contains (get . "eventType") "Health"}}arr-{{get . "instanceName"}}-{{get . "type"}}{{end}}`,
 		Resolve:  `{{eq (get . "eventType") "HealthRestored"}}`,
 		Priority: `{{if or (eq (get . "level") "error") (eq (get . "eventType") "ManualInteractionRequired")}}high{{end}}`,
+	},
+
+	// Seerr (Jellyseerr and Overseerr) webhook payloads: title, message, poster
+	// image, link, request id as external_id, and Approve/Deny reply buttons on
+	// pending approval requests.
+	"seerr": {
+		Title:   `{{with get . "event"}}{{.}}: {{end}}{{get . "subject" "notification_type"}}`,
+		Message: `{{with get . "request.requestedBy_username" "request.requestedBy_email"}}Requested by {{.}}{{with get $ "message"}}: {{.}}{{end}}{{else}}{{get . "message"}}{{end}}`,
+		Click:   `{{with get . "url"}}{{.}}{{else}}{{with get . "media.tmdbId"}}https://www.themoviedb.org/{{if eq (get $ "media.media_type") "tv"}}tv{{else}}movie{{end}}/{{.}}{{end}}{{end}}`,
+		Image:   `{{get . "image"}}`,
+		ID:      `{{get . "request.request_id" "request.id"}}`,
+		Actions: `{{if or (eq (get . "notification_type") "MEDIA_PENDING") (eq (get . "event") "Request Pending Approval")}}[{"label":"Approve","reply":"approve"},{"label":"Deny","reply":"decline"}]{{end}}`,
 	},
 }

@@ -426,8 +426,8 @@ func (a webAPI) EndSilence(r *http.Request, id string) error {
 	return webError(err)
 }
 
-func (a webAPI) SaveHook(r *http.Request, topic, name, url string, events []string, kind, body *string, secret string, clearSecret bool) error {
-	h := server.OutHook{URL: url, Events: events, Secret: secret}
+func (a webAPI) SaveHook(r *http.Request, topic, name, url string, events []string, kind, body, method *string, secret string, clearSecret bool, headers map[string]string, clearHeaders bool) error {
+	h := server.OutHook{URL: url, Events: events, Secret: secret, Headers: headers}
 	if body != nil {
 		h.Body = *body
 	}
@@ -435,20 +435,29 @@ func (a webAPI) SaveHook(r *http.Request, topic, name, url string, events []stri
 	if tok == nil {
 		return web.ErrUnauthorized
 	}
-	if kind != nil {
-		h.Kind = *kind
-	} else {
-		hooks, err := a.s.OutHooks(r.Context(), tok, topic) // a tab from before the kind field keeps the saved one (#673)
+	if kind == nil || method == nil {
+		hooks, err := a.s.OutHooks(r.Context(), tok, topic) // a tab from before a field existed keeps the saved one (#673)
 		if err != nil {
 			return webError(err)
 		}
 		for _, o := range hooks {
 			if o.Name == name {
-				h.Kind = o.Kind
+				if kind == nil {
+					h.Kind = o.Kind
+				}
+				if method == nil {
+					h.Method = o.Method
+				}
 			}
 		}
 	}
-	return webError(a.s.SaveHook(r.Context(), tok, topic, name, h, !clearSecret, body == nil))
+	if kind != nil {
+		h.Kind = *kind
+	}
+	if method != nil {
+		h.Method = *method
+	}
+	return webError(a.s.SaveHook(r.Context(), tok, topic, name, h, !clearSecret, body == nil, !clearHeaders))
 }
 
 func (a webAPI) SaveTemplate(r *http.Request, t web.Template, secret string, clearSecret bool) error {
@@ -457,7 +466,7 @@ func (a webAPI) SaveTemplate(r *http.Request, t web.Template, secret string, cle
 		return web.ErrUnauthorized
 	}
 	h := server.Webhook{Each: t.Each, Title: t.Title, Message: t.Message, Priority: t.Priority, Tags: t.Tags,
-		Click: t.Click, Image: t.Image, ID: t.ID, Resolve: t.Resolve, Secret: secret}
+		Click: t.Click, Image: t.Image, Actions: t.Actions, ID: t.ID, Resolve: t.Resolve, Secret: secret}
 	return webError(a.s.SaveTemplate(r.Context(), tok, t.Topic, t.Name, h, !clearSecret))
 }
 

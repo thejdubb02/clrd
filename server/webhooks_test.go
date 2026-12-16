@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strconv"
@@ -53,6 +54,7 @@ func TestWebhookBuiltins(t *testing.T) {
 		{"netdata", "", "disk_space_usage on disk_space._", "4", [2]string{`"critical"`, `"clear"`}},
 		{"jellyfin", "", "The Matrix", "3", [2]string{}},
 		{"arr", "", "Sonarr: Health", "3", [2]string{`"Health"`, `"HealthRestored"`}},
+		{"seerr", "", "Request Pending Approval: Dune: Part Two (2024)", "3", [2]string{}},
 	} {
 		b, err := os.ReadFile("testdata/webhooks/" + c.name + ".json")
 		if err != nil {
@@ -266,4 +268,89 @@ func TestWebhookPreview(t *testing.T) {
 	if n := l["notifications"].([]any); len(n) != 0 {
 		t.Fatalf("preview stored notifications: %v", n)
 	}
+}
+
+func TestWebhookActionsAndSeerr(t *testing.T) {
+	s, ts, admin := newTest(t)
+	pub := mkToken(t, s, "pub", []string{ScopePublish}, []string{"media"})
+
+	// Seerr pending request produces Approve and Deny buttons, external_id, click, image.
+	pending, err := os.ReadFile("testdata/webhooks/seerr.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Preview verifies image URL is rendered without fetching.
+	code, prev := call(t, ts, "POST", "/api/v1/topics/media/templates/seerr/preview", pub, map[string]any{
+		"payload": mustJSON(t, pending),
+	})
+	if code != 200 {
+		t.Fatalf("seerr preview: %d %v", code, prev)
+	}
+	pns := prev["notifications"].([]any)
+	if len(pns) != 1 {
+		t.Fatalf("seerr preview count: %v", prev)
+	}
+	pn := pns[0].(map[string]any)
+	if pn["image"] != "https://images.example.com/dune-part-two.jpg" || pn["click"] != "https://www.themoviedb.org/movie/693134" || pn["external_id"] != "42" {
+		t.Fatalf("seerr preview fields: %v", pn)
+	}
+	if code, out := raw(t, "POST", ts.URL+"/media?template=seerr", pub, string(pending), nil); code != 200 || strings.TrimSpace(out) != `{"published":1,"resolved":0}` {
+		t.Fatalf("seerr pending post: %d %s", code, out)
+	}
+	_, l := call(t, ts, "GET", "/api/v1/notifications?topic=media&state=all", admin, nil)
+	ns := l["notifications"].([]any)
+	if len(ns) != 1 {
+		t.Fatalf("pending notifications: %v", l)
+	}
+	n := ns[0].(map[string]any)
+	acts := n["actions"].([]any)
+	if len(acts) != 2 {
+		t.Fatalf("seerr pending actions: %v", acts)
+	}
+	a0, a1 := acts[0].(map[string]any), acts[1].(map[string]any)
+	if a0["label"] != "Approve" || a0["reply"] != "approve" || a1["label"] != "Deny" || a1["reply"] != "decline" {
+		t.Fatalf("seerr pending buttons: %v", acts)
+	}
+
+	// Seerr Available payload produces a card with no buttons.
+	avail := `{"notification_type":"MEDIA_AVAILABLE","event":"Movie Available","subject":"Dune: Part Two (2024)","message":"Now available.","media":{"media_type":"movie","tmdbId":"693134"},"request":{"request_id":"43","requestedBy_username":"alice"}}`
+	if code, out := raw(t, "POST", ts.URL+"/media?template=seerr", pub, avail, nil); code != 200 || strings.TrimSpace(out) != `{"published":1,"resolved":0}` {
+		t.Fatalf("seerr available post: %d %s", code, out)
+	}
+	_, l = call(t, ts, "GET", "/api/v1/notifications?topic=media&state=all", admin, nil)
+	ns = l["notifications"].([]any)
+	if len(ns) != 2 {
+		t.Fatalf("available notifications: %v", l)
+	}
+	av := ns[0].(map[string]any)
+	if av["external_id"] != "43" || len(av["actions"].([]any)) != 0 {
+		t.Fatalf("seerr available should have no buttons: %v", av)
+	}
+
+	// Validation: bad JSON, non-reply actions, >3 reply actions, bad reply id, duplicate reply id.
+	for _, bad := range []string{
+		`not-json`,
+		`[{"label":"Link","url":"https://example.com"}]`,
+		`[{"label":"Run","http":{"url":"https://example.com"}}]`,
+		`[{"label":"A","reply":"a"},{"label":"B","reply":"b"},{"label":"C","reply":"c"},{"label":"D","reply":"d"}]`,
+		`[{"label":"Bad","reply":"has space"}]`,
+		`[{"label":"A","reply":"dup"},{"label":"B","reply":"dup"}]`,
+	} {
+		code, out := call(t, ts, "POST", "/api/v1/topics/media/templates/custom/preview", pub, map[string]any{
+			"payload":  map[string]any{},
+			"template": map[string]string{"title": "hi", "actions": bad},
+		})
+		if code != 400 {
+			t.Errorf("actions %s: got %d %v, want 400", bad, code, out)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, b []byte) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
 }

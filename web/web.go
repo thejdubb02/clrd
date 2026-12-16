@@ -754,21 +754,24 @@ type Template struct {
 	Tags      string `json:"tags"`
 	Click     string `json:"click"`
 	Image     string `json:"image"`
+	Actions   string `json:"actions"`
 	ID        string `json:"id"`
 	Resolve   string `json:"resolve"`
 	HasSecret bool   `json:"has_secret"`
 }
 
 // Hook is an outgoing webhook on one topic (docs/integrations/webhooks-out.md).
-// The secret is write only: the page knows only whether one is set.
+// The secret and headers are write only: the page knows only whether they are set.
 type Hook struct {
 	Topic        string     `json:"topic"`
 	Name         string     `json:"name"`
 	URL          string     `json:"url"`
+	Method       string     `json:"method"`
 	Events       []string   `json:"events"`
 	Kind         string     `json:"kind"` // "", "discord", "slack" or "github" (#673)
 	Body         string     `json:"body"` // a body template; "" sends the event (#239)
 	HasSecret    bool       `json:"has_secret"`
+	HasHeaders   bool       `json:"has_headers"`
 	Enabled      bool       `json:"enabled"`
 	FailingSince *time.Time `json:"failing_since"`
 	// InboundSecret signs GitHub's issue events to a github hook (#849).
@@ -925,11 +928,11 @@ type API interface {
 	// when senderID is set), or with rule "" leaves the topic out; on false
 	// undoes it.
 	FormatIgnore(r *http.Request, topic, rule, senderID string, on bool) error
-	// SaveHook adds or replaces a webhook. A nil kind or body keeps the saved
-	// value, "" is a plain webhook / sends the event; an empty secret keeps
-	// the saved one unless clearSecret.
+	// SaveHook adds or replaces a webhook. A nil kind, body or method keeps the
+	// saved value, "" is a plain webhook / sends the event / POST; an empty
+	// secret or headers keeps the saved value unless cleared.
 	// DeleteHook removes it and its log.
-	SaveHook(r *http.Request, topic, name, url string, events []string, kind, body *string, secret string, clearSecret bool) error
+	SaveHook(r *http.Request, topic, name, url string, events []string, kind, body, method *string, secret string, clearSecret bool, headers map[string]string, clearHeaders bool) error
 	DeleteHook(r *http.Request, topic, name string) error
 	// SaveTemplate saves a webhook template (t.Topic, t.Name); an empty
 	// secret keeps the saved one unless clearSecret. DeleteTemplate removes it.
@@ -974,6 +977,7 @@ var services = []Service{
 	{"netdata", "Netdata", "", "netdata"},
 	{"jellyfin", "Jellyfin", "", "jellyfin"},
 	{"arr", "Sonarr, Radarr, Lidarr, Readarr", "", "arr"},
+	{"seerr", "Seerr (Jellyseerr / Overseerr)", "", "seerr"},
 }
 
 // Services lists them, for tests outside this package.
@@ -2084,7 +2088,7 @@ func Handler(api API, baseURL string) http.Handler {
 		if f.Get("delete") != "" {
 			err = api.DeleteHook(r, topic, name)
 		} else {
-			var kind, body *string // a tab from before a field existed keeps the saved value
+			var kind, body, method *string // a tab from before a field existed keeps the saved value
 			if _, ok := f["kind"]; ok {
 				k := strings.TrimSpace(f.Get("kind"))
 				kind = &k
@@ -2093,14 +2097,37 @@ func Handler(api API, baseURL string) http.Handler {
 				b := strings.TrimSpace(f.Get("body"))
 				body = &b
 			}
-			err = api.SaveHook(r, topic, name, strings.TrimSpace(f.Get("url")), f["events"], kind, body, f.Get("secret"), f.Get("clear_secret") != "")
+			if _, ok := f["method"]; ok {
+				m := strings.TrimSpace(f.Get("method"))
+				method = &m
+			}
+			var headers map[string]string
+			if rawHdrs := strings.TrimSpace(f.Get("headers")); rawHdrs != "" {
+				headers = map[string]string{}
+				for _, line := range strings.Split(rawHdrs, "\n") {
+					line = strings.TrimSpace(line)
+					if line == "" {
+						continue
+					}
+					k, v, ok := strings.Cut(line, ":")
+					k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+					if !ok || k == "" {
+						err = errors.New("headers must be one per line as Name: value")
+						break
+					}
+					headers[k] = v
+				}
+			}
+			if err == nil {
+				err = api.SaveHook(r, topic, name, strings.TrimSpace(f.Get("url")), f["events"], kind, body, method, f.Get("secret"), f.Get("clear_secret") != "", headers, f.Get("clear_headers") != "")
+			}
 		}
 		if err != nil && !errors.Is(err, ErrUnauthorized) {
 			if f.Get("delete") != "" {
 				http.Error(w, "Not saved: "+err.Error()+". Go back and try again.", http.StatusBadRequest)
 				return
 			}
-			draft := Hook{Topic: topic, Name: name, URL: f.Get("url"), Events: f["events"], Kind: f.Get("kind"), Body: f.Get("body"),
+			draft := Hook{Topic: topic, Name: name, URL: f.Get("url"), Method: f.Get("method"), Events: f["events"], Kind: f.Get("kind"), Body: f.Get("body"),
 				FormError: err.Error(), AddForm: f.Has("add")}
 			app("settings")(w, r.WithContext(context.WithValue(r.Context(), hookFormKey{}, draft)))
 			return
@@ -2118,7 +2145,7 @@ func Handler(api API, baseURL string) http.Handler {
 		f := r.PostForm
 		t := Template{Topic: strings.TrimSpace(f.Get("topic")), Name: strings.TrimSpace(f.Get("name")), Each: strings.TrimSpace(f.Get("each")),
 			Title: f.Get("title"), Message: f.Get("message"), Priority: f.Get("priority"), Tags: f.Get("tags"),
-			Click: f.Get("click"), Image: f.Get("image"), ID: f.Get("id"), Resolve: f.Get("resolve")}
+			Click: f.Get("click"), Image: f.Get("image"), Actions: f.Get("actions"), ID: f.Get("id"), Resolve: f.Get("resolve")}
 		var err error
 		if f.Get("delete") != "" {
 			err = api.DeleteTemplate(r, t.Topic, t.Name)

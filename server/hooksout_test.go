@@ -457,7 +457,7 @@ func TestHooksOutMovedWhileQueued(t *testing.T) {
 		got = append(got, b...)
 		mu.Unlock()
 		move.Do(func() { // a send that ends frees a slot, so the 9th waits for the move
-			if err := s.SaveHook(ctx, serverToken, "alerts", "gh", OutHook{URL: "https://y.test/"}, false, false); err != nil {
+			if err := s.SaveHook(ctx, serverToken, "alerts", "gh", OutHook{URL: "https://y.test/"}, false, false, false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -518,7 +518,7 @@ func TestHooksOutBody(t *testing.T) {
 
 	// The web form has no body field: its save keeps the template, even
 	// when it clears the secret.
-	if err := s.SaveHook(ctx, serverToken, "alerts", "slack", OutHook{URL: url}, false, true); err != nil {
+	if err := s.SaveHook(ctx, serverToken, "alerts", "slack", OutHook{URL: url}, false, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if hs, _ := s.OutHooks(ctx, serverToken, "alerts"); hs[0].Body != slack || hs[0].HasSecret {
@@ -830,11 +830,11 @@ func TestHooksOutDiscordFollowups(t *testing.T) {
 	}
 
 	// 3. Web form SaveHook (keepSecret=true, keepBody=true) kind rules.
-	if err := s.SaveHook(ctx, serverToken, "ops", "plain", OutHook{URL: dc.URL + "/p", Body: `{"x":1}`, Secret: "s3cr3t"}, false, false); err != nil {
+	if err := s.SaveHook(ctx, serverToken, "ops", "plain", OutHook{URL: dc.URL + "/p", Body: `{"x":1}`, Secret: "s3cr3t"}, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	// Switching a signed/templated hook to discord drops secret and body.
-	if err := s.SaveHook(ctx, serverToken, "ops", "plain", OutHook{URL: dc.URL + "/d", Kind: "discord"}, true, true); err != nil {
+	if err := s.SaveHook(ctx, serverToken, "ops", "plain", OutHook{URL: dc.URL + "/d", Kind: "discord"}, true, true, true); err != nil {
 		t.Fatalf("switch to discord: %v", err)
 	}
 	hs, err := s.OutHooks(ctx, serverToken, "ops")
@@ -854,14 +854,14 @@ func TestHooksOutDiscordFollowups(t *testing.T) {
 		t.Fatalf("hook %q missing after switch to discord: %+v", "plain", hs)
 	}
 	// Creating a new github hook via web form without a secret is refused.
-	if err := s.SaveHook(ctx, serverToken, "ops", "newgh", OutHook{URL: githubAPI + "o/r", Kind: "github"}, true, true); err == nil {
+	if err := s.SaveHook(ctx, serverToken, "ops", "newgh", OutHook{URL: githubAPI + "o/r", Kind: "github"}, true, true, true); err == nil {
 		t.Fatal("new github hook without secret was allowed with keepSecret=true")
 	}
 	// Switching a github hook to a plain webhook drops the GitHub token even with keepSecret=true.
-	if err := s.SaveHook(ctx, serverToken, "ops", "gh1", OutHook{URL: githubAPI + "o/r", Kind: "github", Secret: "ghp_secret"}, false, false); err != nil {
+	if err := s.SaveHook(ctx, serverToken, "ops", "gh1", OutHook{URL: githubAPI + "o/r", Kind: "github", Secret: "ghp_secret"}, false, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveHook(ctx, serverToken, "ops", "gh1", OutHook{URL: dc.URL + "/plain", Kind: ""}, true, true); err != nil {
+	if err := s.SaveHook(ctx, serverToken, "ops", "gh1", OutHook{URL: dc.URL + "/plain", Kind: ""}, true, true, true); err != nil {
 		t.Fatalf("switch github to plain: %v", err)
 	}
 	hs, err = s.OutHooks(ctx, serverToken, "ops")
@@ -905,7 +905,7 @@ func TestHooksOutDiscordNewURLWake(t *testing.T) {
 	})
 	save := func(path string) {
 		t.Helper()
-		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + path, Kind: "discord"}, false, false); err != nil {
+		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + path, Kind: "discord"}, false, false, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -954,7 +954,7 @@ func TestHooksOutDiscordNewURLWake(t *testing.T) {
 	// message id must not be kept for the new URL.
 	mu.Lock()
 	during = func() {
-		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + "/api/webhooks/3/tok", Kind: "discord"}, false, false); err != nil {
+		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + "/api/webhooks/3/tok", Kind: "discord"}, false, false, false); err != nil {
 			t.Error(err)
 		}
 	}
@@ -997,7 +997,7 @@ func TestHooksOutDiscordWaitKeepsPosts(t *testing.T) {
 	})
 	save := func(rest string) {
 		t.Helper()
-		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + "/api/webhooks/1/tok" + rest, Kind: "discord"}, false, false); err != nil {
+		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + "/api/webhooks/1/tok" + rest, Kind: "discord"}, false, false, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1049,7 +1049,7 @@ func TestHooksOutDiscordWaitKeepsPosts(t *testing.T) {
 	legacy("?wait=true")
 	mu.Lock()
 	during = func() {
-		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + "/api/webhooks/1/tok", Kind: "discord"}, false, false); err != nil {
+		if err := s.SaveHook(ctx, serverToken, "ops", "dc", OutHook{URL: dc.URL + "/api/webhooks/1/tok", Kind: "discord"}, false, false, false); err != nil {
 			t.Error(err)
 		}
 	}
@@ -1941,5 +1941,209 @@ func TestHookRecordsSuccessDuringShutdown(t *testing.T) {
 	var status string
 	if err := s.db.QueryRow(`SELECT status FROM hook_deliveries`).Scan(&status); err != nil || status != "ok" {
 		t.Fatalf("delivered hook: status %q, err %v", status, err)
+	}
+}
+
+func TestHooksOutActionAPIAndSeerr(t *testing.T) {
+	s, ts, admin := newTest(t)
+	ctx := context.Background()
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	pub := mkToken(t, s, "seerr-in", []string{ScopePublish}, []string{"media"})
+
+	type callRec struct {
+		method, path, apiKey string
+		body                 string
+	}
+	var mu sync.Mutex
+	var got []callRec
+	var failNext atomic.Bool
+	seerr, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, callRec{r.Method, r.URL.Path, r.Header.Get("X-Api-Key"), string(b)})
+		mu.Unlock()
+		if failNext.Load() {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(200)
+		w.Write([]byte(`{"status":2}`))
+	})
+
+	// Save outgoing hook with templated URL, method, and secret header.
+	hookURL := seerr.URL + `/api/v1/request/{{get . "notification.external_id"}}/{{if eq (get . "notification.reply") "approve"}}approve{{else}}decline{{end}}`
+	code, saved := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{
+		"url":     hookURL,
+		"method":  "POST",
+		"events":  []string{"action"},
+		"headers": map[string]string{"X-Api-Key": "seerr-secret-api-key"},
+	})
+	if code != 200 || saved["has_headers"] != true || saved["headers"] != nil {
+		t.Fatalf("save hook: %d %v", code, saved)
+	}
+
+	// GET hooks must show has_headers=true and never return header values.
+	code, list := call(t, ts, "GET", "/api/v1/topics/media/hooks", admin, nil)
+	if code != 200 {
+		t.Fatalf("list hooks: %d %v", code, list)
+	}
+	rawList, _ := json.Marshal(list)
+	if strings.Contains(string(rawList), "seerr-secret-api-key") {
+		t.Fatalf("GET hooks leaked secret header: %s", rawList)
+	}
+	hs := list["hooks"].([]any)
+	if len(hs) != 1 || hs[0].(map[string]any)["has_headers"] != true || hs[0].(map[string]any)["headers"] != nil {
+		t.Fatalf("list hooks shape: %v", hs)
+	}
+
+	// 1. Seerr pending request -> Approve -> POST /api/v1/request/42/approve with X-Api-Key -> marked actioned.
+	pending := `{"notification_type":"MEDIA_PENDING","event":"Request Pending Approval","subject":"Dune: Part Two (2024)","message":"Synopsis","media":{"media_type":"movie","tmdbId":"693134"},"request":{"request_id":"42","requestedBy_username":"alice"}}`
+	if code, out := raw(t, "POST", ts.URL+"/media?template=seerr", pub, pending, nil); code != 200 || strings.TrimSpace(out) != `{"published":1,"resolved":0}` {
+		t.Fatalf("seerr post: %d %s", code, out)
+	}
+	_, l := call(t, ts, "GET", "/api/v1/notifications?topic=media&state=all", admin, nil)
+	id1 := l["notifications"].([]any)[0].(map[string]any)["id"].(string)
+	if code, out := call(t, ts, "POST", "/api/v1/notifications/"+id1+"/reply", admin, map[string]any{"reply": "approve"}); code != 200 {
+		t.Fatalf("reply approve: %d %v", code, out)
+	}
+	if err := s.deliverHooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(got) != 1 || got[0].method != "POST" || got[0].path != "/api/v1/request/42/approve" || got[0].apiKey != "seerr-secret-api-key" {
+		t.Fatalf("approve call: %+v", got)
+	}
+	mu.Unlock()
+	_, n1 := call(t, ts, "GET", "/api/v1/notifications/"+id1, admin, nil)
+	marks := n1["marks"].([]any)
+	if len(marks) != 1 || marks[0].(map[string]any)["by"] != "seerr" || marks[0].(map[string]any)["mark"] != MarkActioned || marks[0].(map[string]any)["note"] != "approve" {
+		t.Fatalf("approve card mark: %v", marks)
+	}
+
+	// 2. Second request -> Deny fails first (500 -> card marked failed), then succeeds on retry (marked actioned).
+	pending2 := strings.Replace(pending, `"42"`, `"43"`, 1)
+	if code, _ := raw(t, "POST", ts.URL+"/media?template=seerr", pub, pending2, nil); code != 200 {
+		t.Fatalf("seerr post 2: %d", code)
+	}
+	_, l = call(t, ts, "GET", "/api/v1/notifications?topic=media&state=active", admin, nil)
+	id2 := l["notifications"].([]any)[0].(map[string]any)["id"].(string)
+	if code, out := call(t, ts, "POST", "/api/v1/notifications/"+id2+"/reply", admin, map[string]any{"reply": "decline"}); code != 200 {
+		t.Fatalf("reply decline: %d %v", code, out)
+	}
+	failNext.Store(true)
+	if err := s.deliverHooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, n2 := call(t, ts, "GET", "/api/v1/notifications/"+id2, admin, nil)
+	marks = n2["marks"].([]any)
+	if len(marks) != 1 || marks[0].(map[string]any)["mark"] != MarkFailed || marks[0].(map[string]any)["note"] != "HTTP 500" {
+		t.Fatalf("failed card mark: %v", marks)
+	}
+	// Retry succeeds -> replaces failed mark with actioned.
+	failNext.Store(false)
+	s.db.Exec(`UPDATE hook_deliveries SET next_at = 0 WHERE status = 'pending'`)
+	if err := s.deliverHooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(got) != 3 || got[2].method != "POST" || got[2].path != "/api/v1/request/43/decline" || got[2].apiKey != "seerr-secret-api-key" {
+		t.Fatalf("decline call: %+v", got)
+	}
+	mu.Unlock()
+	_, n2 = call(t, ts, "GET", "/api/v1/notifications/"+id2, admin, nil)
+	marks = n2["marks"].([]any)
+	if len(marks) != 1 || marks[0].(map[string]any)["mark"] != MarkActioned || marks[0].(map[string]any)["note"] != "decline" {
+		t.Fatalf("retried card mark: %v", marks)
+	}
+}
+
+func TestHooksOutRenderedURLBlockedAndMethodHeaders(t *testing.T) {
+	s, ts, admin := newTest(t)
+	ctx := context.Background()
+	pub := mkToken(t, s, "sender", []string{ScopePublish}, []string{"ops"})
+
+	// A rendered URL pointing to a private/loopback address must be refused by the dial guard.
+	var hit atomic.Int64
+	blocked, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+		hit.Add(1)
+		w.WriteHeader(200)
+	})
+	// Save a hook whose URL template renders to the loopback test server (not in allow list).
+	tplURL := `http://{{get . "notification.external_id"}}/action`
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/guard", admin, map[string]any{
+		"url":    tplURL,
+		"events": []string{"action"},
+	}); code != 200 {
+		t.Fatalf("save guard hook: %d %v", code, out)
+	}
+	host := strings.TrimPrefix(blocked.URL, "http://")
+	_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{
+		"topic":       "ops",
+		"external_id": host,
+		"message":     "test",
+		"actions":     []map[string]any{{"label": "Go", "reply": "go"}},
+	})
+	call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/reply", admin, map[string]any{"reply": "go"})
+	if err := s.deliverHooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hit.Load() != 0 {
+		t.Fatalf("blocked rendered URL was reached %d times", hit.Load())
+	}
+	_, ds := call(t, ts, "GET", "/api/v1/topics/ops/hooks/guard/deliveries", admin, nil)
+	d := ds["deliveries"].([]any)[0].(map[string]any)
+	if d["status"] != "pending" || d["error"] == "" {
+		t.Fatalf("expected refused delivery error, got %v", d)
+	}
+
+	// Custom GET method sends no body; preview supports url templates.
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	var gotMethod, gotBody string
+	getSrv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotMethod, gotBody = r.Method, string(b)
+		w.WriteHeader(204)
+	})
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/gethook", admin, map[string]any{
+		"url":    getSrv.URL + `/ping/{{get . "notification.external_id"}}`,
+		"method": "GET",
+		"events": []string{"resolved"},
+	}); code != 200 {
+		t.Fatalf("save GET hook: %d %v", code, out)
+	}
+	_, n2 := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "ops", "external_id": "ok1", "message": "m"})
+	call(t, ts, "POST", "/api/v1/notifications/"+n2["id"].(string)+"/resolve", admin, nil)
+	if err := s.deliverHooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != "GET" || gotBody != "" {
+		t.Fatalf("GET hook sent method=%q body=%q", gotMethod, gotBody)
+	}
+
+	// Preview URL template.
+	code, prev := call(t, ts, "POST", "/api/v1/topics/ops/hooks/preview", admin, map[string]any{
+		"url": `https://seerr.example/api/v1/request/{{get . "notification.external_id"}}/approve`,
+	})
+	if code != 200 || prev["url"] != "https://seerr.example/api/v1/request/issue-42/approve" {
+		t.Fatalf("url preview: %d %v", code, prev)
+	}
+
+	// Validation refusals: bad method, GET with body, bad header name/value/host, discord with method/headers/url template.
+	for _, bad := range []map[string]any{
+		{"url": "https://example.com", "method": "TRACE"},
+		{"url": "https://example.com", "method": "GET", "body": `{"a":1}`},
+		{"url": "https://example.com", "headers": map[string]string{"Bad Header": "v"}},
+		{"url": "https://example.com", "headers": map[string]string{"Host": "evil.com"}},
+		{"url": "https://example.com", "headers": map[string]string{"X-Api-Key": "a\nb"}},
+		{"url": "https://example.com", "headers": map[string]string{"X-Api-Key": "1", "x-api-key": "2"}},
+		{"url": "https://discord.com/api/webhooks/1/a", "kind": "discord", "method": "PUT"},
+		{"url": "https://discord.com/api/webhooks/1/a", "kind": "discord", "headers": map[string]string{"X-Key": "1"}},
+		{"url": `https://discord.com/api/webhooks/{{.notification.id}}/a`, "kind": "discord"},
+		{"url": `ftp://example.com/{{.notification.id}}`},
+		{"url": `https://example.com/{{range .}}x{{end}}`},
+	} {
+		if code, out := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/bad", admin, bad); code != 400 {
+			t.Errorf("bad hook %v: got %d %v, want 400", bad, code, out)
+		}
 	}
 }

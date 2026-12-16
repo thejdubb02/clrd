@@ -29,6 +29,7 @@ recovery without anyone touching the card. The card clears by default.
 | [Netdata](netdata.md) | today | yes | `?template=netdata` | the guide's URL and token form, with a real Netdata webhook body: sends, then resolves |
 | [Jellyfin](jellyfin.md) | today | no | `?template=jellyfin` | the guide's URL and token form, with a real Jellyfin webhook body: sends |
 | [Sonarr, Radarr, Lidarr, Readarr](arr.md) | today | health only | `?template=arr` | the guide's URL and token form, with a real Sonarr webhook body: sends, then resolves |
+| [Seerr (Jellyseerr and Overseerr)](seerr.md) | today | no | `?template=seerr` and outgoing action hook | server tests: pending request renders Approve/Deny buttons, Available has none, Approve/Deny calls Seerr API with `X-Api-Key` and marks the card |
 | [Watchtower](watchtower.md) | today | no | ntfy publish | Watchtower 1.7 with the guide's URL: a run report arrives |
 | [Any other service](custom-webhooks.md) | today | if you map it | a saved template | the guide's template saved and fed events (send, resolve, secret), both token forms, a saved GitHub secret rejecting unsigned requests |
 | [Apprise](apprise.md) | today | no | ntfy JSON publish to `POST /` | Apprise 1.9: both URL forms, `?priority=` included |

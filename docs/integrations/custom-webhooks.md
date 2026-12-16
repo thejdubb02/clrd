@@ -30,7 +30,8 @@ Use a token scoped to `publish` on that one topic.
 | `zabbix` | [Zabbix](zabbix.md) | problem recovered | shared secret |
 | `netdata` | [Netdata](netdata.md) | alert clear | shared secret |
 | `jellyfin` | [Jellyfin](jellyfin.md) | no | shared secret |
-| `arr` | [Sonarr, Radarr, Lidarr, Readarr](arr.md) | health check passes | shared secret |
+| `arr` | [Sonarr, Radarr, Lidarr, Readarr](arr.md) | health only | shared secret |
+| `seerr` | [Seerr (Jellyseerr and Overseerr)](seerr.md) | no | shared secret |
 
 [Watchtower](watchtower.md) needs no template: it speaks ntfy.
 
@@ -84,6 +85,7 @@ JSON body:
 | `each` | not a template: a dotted path to a list. One notification per item, and the templates run over the item. Empty means the whole body is one notification. |
 | `title`, `message`, `click` | the notification's fields |
 | `image` | optional [card image URL](../card-images.md), such as `{{get . "poster"}}`. A preview shows the URL without fetching it. |
+| `actions` | optional JSON array of up to 3 reply buttons, such as `[{"label":"Approve","reply":"approve"}]`. Same reply id rules as published actions; empty adds no buttons. |
 | `priority` | `1` to `5`, or `min`, `low`, `default`, `high`, `urgent`. Empty is 3. `&priority=` on the URL wins. |
 | `tags` | a comma separated list, added to any `&tags=` on the URL |
 | `id` | the `external_id`: the same id updates one notification instead of stacking |
@@ -99,7 +101,7 @@ Functions:
   template can handle every event a service sends.
 - `header "X-Event"`: a request header. Headers whose name contains auth,
   cookie, secret, signature, token or key always read as empty.
-- `contains`, `lower`, `split`, plus Go's `eq`, `ne`, `and`, `or`, `not`,
+- `contains`, `lower`, `split`, `json`, plus Go's `eq`, `ne`, `and`, `or`, `not`,
   `index`, `if` and `with`. `range`, `define`, `template` and `printf` are
   refused: use `each` for lists. Each field renders at most 16 KB, and
   `print`, `html`, `js` and `urlquery` fail past 16 KB too.

@@ -5431,7 +5431,13 @@
         ],
         "properties": {
          "url": {
-          "type": "string"
+          "type": "string",
+          "description": "http(s) URL, or for plain hooks a Go template rendered against the event (at most 2048 characters). Rendered URLs pass the same outgoing address guard."
+         },
+         "method": {
+          "type": "string",
+          "enum": ["", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+          "description": "HTTP method for plain hooks; POST by default. GET and HEAD take no body."
          },
          "events": {
           "type": "array",
@@ -5442,6 +5448,13 @@
          },
          "secret": {
           "type": "string"
+         },
+         "headers": {
+          "type": "object",
+          "description": "Write only. Up to 10 secret HTTP headers for plain hooks (such as X-Api-Key), stored server-side and never returned.",
+          "additionalProperties": {
+           "type": "string"
+          }
          },
          "body": {
           "type": "string",
@@ -5625,13 +5638,14 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "required": [
-         "body"
-        ],
         "properties": {
          "body": {
           "type": "string",
           "description": "The body template, as for PUT"
+         },
+         "url": {
+          "type": "string",
+          "description": "The URL template, as for PUT"
          },
          "event": {
           "type": "object",
@@ -5653,6 +5667,10 @@
           "body": {
            "type": "string",
            "description": "The rendered JSON, exactly as a delivery sends it"
+          },
+          "url": {
+           "type": "string",
+           "description": "The rendered URL, when url was given"
           }
          }
         }
@@ -5765,6 +5783,11 @@
           "type": "string",
           "maxLength": 16384,
           "description": "Optional Go template rendering the card image URL. The output must be empty or a valid PublishInput.image."
+         },
+         "actions": {
+          "type": "string",
+          "maxLength": 16384,
+          "description": "Optional Go template rendering a JSON array of reply actions (at most 3, reply id rules). Empty adds no buttons."
          },
          "id": {
           "type": "string",
@@ -6790,6 +6813,9 @@
      "url": {
       "type": "string"
      },
+     "method": {
+      "type": "string"
+     },
      "events": {
       "type": "array",
       "items": {
@@ -6797,6 +6823,9 @@
       }
      },
      "has_secret": {
+      "type": "boolean"
+     },
+     "has_headers": {
       "type": "boolean"
      },
      "enabled": {

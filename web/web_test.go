@@ -240,7 +240,7 @@ func (readOnly) FormatIgnore(*http.Request, string, string, string, bool) error 
 	return ErrUnauthorized
 }
 
-func (readOnly) SaveHook(*http.Request, string, string, string, []string, *string, *string, string, bool) error {
+func (readOnly) SaveHook(*http.Request, string, string, string, []string, *string, *string, *string, string, bool, map[string]string, bool) error {
 	return ErrUnauthorized
 }
 
@@ -1051,7 +1051,7 @@ func (a hookKindAPI) Snapshot(*http.Request, Query) (Snapshot, error) {
 	return Snapshot{CanHooks: true, Hooks: []Hook{{Topic: "ops", Name: "dc", URL: "https://discord.com/api/webhooks/1/a", Kind: "discord", Enabled: true}}}, nil
 }
 
-func (a hookKindAPI) SaveHook(_ *http.Request, _, _, _ string, _ []string, kind, _ *string, _ string, _ bool) error {
+func (a hookKindAPI) SaveHook(_ *http.Request, _, _, _ string, _ []string, kind, _, _ *string, _ string, _ bool, _ map[string]string, _ bool) error {
 	*a.gotKind = kind
 	return nil
 }
@@ -1101,7 +1101,7 @@ func TestPaletteOnlyOffersActionsInTheirViews(t *testing.T) {
 
 type rejectedHookAPI struct{ hookKindAPI }
 
-func (rejectedHookAPI) SaveHook(*http.Request, string, string, string, []string, *string, *string, string, bool) error {
+func (rejectedHookAPI) SaveHook(*http.Request, string, string, string, []string, *string, *string, *string, string, bool, map[string]string, bool) error {
 	return errors.New("invalid hook destination")
 }
 
@@ -1120,5 +1120,51 @@ func TestRejectedHookKeepsTheForm(t *testing.T) {
 		!strings.Contains(body, `value="https://hooks.example.test/draft"`) || !strings.Contains(body, "Draft text") ||
 		!strings.Contains(body, "invalid hook destination") || strings.Contains(body, "do-not-echo") {
 		t.Fatalf("rejected webhook did not keep the form and draft safely: %d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+type hookMethodHeadersAPI struct {
+	hookKindAPI
+	gotMethod  *string
+	gotHeaders map[string]string
+	gotClear   bool
+}
+
+func (a *hookMethodHeadersAPI) SaveHook(_ *http.Request, _, _, _ string, _ []string, _, _, method *string, _ string, _ bool, headers map[string]string, clearHeaders bool) error {
+	a.gotMethod = method
+	a.gotHeaders = headers
+	a.gotClear = clearHeaders
+	return nil
+}
+
+func TestHookMethodHeadersForm(t *testing.T) {
+	api := &hookMethodHeadersAPI{}
+	h := Handler(api, "")
+	form := url.Values{
+		"topic":   {"media"},
+		"name":    {"seerr"},
+		"url":     {`https://seerr.example/api/v1/request/{{get . "notification.external_id"}}/approve`},
+		"method":  {"PUT"},
+		"headers": {"X-Api-Key: secret-123\nX-Extra: yes"},
+		"events":  {"action"},
+	}
+	r := httptest.NewRequest("POST", "/app/hooks", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 303 {
+		t.Fatalf("POST /app/hooks: %d %s", w.Code, w.Body.String())
+	}
+	if api.gotMethod == nil || *api.gotMethod != "PUT" || api.gotHeaders["X-Api-Key"] != "secret-123" || api.gotHeaders["X-Extra"] != "yes" || api.gotClear {
+		t.Fatalf("unexpected SaveHook args: method=%v headers=%v clear=%v", api.gotMethod, api.gotHeaders, api.gotClear)
+	}
+	// Bad header line is refused and never echoed back.
+	form.Set("headers", "no-colon-secret")
+	r = httptest.NewRequest("POST", "/app/hooks", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 400 || strings.Contains(w.Body.String(), "no-colon-secret") {
+		t.Fatalf("bad header line: code=%d", w.Code)
 	}
 }
