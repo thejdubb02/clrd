@@ -40,7 +40,7 @@ curl -X PUT https://clrd.example.com/api/v1/topics/alerts/hooks/github \
 - `headers`: optional map of up to 10 secret HTTP headers for plain webhooks
   (such as `{"X-Api-Key": "..."}`). Stored server-side and never returned by
   `GET` (which shows `has_headers: true` instead). In the web inbox, leave
-  Secret headers empty on Edit to keep the saved ones.
+  Headers empty on Edit to keep the saved ones.
 
 Saving again replaces the webhook (send the secret again too) and turns it
 back on. `GET /api/v1/topics/alerts/hooks` lists them,

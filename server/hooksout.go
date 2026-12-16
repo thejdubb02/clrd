@@ -45,7 +45,7 @@ type OutHook struct {
 	URL          string            `json:"url"`
 	Method       string            `json:"method,omitempty"` // HTTP method for plain hooks; "" is POST (#1096)
 	Events       []string          `json:"events"`
-	Secret       string            `json:"secret,omitempty"`  // write only
+	Secret       string            `json:"secret,omitempty"` // write only
 	HasSecret    bool              `json:"has_secret"`
 	Headers      map[string]string `json:"headers,omitempty"` // write only (#1096)
 	HasHeaders   bool              `json:"has_headers"`
