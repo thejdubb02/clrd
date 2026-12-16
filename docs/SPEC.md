@@ -1120,10 +1120,10 @@ resolved`), `ntfy_import` and `cache-expiry` (the cache retention prune).
 | PUT | `/api/v1/topics/{topic}/templates/{name}` | Save a webhook template (section 5). Replaces the whole template; under a built-in name it overrides only the fields given. Scope publish on the topic. |
 | DELETE | `/api/v1/topics/{topic}/templates/{name}` | Remove a saved template. Scope publish on the topic. |
 | POST | `/api/v1/topics/{topic}/templates/{name}/preview` | Dry run: `{payload, headers?, template?}` returns `{notifications}`, what a post of payload would publish, through the same render path, without storing or sending anything and without the secret check. `template` previews an unsaved one. Scope publish on the topic. |
-| GET | `/api/v1/topics/{topic}/hooks` | The topic's outgoing webhooks (secret hidden, `has_secret` shown). Admin. |
-| PUT/DELETE | `/api/v1/topics/{topic}/hooks/{name}` | Save (body `{"url","events","secret","body"}`, replaces and turns it back on; `body` is an optional template, #239; `"kind": "discord"` posts and edits Discord messages, #166; `"kind": "slack"` posts and edits Slack messages and adds reactions, #166; `"kind": "github"` opens and closes GitHub issues, #168) or remove an outgoing webhook. Admin. |
+| GET | `/api/v1/topics/{topic}/hooks` | The topic's outgoing webhooks (secret and headers hidden; `has_secret` and `has_headers` shown). Admin. |
+| PUT/DELETE | `/api/v1/topics/{topic}/hooks/{name}` | Save (body `{"url","method"?,"events","secret","headers"?,"body"}`, replaces and turns it back on; for plain hooks `url` may be a template, `method` defaults to `POST`, `headers` holds up to 10 write-only secret headers, and `body` is an optional template, #239, #1096; `"kind": "discord"` posts and edits Discord messages, #166; `"kind": "slack"` posts and edits Slack messages and adds reactions, #166; `"kind": "github"` opens and closes GitHub issues, #168) or remove an outgoing webhook. Admin. |
 | GET | `/api/v1/topics/{topic}/hooks/{name}/deliveries` | The last 100 deliveries, newest first. Admin. |
-| POST | `/api/v1/topics/{topic}/hooks/preview` | Dry run a body template (`{"body","event"?}`, a sample event without one): returns `{"body"}` as a delivery would send it, sends nothing. Admin. |
+| POST | `/api/v1/topics/{topic}/hooks/preview` | Dry run a body or URL template (`{"body"?,"url"?,"event"?}`, a sample event without one): returns `{"body"?,"url"?}` as a delivery would send it, sends nothing. Admin. |
 | GET/PUT | `/api/v1/hooks/allow` | Private networks and extra ports outgoing webhooks may reach: `{"networks":["192.168.1.0/24"],"ports":[8080]}`, both empty by default, plus `"locked"` (true under `CLRD_HOOK_ALLOW=off`, when PUT is 403 `locked`). PUT needs both fields (`[]` for none), at most 64 of each; a bare address is a single-address network. Full admin. |
 | POST | `/api/v1/watches` | Create a watch. Inputs: `topic`, `url`, `field_path`, `interval`, `rule`, `threshold`, `title`, `message`, `end`, `duration`. Scope publish on the topic. Returns 201 and the watch. |
 | GET | `/api/v1/watches` | Returns `{"watches":[...]}` for the calling token on its publishable topics. |
@@ -1429,20 +1429,30 @@ and `initialize` reports `version` as `serverInfo.version`.
   key (alert fingerprint / `X-Id`) resolves instead of creating. Mapping in `docs/integrations/`.
 - Webhooks in: `POST /{topic}?template=<name>` maps a service's JSON to
   notifications with a Go text/template per field (title, message, priority,
-  tags, click, id, resolve; `each` splits a list). Built-ins: alertmanager,
+  tags, click, image, actions, id, resolve; `each` splits a list). `actions`
+  renders to a JSON array of up to 3 reply actions (same reply id rules as
+  published actions; empty adds no buttons, #1096). Built-ins: alertmanager,
   grafana, github, sentry, stripe, jira, healthchecks, proxmox, zabbix,
-  netdata, jellyfin, arr. A topic owner saves others, or a built-in's secret,
+  netdata, jellyfin, arr, seerr. A topic owner saves others, or a built-in's secret,
   under `/api/v1/topics/{topic}/templates/{name}`. With a secret saved, GitHub,
   Jira, Sentry and Stripe signatures are checked on the raw body; other
   services send it in `X-Clrd-Secret` or `?secret=`. A failed check is 401.
   `X-Markdown` / `?markdown=` work as on any ntfy publish (section 2.1).
   Docs: `docs/integrations/custom-webhooks.md`.
-- Webhooks out: a topic's outgoing webhook POSTs the sync stream event
-  (section 3), or its `body` template rendered against that event (the
-  incoming template functions plus `json`; must render valid JSON, 16 KB at
-  most, or the try fails unsent), on dismissed, acknowledged, resolved, snoozed and `action` (a
-  reply tapped), with `X-Clrd-Event`, `X-Clrd-Delivery` and, with a secret,
-  `X-Clrd-Signature: sha256=<hex HMAC>`. Same address guard as the favicon
+- Webhooks out: a topic's outgoing webhook calls its URL (POST by default, or
+  `method` from `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`; `GET` and
+  `HEAD` send no body) with the sync stream event (section 3), or its `body`
+  template rendered against that event (the incoming template functions plus
+  `json`; must render valid JSON, 16 KB at most, or the try fails unsent), on
+  dismissed, acknowledged, resolved, snoozed and `action` (a reply tapped), with
+  `X-Clrd-Event`, `X-Clrd-Delivery`, `X-Clrd-Signature: sha256=<hex HMAC>` when
+  a secret is set, and up to 10 write-only secret `headers` (shown only as
+  `has_headers`, #1096). For plain hooks, `url` may also be a Go template
+  rendered against the event (at most 2048 characters, must render an http or
+  https URL). When a plain hook runs for an `action` event, clrd marks the
+  notification `actioned` (with the reply value) on 2xx or `failed` (with the
+  error) on failure so the person who tapped sees the result on the card. Same
+  address guard as the favicon
   fetcher, on a connection pool of its own, unless an admin lists networks
   and ports with `PUT /api/v1/hooks/allow` (#237): a dial then passes when
   the address is public or in a listed network and the port is 80, 443 or
@@ -1452,7 +1462,7 @@ and `initialize` reports `version` as `serverInfo.version`.
   A non-2xx `Retry-After` can extend the wait by setting a longer interval,
   capped at an hour. After 24 h of failures the hook is turned off with a
   notification on the topic. Changing its URL or kind discards its queued
-  deliveries. Otherwise retries use the current secret and body.
+  deliveries. Otherwise retries use the current secret, headers and body.
   A hook with `"kind": "discord"`
   (#166, #673; no body or secret) instead posts each new active notification
   (and each scheduled notification when it wakes) to
@@ -1596,8 +1606,8 @@ the rest is the body of a POST or PUT, and state changes add `via: "mcp"`: `dism
 `set_topic(topic, icon?, status_icon?, checkin?, format_check?, device_actions?, keep_resolved?)`, `templates(topic)`,
 `set_template(topic, name, ...)`, `delete_template(topic, name)`,
 `preview_template(topic, name, payload, headers?, template?)`, and, admin
-only, `hooks(topic)`, `set_hook(topic, name, url, events?, secret?, body?)`,
-`preview_hook(topic, body, event?)`, `hook_allow()`, `set_hook_allow(networks, ports)`, `delete_hook(topic, name)`, `hook_deliveries(topic, name)`, `tokens()`,
+only, `hooks(topic)`, `set_hook(topic, name, url, method?, events?, secret?, headers?, body?)`,
+`preview_hook(topic, body?, url?, event?)`, `hook_allow()`, `set_hook_allow(networks, ports)`, `delete_hook(topic, name)`, `hook_deliveries(topic, name)`, `tokens()`,
 `create_token(name, scopes, topics? | grants?, expires?)`, `revoke_token(id)`,
 `rename_token(id, name)`, `rotate_token(id)`,
 `create_agent_invite(name, topics, expires_in?)` (`POST /api/v1/agents/invite`, section 4),

@@ -571,3 +571,67 @@ func TestWaitLocalClear(t *testing.T) {
 		t.Fatalf("another device's local clear ended the wait: %v", got)
 	}
 }
+
+func TestActionHookAndTemplateActionsMCP(t *testing.T) {
+	s, err := server.New(server.Options{DB: filepath.Join(t.TempDir(), "clrd.db"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, admin, err := s.CreateToken(context.Background(), "admin", "allowed", []string{"read", "publish", "admin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(s)
+	run := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+		code, resp := rpc(t, h, "Bearer "+admin, string(payload))
+		r, _ := resp["result"].(map[string]any)
+		if code != 200 || r == nil || r["isError"] == true {
+			t.Fatalf("%s failed (%d): %v", tool, code, resp)
+		}
+		var out map[string]any
+		_ = json.Unmarshal([]byte(r["content"].([]any)[0].(map[string]any)["text"].(string)), &out)
+		return out
+	}
+
+	// set_template with actions field
+	tpl := run("set_template", map[string]any{
+		"topic":   "media",
+		"name":    "custom",
+		"title":   `{{get . "title"}}`,
+		"actions": `[{"label":"Approve","reply":"approve"}]`,
+	})
+	if tpl["actions"] != `[{"label":"Approve","reply":"approve"}]` {
+		t.Fatalf("set_template actions: %v", tpl)
+	}
+
+	// set_hook with templated url, method, and secret headers
+	saved := run("set_hook", map[string]any{
+		"topic":   "media",
+		"name":    "seerr",
+		"url":     `https://seerr.example/api/v1/request/{{get . "notification.external_id"}}/{{if eq (get . "notification.reply") "approve"}}approve{{else}}decline{{end}}`,
+		"method":  "POST",
+		"events":  []string{"action"},
+		"headers": map[string]string{"X-Api-Key": "super-secret-key"},
+	})
+	if saved["has_headers"] != true || saved["headers"] != nil || saved["method"] != "POST" {
+		t.Fatalf("set_hook: %v", saved)
+	}
+
+	// hooks must never return secret header values
+	listed := run("hooks", map[string]any{"topic": "media"})
+	if b, _ := json.Marshal(listed); strings.Contains(string(b), "super-secret-key") {
+		t.Fatalf("hooks leaked secret header: %s", b)
+	}
+
+	// preview_hook with url template
+	prev := run("preview_hook", map[string]any{
+		"topic": "media",
+		"url":   `https://seerr.example/api/v1/request/{{get . "notification.external_id"}}/approve`,
+	})
+	if prev["url"] != "https://seerr.example/api/v1/request/issue-42/approve" {
+		t.Fatalf("preview_hook url: %v", prev)
+	}
+}

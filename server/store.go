@@ -209,6 +209,8 @@ CREATE TABLE IF NOT EXISTS hooks_out (
   kind TEXT NOT NULL DEFAULT '', -- '' or discord (#166)
   rev INTEGER NOT NULL DEFAULT 0, -- changes with url or kind (#878)
   in_secret TEXT NOT NULL DEFAULT '', -- a github hook's key for GitHub's signed close events (#849)
+  method TEXT NOT NULL DEFAULT '', -- HTTP method for plain hooks; '' is POST (#1096)
+  headers TEXT NOT NULL DEFAULT '', -- write-only JSON map of secret headers for plain hooks (#1096)
   PRIMARY KEY (topic, name)
 );
 -- The message a discord hook posted for a notification, to edit it (#166).
@@ -604,7 +606,7 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("add hook_failures table: %w", err)
 	}
-	for _, c := range []string{"body", "kind", "in_secret"} {
+	for _, c := range []string{"body", "kind", "in_secret", "method", "headers"} {
 		if err := addColumn(db, `ALTER TABLE hooks_out ADD COLUMN `+c+` TEXT NOT NULL DEFAULT ''`, "add hooks_out "+c+" column"); err != nil {
 			db.Close()
 			return nil, err

@@ -22,15 +22,25 @@ curl -X PUT https://clrd.example.com/api/v1/topics/alerts/hooks/github \
   -d '{"url": "https://hooks.example.com/clrd", "events": ["resolved"], "secret": "a long random string"}'
 ```
 
-- `url`: http or https. By default clrd refuses private, loopback and
-  link-local addresses and ports other than 80 and 443, the same guard it
-  uses to fetch favicons. For a receiver on your LAN, see
+- `url`: http or https. Plain webhooks may use Go template syntax over the
+  event (for example
+  `https://seerr.example.com/api/v1/request/{{get . "notification.external_id"}}/{{if eq (get . "notification.reply") "approve"}}approve{{else}}decline{{end}}`).
+  By default clrd refuses private, loopback and link-local addresses and ports
+  other than 80 and 443, the same guard it uses to fetch favicons; rendered
+  URLs pass the same check. For a receiver on your LAN, see
   [Receivers on your LAN](#receivers-on-your-lan).
+- `method`: optional HTTP method for plain webhooks: `GET`, `POST`, `PUT`,
+  `PATCH`, `DELETE` or `HEAD` (`POST` by default). `GET` and `HEAD` send no
+  body and refuse a `body` template.
 - `events`: any of `dismissed`, `acknowledged`, `resolved`, `snoozed` and
   `action` (a tapped reply button). Leave it out for all five. A tapped reply
   also acknowledges, so a webhook on `acknowledged` gets it too.
 - `secret`: optional. When set, every request carries
   `X-Clrd-Signature: sha256=<hex HMAC-SHA256 of the body>`.
+- `headers`: optional map of up to 10 secret HTTP headers for plain webhooks
+  (such as `{"X-Api-Key": "..."}`). Stored server-side and never returned by
+  `GET` (which shows `has_headers: true` instead). In the web inbox, leave
+  Headers empty on Edit to keep the saved ones.
 
 Saving again replaces the webhook (send the secret again too) and turns it
 back on. `GET /api/v1/topics/alerts/hooks` lists them,
@@ -93,8 +103,22 @@ curl -X POST https://clrd.example.com/api/v1/topics/alerts/hooks/preview \
 ```
 
 Without `event` it uses a sample resolved notification on the topic; pass an
-event shaped like the one above to try your own. Agents use the MCP tool
-`preview_hook`.
+event shaped like the one above to try your own. You can also pass `url` to
+preview a templated URL. Agents use the MCP tool `preview_hook`.
+
+## Calling an API on a button tap
+
+Combine a reply button (from an [incoming webhook template](custom-webhooks.md)
+or a regular publish) with an outgoing hook subscribed to `action`, a templated
+`url`, an optional `method`, and secret `headers`. Because the API key stays on
+the clrd server, it never ships to client devices.
+
+When an `action` hook succeeds (2xx), clrd marks the notification card
+`<hook> actioned: <reply>`. When it fails, clrd marks the card
+`<hook> failed: <error>` so the person who tapped sees it did not go through,
+and replaces the mark with `actioned` if a retry succeeds.
+
+See [Seerr (Jellyseerr and Overseerr)](seerr.md) for a complete worked example.
 
 ## Receivers on your LAN
 

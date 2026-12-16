@@ -65,6 +65,11 @@
      ],
      "type": "object"
     },
+    "actions": {
+     "description": "Optional Go template rendering a JSON array of reply actions, e.g. [{\"label\":\"Approve\",\"reply\":\"approve\"}]. At most 3 reply actions; empty adds no buttons",
+     "type": "string",
+     "maxLength": 16384
+    },
     "click": {
      "description": "URL opened when the notification is tapped",
      "type": "string"
@@ -882,6 +887,11 @@
   "description": "Save an incoming webhook template: how a service's JSON becomes a notification. Fields other than each and secret are Go templates over the posted JSON, like {{.alert.name}}. Needs title or message unless name is a built-in template.",
   "inputSchema": {
    "properties": {
+    "actions": {
+     "description": "Optional Go template rendering a JSON array of reply actions, e.g. [{\"label\":\"Approve\",\"reply\":\"approve\"}]. At most 3 reply actions; empty adds no buttons",
+     "type": "string",
+     "maxLength": 16384
+    },
     "click": {
      "description": "Link to open",
      "type": "string"
@@ -1029,8 +1039,19 @@
      },
      "type": "array"
     },
+    "headers": {
+     "description": "Optional secret HTTP headers for plain hooks (up to 10, e.g. {\"X-Api-Key\":\"...\"}), stored server-side and never returned",
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     }
+    },
     "kind": {
      "description": "discord: url is a Discord webhook URL; each new notification is posted there and a state change edits that message to say who cleared it. Takes no body or secret. slack: url is https://slack.com/api/chat.postMessage?channel=CHANNEL and secret is a bot token with chat:write and reactions:write. Posts and edits Slack messages and adds reactions. Takes no body. github: url is https://api.github.com/repos/OWNER/REPO and secret a GitHub token that can write issues; each new notification opens an issue (not for anonymous senders or questions, at most 10 an hour), a state change comments on it, a clear or resolve closes it. Empty for a plain webhook",
+     "type": "string"
+    },
+    "method": {
+     "description": "HTTP method for plain hooks: GET, POST, PUT, PATCH, DELETE or HEAD (default POST)",
      "type": "string"
     },
     "name": {
@@ -1046,7 +1067,7 @@
      "type": "string"
     },
     "url": {
-     "description": "http(s) URL to call",
+     "description": "http(s) URL to call; plain hooks may use Go template syntax over the event (such as {{get . \"notification.external_id\"}})",
      "type": "string"
     }
    },
@@ -1074,11 +1095,14 @@
     "topic": {
      "description": "Topic",
      "type": "string"
+    },
+    "url": {
+     "description": "The URL template, as for set_hook",
+     "type": "string"
     }
    },
    "required": [
-    "topic",
-    "body"
+    "topic"
    ],
    "type": "object"
   },

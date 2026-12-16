@@ -18,6 +18,7 @@ import (
 const (
 	MarkSeen     = "seen"
 	MarkActioned = "actioned"
+	MarkFailed   = "failed"
 	maxMarkNote  = 200
 )
 
@@ -110,4 +111,32 @@ func (s *Server) SetMark(ctx context.Context, tok *Token, id, kind, note, link s
 		return []Event{{Type: EventMark, Notification: n}}, nil
 	})
 	return out, err
+}
+
+// setSystemMark records a server-generated mark (such as an outgoing action
+// hook's outcome) on notification id. Missing notifications are ignored.
+func (s *Server) setSystemMark(ctx context.Context, id, byID, by, kind, note string) error {
+	if r := []rune(note); len(r) > maxMarkNote {
+		note = string(r[:maxMarkNote])
+	}
+	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+		n, err := getNotification(ctx, tx, `id = ?`, id)
+		if isNotFound(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		m := Mark{By: by, ByID: byID, Mark: kind, Note: note, At: now()}
+		if i := slices.IndexFunc(n.Marks, func(x Mark) bool { return x.ByID == byID }); i >= 0 {
+			if old := n.Marks[i]; old.By == m.By && old.Mark == m.Mark && old.Note == m.Note && old.Link == m.Link {
+				return nil, nil
+			}
+			n.Marks[i] = m
+		} else {
+			n.Marks = append(n.Marks, m)
+		}
+		return []Event{{Type: EventMark, Notification: n}}, nil
+	})
+	return err
 }
