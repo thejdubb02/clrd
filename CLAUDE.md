@@ -20,6 +20,10 @@ Public open-source project: self-hosted notification server + Android app (F-Dro
   keep bundled assets small. CI fails when the server binary or the release
   APK grows past its budget in `.github/size-budget`; raising one is a
   reviewed one-line change.
+- Built for everyone, not just us (Justin, 2026-12-16, #1096): when a need
+  comes from our own setup, build the general feature any clrd user can turn
+  on, with our case as the first built-in or docs example. No one-off code
+  for our server.
 
 - CI runs on Ubicloud standard runners (`runs-on: ubicloud-standard-2`; `-4` only for the desktop job), never premium ones and never a self-hosted box (Justin, 2026-11-23). The runner image ships the Android SDK; a job installs anything else it needs.
 - Local Android and Go builds and test runs happen on the devbox: the old build box is gone (2026-11-24). The devbox CPU is throttled by the host, so run what the change touches and leave the full suites to CI.
