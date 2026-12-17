@@ -164,27 +164,29 @@ Create with POST /api/v1/watches or MCP create_watch. Input fields: topic, url, 
     <li><strong>Device names and the device log</strong>: so you can tell your devices apart and fix delivery problems.</li>
     <li><strong>Token and password hashes, and session cookies</strong>: to sign you in and keep the server secure.</li>
     <li><strong>Web Push subscriptions and webhook addresses</strong>: to send notifications where you asked them to go.</li>
+    <li><strong>Webhook secrets</strong>: to sign each delivery, so the receiver can check it came from this server.</li>
+    <li><strong>Webhook delivery records</strong>: so the owner can see whether a delivery worked and fix one that failed.</li>
     <li><strong>Link previews, icons and card images</strong>: to show them without your browser contacting other sites.</li>
   </ul>
-  <p>We do not sell or share personal information, use it for advertising, or use sensitive personal information to infer anything about you.</p>
+  <p>We do not sell or share personal information or use it for advertising. A notification or attached file can hold sensitive personal information if someone puts it there; clrd only stores and delivers it, and never uses it to infer anything about you.</p>
 
   <h2>Your rights</h2>
   <p>Depending on where you live, including under the California Consumer Privacy Act, you have the right to:</p>
   <ul>
     <li>know what personal information we hold about you, where it came from, why we use it and who we disclose it to, and get a copy of it;</li>
-    <li>have it deleted;</li>
+    <li>have it deleted, except where the law lets or requires us to keep it, for example to keep the server secure or to meet a legal duty;</li>
     <li>have it corrected if it is wrong;</li>
     <li>opt out of its sale or sharing (we do neither);</li>
-    <li>limit the use of sensitive personal information (we use none beyond signing you in);</li>
-    <li>not be treated differently for using any of these rights.</li>
+    <li>limit the use of sensitive personal information (we use it only to store and deliver what you send);</li>
+    <li>not be treated differently, or retaliated against as an employee, applicant or contractor, for using any of these rights.</li>
   </ul>
   <p>To use a right, contact us by any of the ways below. We answer within 45 days.</p>
 
   <h2>How we verify a request</h2>
-  <p>We check that a request comes from the person the data is about before we act on it. If you have an account on this server, we ask you to confirm the request while signed in, or from the email address or device linked to it. If you sent notifications without an account, we ask for details only the sender would know, such as the topic, the time and the client used, and match them against what we hold. We use what you give us only to verify the request.</p>
+  <p>A request to opt out of sale or sharing, or to limit sensitive personal information, needs no proof of identity. For a request to know, delete or correct, we check that it comes from the person the data is about before we act. If you use this server with an access token or the web inbox, we ask you to confirm the request from a signed-in device. If you sent notifications without signing in, we ask you to describe what you sent, such as the topic, the time, the message and the client used, and we act only when that matches what we hold closely enough to be sure it is yours. We use what you give us only to verify the request.</p>
 
   <h2>Authorized agents</h2>
-  <p>You can have someone else make a request for you. The agent must send written permission signed by you, or a power of attorney, and we may still ask you to confirm your identity with us directly before we act.</p>
+  <p>You can have someone else make a request for you. The agent must send written permission signed by you, and we may ask you to confirm your identity with us directly. If the agent holds a power of attorney under California Probate Code sections 4000 to 4465, we do not ask you to confirm.</p>
 
   <h2>Contact</h2>
   <p>Questions or requests: open an issue on <a href="https://github.com/thejdubb02/clrd/issues">GitHub</a>, email <a href="mailto:privacy@willhitestrategy.org">privacy@willhitestrategy.org</a>, or write to clrd, 1875 Mission St Ste 103 #809, San Francisco, CA 94103.</p>
