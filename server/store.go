@@ -1762,11 +1762,14 @@ func (s *Server) expireDue(ctx context.Context) error {
 // The hyphen keeps this server-owned label out of cleanVia's accepted set.
 const viaCacheExpiry = "cache-expiry"
 
-// prune drops events older than the retention and cleared notifications
-// older than the keep_cleared_days setting. The event log never outlives
-// the cleared rows, so a client further behind gets a reset instead of
-// replaying changes to notifications that are gone.
+// prune drops expired tokens, events older than the retention and cleared
+// notifications older than the keep_cleared_days setting. The event log never
+// outlives the cleared rows, so a client further behind gets a reset instead
+// of replaying changes to notifications that are gone.
 func (s *Server) prune(ctx context.Context) error {
+	if err := s.pruneExpiredTokens(ctx, now()); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := now()
