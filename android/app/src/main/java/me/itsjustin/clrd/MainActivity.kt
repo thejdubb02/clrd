@@ -525,7 +525,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         containerColor = b.paper,
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == Tab.Inbox && configured) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
+            if (tab == Tab.Inbox && configured && app.sendButton) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
                 Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_title))
             }
         },
@@ -582,14 +582,14 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     if (top && ms.wiggle != wiggled) list.requestScrollToItem(0)
                     if (shown.isEmpty() && ms.ghosts.isEmpty()) Empty(tab) else LazyColumn(
                         state = list,
-                        // Room under the last card for the Send button on the inbox.
+                        // Room under the last card for the Undo toast and the Send button on the inbox.
                         // Each card carries the 10 dp below it, so a leaving card closes its gap as it shrinks (#726).
                         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, if (tab == Tab.Inbox) 78.dp else 6.dp),
                     ) {
                         items(ms.shown(entries), key = { if (it is Ghost) "gone\u0000" + it.entry.key else (it as Entry).key }) { e ->
                           Box(if (e is Ghost) Modifier else Modifier.padding(bottom = CARD_GAP)) {
                             if (e is Ghost) {
-                                Gone(e, still, { ms.ghosts.remove(e); swept++ }) { why ->
+                                Gone(e, still, { ms.drop(e.entry.key); swept++ }) { why ->
                                     when (val g = e.entry) { is Stack -> StackCard(g, false, null, {}, gone = why) {}; is One -> Card(g.n, end = { why() }) }
                                 }
                                 return@Box
@@ -2229,6 +2229,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     var stack by remember { mutableStateOf(app.stack) }
     var drop by remember { mutableStateOf(app.dropCleared) }
     var fast by remember { mutableStateOf(app.fastSwipe) }
+    var sendOn by remember { mutableStateOf(app.sendButton) }
     var shade by remember { mutableStateOf(app.shadeClears) }
     var query by rememberSaveable { mutableStateOf("") }
     val topics by app.db.dao().topics().collectAsState(emptyList())
@@ -2494,6 +2495,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
             }
             "shade-clears" -> Toggle(R.string.shade_clears, R.string.shade_clears_explain, shade) { on -> shade = on; app.shadeClears = on }
             "full-swipe" -> Toggle(R.string.fast_swipe, R.string.fast_swipe_explain, fast) { on -> fast = on; app.fastSwipe = on }
+            "send-button" -> Toggle(R.string.send_button, R.string.send_button_explain, sendOn) { on -> sendOn = on; app.sendButton = on }
             "swipe" -> SwipeSettings(app)
             "formatting" -> DisplaySettings(app)
             "sound" -> SoundSettings(app, resumes)

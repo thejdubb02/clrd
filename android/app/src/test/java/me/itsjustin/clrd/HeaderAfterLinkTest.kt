@@ -35,7 +35,15 @@ class HeaderAfterLinkTest {
         rule.onNodeWithText(app.getString(R.string.status_offline)).assertExists()
     }
 
+    @Test fun sendIsOffOutOfTheBox() {
+        app.io.submit { app.saveTo("https://a.example", "tok") }.get(10, TimeUnit.SECONDS)
+        rule.setContent { Home(app, null, 0, 0) {} }
+        rule.onNodeWithText(app.getString(R.string.tab_inbox)).performClick()
+        rule.onNodeWithContentDescription(app.getString(R.string.send_title)).assertDoesNotExist()
+    }
+
     @Test fun sendShowsAfterALinkWhileTheInboxIsOpen() {
+        app.sendButton = true // a Settings toggle, off out of the box
         rule.setContent { Home(app, null, 0, 0) {} }
         rule.onNodeWithText(app.getString(R.string.tab_inbox)).performClick()
         rule.onNodeWithContentDescription(app.getString(R.string.send_title)).assertDoesNotExist()

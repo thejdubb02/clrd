@@ -285,6 +285,11 @@ class App : Application() {
         get() = prefs.getBoolean("fast_swipe", false)
         set(v) = prefs.edit().putBoolean("fast_swipe", v).apply()
 
+    /** The inbox's Send button (#150). Off out of the box: most people only read, and it sat over a card's Clear. */
+    var sendButton: Boolean
+        get() = prefs.getBoolean("send_button", false)
+        set(v) = prefs.edit().putBoolean("send_button", v).apply()
+
     var dropCleared: Boolean
         get() = prefs.getBoolean("drop_cleared", false)
         set(v) = prefs.edit().putBoolean("drop_cleared", v).apply()
@@ -395,7 +400,7 @@ class App : Application() {
         /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "config_gen" is kept so a sign-in number never comes back. */
         val APPEARANCES = setOf("system", "light", "dark")
         const val UNSENT = "appearance_unsent" // per server, in its own file
-        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
+        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "send_button", "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
 

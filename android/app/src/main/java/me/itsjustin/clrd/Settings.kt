@@ -17,6 +17,7 @@ internal val SETTINGS = listOf(
     Setting(R.string.section_inbox, "stack", R.string.stack, R.string.stack_explain, listOf("group", "fold", "bundle", "collapse")),
     Setting(R.string.section_inbox, "swipe", R.string.swipe_settings, R.string.swipe_explain, listOf("swipe", "gesture", "slide", "buttons")),
     Setting(R.string.section_inbox, "full-swipe", R.string.fast_swipe, R.string.fast_swipe_explain, listOf("swipe", "fast", "gesture", "one move")),
+    Setting(R.string.section_inbox, "send-button", R.string.send_button, R.string.send_button_explain, listOf("send", "publish", "compose", "new message", "button")),
     Setting(R.string.section_inbox, "snooze", R.string.snooze_settings, R.string.snooze_explain, listOf("later", "remind", "postpone", "default time")),
     Setting(R.string.section_inbox, "drop-cleared", R.string.drop_cleared, R.string.drop_cleared_explain, listOf("hide", "cleared tab", "remove")),
     Setting(R.string.section_display, "formatting", R.string.formatting_settings, R.string.formatting_explain, listOf("markdown", "bold", "links", "site icon", "favicon", "preview")),

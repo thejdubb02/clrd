@@ -139,6 +139,8 @@
     <string name="shade_clears">Swipe clears everywhere</string>
     <string name="shade_clears_explain">Swiping a notification out of the shade only hides it on this phone. Turn this on and swiping one away clears it on every device. Swiping a group away or tapping Clear all still only hides them here.</string>
     <string name="fast_swipe">Full swipe acts</string>
+    <string name="send_button">Send button</string>
+    <string name="send_button_explain">Shows a Send button on the inbox, to post a notification from this phone.</string>
     <string name="fast_swipe_explain">A swipe on a card shows its buttons, and nothing happens until you tap one. Turn this on and a swipe all the way across runs the first button on that side, the one nearest the edge. A clear can still be undone.</string>
     <string name="swipe_settings">Swipe buttons</string>
     <string name="swipe_explain">The buttons a swipe on a card shows, numbered from the screen edge. Tap to add or take one off. Saved on your server, so every device shows the same. This app has no Resolve button yet, so it skips that one.</string>
