@@ -81,9 +81,11 @@ clrd token list
 Scopes: `read` (see and act on notifications), `publish` (send), `admin`
 (manage tokens). `--topics` limits a token to those topics. `--expires`
 (`30d`, `12h`, or an RFC 3339 time) makes it stop working then, open
-streams included; leave it out for a token that never expires. Revoke with
-`DELETE /api/v1/tokens/{id}` (ids are in `GET /api/v1/tokens`); open streams for that token close
-at once. `PUT /api/v1/tokens/{id}` with `{"name":"..."}` renames one, and
+streams included; leave it out for a token that never expires. At startup and
+then hourly, clrd removes expired tokens, their watches and their linked devices.
+Revoke with `DELETE /api/v1/tokens/{id}` (ids are in `GET /api/v1/tokens`);
+open streams for that token close at once. `PUT /api/v1/tokens/{id}` with
+`{"name":"..."}` renames one, and
 `POST /api/v1/tokens/{id}/rotate` gives it a new secret under the same id.
 
 `POST /api/v1/tokens` with an admin token makes one over the API. Instead of

@@ -160,6 +160,61 @@ func TestTokenExpiryInput(t *testing.T) {
 	}
 }
 
+func TestTokenExpiryPrune(t *testing.T) {
+	ctx := t.Context()
+	s, ts, admin := newTest(t)
+	expiring, raw, err := s.CreateTokenExpiring(ctx, "expiring", ApproveAllowed, "1h", []string{ScopeRead, ScopePublish}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future, _, err := s.CreateTokenExpiring(ctx, "future", ApproveAllowed, "1h", []string{ScopeRead}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, cookie := signIn(t, ts, `{"token":"`+raw+`"}`, firefoxLinux, nil)
+	if cookie == nil {
+		t.Fatal("sign in with expiring token")
+	}
+	browser := s.lookupToken(ctx, cookie.Value)
+	phone, _, err := s.childToken(ctx, browser, browser.ID, "nested-phone", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, watch := call(t, ts, "POST", "/api/v1/watches", raw, map[string]any{
+		"topic": "market", "url": "https://example.com/price", "field_path": "price",
+		"rule": "above", "threshold": 100, "title": "Price", "message": "Now {value}",
+	})
+	if code != 201 {
+		t.Fatalf("create watch: %d %v", code, watch)
+	}
+	if _, err := s.db.Exec(`UPDATE tokens SET expires_at = ? WHERE id = ?`, ms(now()), expiring.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	code, list := call(t, ts, "GET", "/api/v1/tokens", admin, nil)
+	if code != 200 {
+		t.Fatalf("list tokens: %d %v", code, list)
+	}
+	listed := map[string]bool{}
+	for _, token := range list["tokens"].([]any) {
+		listed[token.(map[string]any)["id"].(string)] = true
+	}
+	if listed[expiring.ID] || !listed[future.ID] || len(listed) != 2 {
+		t.Fatalf("expected only the admin and future token: %v", list)
+	}
+	var remaining int
+	if err := s.db.QueryRow(`SELECT
+		(SELECT count(*) FROM tokens WHERE id IN (?, ?)) +
+		(SELECT count(*) FROM sessions WHERE token_id IN (?, ?)) +
+		(SELECT count(*) FROM watches WHERE id = ?)`,
+		browser.ID, phone.ID, browser.ID, phone.ID, watch["id"]).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("expired token's linked rows remaining: %d, err: %v", remaining, err)
+	}
+}
+
 // Setup counts only unexpired admins, checking the whole parent chain so a
 // browser session row (null expires_at) under an expired admin does not keep
 // setup closed (#1040).
