@@ -1,0 +1,1 @@
+- Android: clearing several cards in a row no longer drops a leaving card below the next one before it closes.

@@ -90,6 +90,20 @@ class MotionTest {
         assertTrue(s.ghosts.isEmpty())
     }
 
+    @Test fun clearingTheTopCardOverAndOverKeepsEachLeavingCardOnTop() {
+        val s = MotionState()
+        fun shown(vararg ids: String) = s.shown(ones(*ids)).map { if (it is Ghost) "-" + it.entry.key else (it as Entry).key }
+        s.step(ones("a", "b", "c", "d"), 1000, { null }, right)
+        s.step(ones("b", "c", "d"), 1100, { mark() }, right)
+        s.step(ones("c", "d"), 1200, { mark() }, right)
+        s.step(ones("d"), 1300, { mark() }, right)
+        assertEquals(listOf("-a", "-b", "-c", "d"), shown("d")) // the third one no longer lands above the second
+        s.drop("a") // the first is done: the others stay above the card that was below them
+        assertEquals(listOf("-b", "-c", "d"), shown("d"))
+        s.step(ones(), 1400, { mark() }, right)
+        assertEquals(listOf("-b", "-c", "-d"), shown())
+    }
+
     @Test fun nothingIsMarkedWhileTheAppIsAway() {
         val app = ApplicationProvider.getApplicationContext<App>()
         app.front = false

@@ -1,0 +1,1 @@
+- Android: the inbox Send button is now off by default, so it no longer covers a card's Clear while the Undo toast shows. Turn it on in Settings, Inbox, Send button.

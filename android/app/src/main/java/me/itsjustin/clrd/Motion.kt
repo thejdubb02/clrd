@@ -95,19 +95,27 @@ internal class MotionState {
     var wiggle: String? = null
 
     fun step(next: List<Entry>, now: Long, moved: (String) -> Moved?, toward: (String) -> Int) {
-        ghosts.removeAll { now - it.born > it.life + 1000 } // one that left off screen never ran
+        ghosts.filter { now - it.born > it.life + 1000 }.forEach { drop(it.entry.key) } // one that left off screen never ran
         val p = prev
         if (p == next) return
         prev = next
         if (p == null) return
+        val drawn = shown(p) // the list as last drawn, cards still leaving included
         val keys = next.mapTo(HashSet()) { it.key }
-        ghosts.removeAll { it.entry.key in keys } // an Undo during the hold brings the card back at once
+        ghosts.removeAll { it.entry.key in keys } // an Undo during the hold brings the card back at once, into the same slot
         val m = motion(p, next, now, moved, toward)
-        // count the cards still leaving above, so two leaving at once keep their order
-        m.gone.forEach { g -> ghosts += g.copy(index = g.index + ghosts.count { it.index <= g.index }) }
+        // a leaving card takes the slot it was drawn in, so cards leaving one after another keep their order
+        m.gone.forEach { g -> ghosts += g.copy(index = drawn.indexOf(p[g.index])) }
         arrived.values.removeIf { now - it > FRESH_MS }
         m.arrive.forEach { arrived[it] = now }
         m.arrive.firstOrNull()?.let { wiggle = it }
+    }
+
+    /** A leaving card is done: the ones below move up a slot, or one would fall under the card that was below it. */
+    fun drop(key: String) {
+        val g = ghosts.firstOrNull { it.entry.key == key } ?: return
+        ghosts.remove(g)
+        ghosts.replaceAll { if (it.index > g.index) it.copy(index = it.index - 1) else it }
     }
 
     /** The list with each leaving card back at its old place. */
