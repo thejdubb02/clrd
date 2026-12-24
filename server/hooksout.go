@@ -205,18 +205,9 @@ func queueHooks(tx *sql.Tx, e *Event, t time.Time) error {
 	ev, alt := e.Notification.State, e.Notification.State
 	if e.replied {
 		ev, alt = "action", Acknowledged
-		// Only the newest answer goes out: an older one still waiting, or out
-		// now, is not sent again and marks nothing (#1103). Turned-off hooks
-		// count too, since turning one on again sends what it has waiting.
-		if _, err := tx.Exec(`DELETE FROM hook_deliveries WHERE topic = ? AND status = 'pending' AND event = 'action'
-			AND json_extract(body, '$.notification.id') = ?
-			AND name IN (SELECT name FROM hooks_out WHERE topic = ? AND kind = '')`,
-			e.Notification.Topic, e.Notification.ID, e.Notification.Topic); err != nil {
-			return err
-		}
 	}
-	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at, drops_older)
-		SELECT h.topic, h.name, ?, ?, ?, ?, ?, 1 FROM hooks_out h
+	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at)
+		SELECT h.topic, h.name, ?, ?, ?, ?, ? FROM hooks_out h
 		WHERE h.topic = ? AND h.enabled = 1 AND EXISTS (SELECT 1 FROM json_each(h.events) WHERE value IN (?, ?))
 		  AND (h.kind = ''
 		    OR EXISTS (SELECT 1 FROM hook_posts p WHERE p.topic = h.topic AND p.name = h.name AND p.id = ?)
@@ -1016,19 +1007,33 @@ func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, up
 	return err
 }
 
-// stopOldAnswers fails plain hooks' waiting answers that an older server queued.
-// It left an answer waiting after a newer one replaced it, and the database
-// cannot always tell, so none is sent (#1103). drops_older is 1 on what
-// queueHooks wrote, also after a rollback and a new upgrade.
-func stopOldAnswers(db *sql.DB) error {
-	if err := addColumn(db, `ALTER TABLE hook_deliveries ADD COLUMN drops_older INTEGER NOT NULL DEFAULT 0`, "add hook_deliveries drops_older column"); err != nil {
+// addAnswerTrigger makes the database drop a plain hook's waiting answer when
+// the card is answered again, so only the newest answer goes out (#1103): an
+// older one still waiting, or out now, is not sent again and marks nothing.
+// Turned-off hooks count too, since turning one on sends what it has waiting.
+// It is a trigger so it also holds while an older server runs after a
+// rollback. Answers queued before it was there may be replaced already, and
+// the database cannot always tell, so those fail and are not sent.
+func addAnswerTrigger(tx *sql.Tx) error {
+	// saveNotification stores the card before queueHooks queues its answer. An
+	// answered card must be reopened, which empties reply, to be answered again.
+	if _, err := tx.Exec(`CREATE TRIGGER hook_new_answer AFTER UPDATE OF reply ON notifications
+		WHEN NEW.reply != '' AND OLD.reply = ''
+		BEGIN DELETE FROM hook_deliveries WHERE topic = NEW.topic AND status = 'pending' AND event = 'action'
+			AND CASE WHEN json_valid(body) THEN json_extract(body, '$.notification.id') END = NEW.id
+			AND name IN (SELECT name FROM hooks_out WHERE topic = NEW.topic AND kind = ''); END`); err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			return nil
+		}
 		return err
 	}
-	_, err := db.Exec(`UPDATE hook_deliveries SET status = 'failed', updated_at = ?,
+	if _, err := tx.Exec(`UPDATE hook_deliveries SET status = 'failed', updated_at = ?,
 		error = 'not sent: queued by an older clrd, and a newer answer may have replaced it'
-		WHERE status = 'pending' AND event = 'action' AND drops_older = 0
-		AND EXISTS (SELECT 1 FROM hooks_out h WHERE h.topic = hook_deliveries.topic AND h.name = hook_deliveries.name AND h.kind = '')`, ms(now()))
-	return err
+		WHERE status = 'pending' AND event = 'action'
+		AND EXISTS (SELECT 1 FROM hooks_out h WHERE h.topic = hook_deliveries.topic AND h.name = hook_deliveries.name AND h.kind = '')`, ms(now())); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const hookOffTitle = "Webhook turned off"

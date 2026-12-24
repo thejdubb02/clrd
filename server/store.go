@@ -620,9 +620,9 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if err := stopOldAnswers(db); err != nil {
+	if err := migrateDB(db, addAnswerTrigger); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("stop old answers: %w", err)
+		return nil, fmt.Errorf("add hook_new_answer trigger: %w", err)
 	}
 	if err := addColumn(db, `ALTER TABLE sessions ADD COLUMN phone INTEGER NOT NULL DEFAULT 0`, "add sessions phone column"); err != nil {
 		db.Close()

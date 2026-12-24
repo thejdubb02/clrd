@@ -2290,15 +2290,14 @@ func TestHooksOutNewerAnswerDropsOlder(t *testing.T) {
 // and its database cannot always tell. So an answer it queued is not sent after
 // an upgrade, and shows as failed. An answer this server queued still is.
 func TestHooksOutUpgradeStopsOldAnswers(t *testing.T) {
-	const old = `UPDATE hook_deliveries SET drops_older = 0` // as an older server's insert leaves it
+	const old = `DROP TRIGGER hook_new_answer` // the database as an older server left it
 	for _, tc := range []struct {
 		name string
 		exec []string
 		sent bool
 	}{
 		{"restart", nil, true},
-		{"upgrade", []string{`ALTER TABLE hook_deliveries DROP COLUMN drops_older`}, false},
-		{"back from a rollback", []string{old}, false},
+		{"upgrade", []string{old}, false},
 		{"damaged body", []string{old, `UPDATE hook_deliveries SET body = '{'`}, false},
 		{"another event", []string{old, `UPDATE hook_deliveries SET event = 'resolved'`}, true},
 		{"already sent", []string{old, `UPDATE hook_deliveries SET status = 'ok'`}, false},
@@ -2341,6 +2340,39 @@ func TestHooksOutUpgradeStopsOldAnswers(t *testing.T) {
 				t.Errorf("status %q, error %q", status, msg)
 			}
 		})
+	}
+}
+
+// #1103: after a rollback an older server stores answers with its own code, so
+// the database itself drops the answer a new one replaces. SQL stands in for
+// that server here.
+func TestHooksOutRollbackDropsReplacedAnswer(t *testing.T) {
+	s, ts, admin := newTest(t)
+	pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+	call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{"url": "https://example.com/x", "events": []string{"action"}})
+	var ids []string
+	for range 2 { // the second card's answer stays
+		_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
+			"actions": []map[string]any{{"label": "Approve", "reply": "approve"}}})
+		ids = append(ids, n["id"].(string))
+		call(t, ts, "POST", "/api/v1/notifications/"+ids[len(ids)-1]+"/reply", admin, map[string]any{"reply": "approve"})
+	}
+	waiting := func(want int) {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM hook_deliveries WHERE status = 'pending'`).Scan(&n); err != nil || n != want {
+			t.Errorf("%d waiting (%v), want %d", n, err, want)
+		}
+	}
+	waiting(2)
+	for _, step := range []struct {
+		reply string
+		want  int
+	}{{"", 2}, {"approve", 1}} { // reopened, then the same answer again
+		if _, err := s.db.Exec(`UPDATE notifications SET reply = ? WHERE id = ?`, step.reply, ids[0]); err != nil {
+			t.Fatal(err)
+		}
+		waiting(step.want)
 	}
 }
 
