@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS hooks_out (
   failing_since INTEGER, -- first failure since the last 2xx
   body TEXT NOT NULL DEFAULT '', -- a template for the POST body; '' sends the event (#239)
   kind TEXT NOT NULL DEFAULT '', -- '' or discord (#166)
-  rev INTEGER NOT NULL DEFAULT 0, -- changes with url or kind (#878)
+  rev INTEGER NOT NULL DEFAULT 0, -- changes with url, kind or method (#878)
   in_secret TEXT NOT NULL DEFAULT '', -- a github hook's key for GitHub's signed close events (#849)
   method TEXT NOT NULL DEFAULT '', -- HTTP method for plain hooks; '' is POST (#1096)
   headers TEXT NOT NULL DEFAULT '', -- write-only JSON map of secret headers for plain hooks (#1096)
@@ -619,6 +619,15 @@ func openDB(path string) (*sql.DB, error) {
 	if err := addColumn(db, `ALTER TABLE hooks_out ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`, "add hooks_out rev column"); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// An older server knows no methods and leaves this empty, for its POST (#1103).
+	if err := addColumn(db, `ALTER TABLE hook_deliveries ADD COLUMN method TEXT NOT NULL DEFAULT ''`, "add hook_deliveries method column"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := migrateDB(db, addAnswerTrigger); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("add hook_new_answer trigger: %w", err)
 	}
 	if err := addColumn(db, `ALTER TABLE sessions ADD COLUMN phone INTEGER NOT NULL DEFAULT 0`, "add sessions phone column"); err != nil {
 		db.Close()
@@ -1573,6 +1582,7 @@ func (s *Server) Reply(ctx context.Context, tok *Token, id, reply, text, via str
 			}
 		}
 		out, n.Reply, n.ReplyText, n.State, n.SnoozeUntil = n, reply, text, Acknowledged, nil
+		n.dropHookMarks()
 		n.setBy(tok)
 		n.stopRepeat()
 		// A tap on a confirm prompt is not an answer to the topic's hooks.

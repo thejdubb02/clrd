@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -113,30 +114,37 @@ func (s *Server) SetMark(ctx context.Context, tok *Token, id, kind, note, link s
 	return out, err
 }
 
-// setSystemMark records a server-generated mark (such as an outgoing action
-// hook's outcome) on notification id. Missing notifications are ignored.
-func (s *Server) setSystemMark(ctx context.Context, id, byID, by, kind, note string) error {
+// hookMark starts the by_id of an outgoing hook's marks; the rest is its name.
+const hookMark = "hook:"
+
+// dropHookMarks takes off outgoing hooks' marks as n is answered: they are
+// about the answer before (#1103).
+func (n *Notification) dropHookMarks() {
+	n.Marks = slices.DeleteFunc(n.Marks, func(m Mark) bool { return strings.HasPrefix(m.ByID, hookMark) })
+}
+
+// systemMark puts a server-generated mark (such as an outgoing action hook's
+// outcome) on notification id and returns the event for s.write. A missing
+// notification is ignored.
+func systemMark(ctx context.Context, tx *sql.Tx, id, byID, by, kind, note string) ([]Event, error) {
 	if r := []rune(note); len(r) > maxMarkNote {
 		note = string(r[:maxMarkNote])
 	}
-	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
-		n, err := getNotification(ctx, tx, `id = ?`, id)
-		if isNotFound(err) {
+	n, err := getNotification(ctx, tx, `id = ?`, id)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := Mark{By: by, ByID: byID, Mark: kind, Note: note, At: now()}
+	if i := slices.IndexFunc(n.Marks, func(x Mark) bool { return x.ByID == byID }); i >= 0 {
+		if old := n.Marks[i]; old.By == m.By && old.Mark == m.Mark && old.Note == m.Note && old.Link == m.Link {
 			return nil, nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		m := Mark{By: by, ByID: byID, Mark: kind, Note: note, At: now()}
-		if i := slices.IndexFunc(n.Marks, func(x Mark) bool { return x.ByID == byID }); i >= 0 {
-			if old := n.Marks[i]; old.By == m.By && old.Mark == m.Mark && old.Note == m.Note && old.Link == m.Link {
-				return nil, nil
-			}
-			n.Marks[i] = m
-		} else {
-			n.Marks = append(n.Marks, m)
-		}
-		return []Event{{Type: EventMark, Notification: n}}, nil
-	})
-	return err
+		n.Marks[i] = m
+	} else {
+		n.Marks = append(n.Marks, m)
+	}
+	return []Event{{Type: EventMark, Notification: n}}, nil
 }

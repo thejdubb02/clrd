@@ -116,7 +116,8 @@ the clrd server, it never ships to client devices.
 When an `action` hook succeeds (2xx), clrd marks the notification card
 `<hook> actioned: <reply>`. When it fails, clrd marks the card
 `<hook> failed: <error>` so the person who tapped sees it did not go through,
-and replaces the mark with `actioned` if a retry succeeds.
+and replaces the mark with `actioned` if a retry succeeds. Answering the card
+again removes the mark for the answer before.
 
 See [Seerr (Jellyseerr and Overseerr)](seerr.md) for a complete worked example.
 
@@ -302,9 +303,14 @@ to order them.
 If a webhook keeps failing for 24 hours, clrd turns it off and posts a
 notification to the topic saying so. Save it again to turn it back on.
 Deliveries still waiting can go out once it is back on at the same destination.
-Each try uses the saved secret and body template. Changing the destination
-URL or kind drops pending deliveries for the old destination. A webhook with
-nothing to send stays on;
+Each try uses the saved secret and body template. Changing the
+URL, kind or method drops pending deliveries. For plain webhooks, answering a
+card again drops an older answer to it that is still waiting for a retry, so
+only the newest answer is tried again. A request already on its way when you
+change the webhook or the answer is not called back. After an upgrade from a
+version without this, answers still waiting are not sent and show as `failed`:
+reopen the card and answer it again to send one. A webhook with nothing to
+send stays on;
 the next failure after 24 hours of failing turns it off at once.
 
 Saving the webhook resolves its turn-off notice. Publisher alerts on the
