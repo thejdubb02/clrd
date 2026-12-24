@@ -2200,6 +2200,62 @@ func TestHooksOutMethodChangeDropsPending(t *testing.T) {
 	}
 }
 
+// #1103: an older server knows no methods. After a rollback it queues and sends
+// a POST, even for a hook saved with another method, so the retry after the
+// next upgrade is a POST too. SQL stands in for that server here.
+func TestHooksOutRollbackKeepsMethod(t *testing.T) {
+	s, ts, admin := newTest(t)
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	var mu sync.Mutex
+	var got []string
+	srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, r.Method)
+	})
+	if code, h := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/h", admin, map[string]any{"url": srv.URL, "method": "DELETE", "events": []string{"resolved"}}); code != 200 {
+		t.Fatalf("save: %d %v", code, h)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at) VALUES ('ops', 'h', 1, 'resolved', '{}', 0, ?)`, ms(now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.deliverHooks(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, n := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "ops", "message": "m"})
+	call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/resolve", admin, nil)
+	if err := s.deliverHooks(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"POST", "DELETE"}) {
+		t.Fatalf("sent %v, want the older server's POST, then this one's DELETE", got)
+	}
+}
+
+// #1103: a card whose marks cannot be read must not undo the saved outcome,
+// or a delivery that went out is sent again and again.
+func TestHooksOutDamagedMarksKeepOutcome(t *testing.T) {
+	s, ts, admin := newTest(t)
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+	srv, hits := counter(t, func(http.ResponseWriter, *http.Request) {})
+	call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{"url": srv.URL, "events": []string{"action"}})
+	_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
+		"actions": []map[string]any{{"label": "Approve", "reply": "approve"}}})
+	call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/reply", admin, map[string]any{"reply": "approve"})
+	if _, err := s.db.Exec(`UPDATE notifications SET marks = '{'`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.deliverHooks(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Errorf("%d sent, want 1", hits.Load())
+	}
+}
+
 // #1103: once a card is answered again, the older answer's delivery is not
 // sent again and does not mark the card, whether it waits for a retry or is
 // out when the new answer comes.
@@ -2300,6 +2356,7 @@ func TestHooksOutUpgradeStopsOldAnswers(t *testing.T) {
 		{"upgrade", []string{old}, false},
 		{"damaged body", []string{old, `UPDATE hook_deliveries SET body = '{'`}, false},
 		{"another event", []string{old, `UPDATE hook_deliveries SET event = 'resolved'`}, true},
+		{"another event and method", []string{old, `UPDATE hook_deliveries SET event = 'resolved'`, `UPDATE hooks_out SET method = 'PUT'`}, false},
 		{"already sent", []string{old, `UPDATE hook_deliveries SET status = 'ok'`}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

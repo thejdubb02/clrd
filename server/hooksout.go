@@ -206,8 +206,8 @@ func queueHooks(tx *sql.Tx, e *Event, t time.Time) error {
 	if e.replied {
 		ev, alt = "action", Acknowledged
 	}
-	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at)
-		SELECT h.topic, h.name, ?, ?, ?, ?, ? FROM hooks_out h
+	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at, method)
+		SELECT h.topic, h.name, ?, ?, ?, ?, ?, h.method FROM hooks_out h
 		WHERE h.topic = ? AND h.enabled = 1 AND EXISTS (SELECT 1 FROM json_each(h.events) WHERE value IN (?, ?))
 		  AND (h.kind = ''
 		    OR EXISTS (SELECT 1 FROM hook_posts p WHERE p.topic = h.topic AND p.name = h.name AND p.id = ?)
@@ -221,7 +221,7 @@ type hookJob struct {
 	id                 int64
 	topic, name, event string
 	url, secret, body  string
-	method, headers    string
+	method, headers    string // the method is the delivery's own, "" is POST (#1103)
 	kind               string
 	tmpl               string // the hook's body template, rendered at each try
 	attempts           int
@@ -321,7 +321,7 @@ func (s *Server) deliverHooks(ctx context.Context) error {
 	}
 	// ponytail: a discord hook sends one delivery per tick, oldest first, so an
 	// edit never passes the post it edits; a burst of 100 takes about 200 s.
-	rows, err := s.db.QueryContext(ctx, `SELECT d.id, d.topic, d.name, d.event, h.url, h.secret, d.body, h.body, h.kind, h.method, h.headers, d.attempts, h.rev
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id, d.topic, d.name, d.event, h.url, h.secret, d.body, h.body, h.kind, d.method, h.headers, d.attempts, h.rev
 		FROM hook_deliveries d JOIN hooks_out h ON h.topic = d.topic AND h.name = d.name
 		WHERE d.status = 'pending' AND d.next_at <= ? AND h.enabled = 1 AND (h.kind != 'github' OR NOT ?)
 		AND (h.kind = '' OR NOT EXISTS (SELECT 1 FROM hook_deliveries p
@@ -1002,7 +1002,12 @@ func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, up
 		if ok {
 			kind, note = MarkActioned, ev.Notification.Reply
 		}
-		return systemMark(ctx, tx, ev.Notification.ID, hookMark+j.name, j.name, kind, note)
+		evs, err := systemMark(ctx, tx, ev.Notification.ID, hookMark+j.name, j.name, kind, note)
+		if err != nil { // keep the outcome, or a delivery that went out is sent again
+			s.log.Warn("mark card with webhook outcome", "hook", j.name, "err", err)
+			return nil, nil
+		}
+		return evs, nil
 	})
 	return err
 }
@@ -1013,7 +1018,9 @@ func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, up
 // Turned-off hooks count too, since turning one on sends what it has waiting.
 // It is a trigger so it also holds while an older server runs after a
 // rollback. Answers queued before it was there may be replaced already, and
-// the database cannot always tell, so those fail and are not sent.
+// the database cannot always tell, so those fail and are not sent. So do
+// deliveries it left for a hook with another method than POST, since they do
+// not say which method they were queued with.
 func addAnswerTrigger(tx *sql.Tx) error {
 	// saveNotification stores the card before queueHooks queues its answer. An
 	// answered card must be reopened, which empties reply, to be answered again.
@@ -1028,9 +1035,9 @@ func addAnswerTrigger(tx *sql.Tx) error {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE hook_deliveries SET status = 'failed', updated_at = ?,
-		error = 'not sent: queued by an older clrd, and a newer answer may have replaced it'
-		WHERE status = 'pending' AND event = 'action'
-		AND EXISTS (SELECT 1 FROM hooks_out h WHERE h.topic = hook_deliveries.topic AND h.name = hook_deliveries.name AND h.kind = '')`, ms(now())); err != nil {
+		error = 'not sent: queued by an older clrd, and may be out of date'
+		WHERE status = 'pending' AND EXISTS (SELECT 1 FROM hooks_out h WHERE h.topic = hook_deliveries.topic
+			AND h.name = hook_deliveries.name AND h.kind = '' AND (event = 'action' OR h.method NOT IN ('', 'POST')))`, ms(now())); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -620,6 +620,11 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	// An older server knows no methods and leaves this empty, for its POST (#1103).
+	if err := addColumn(db, `ALTER TABLE hook_deliveries ADD COLUMN method TEXT NOT NULL DEFAULT ''`, "add hook_deliveries method column"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := migrateDB(db, addAnswerTrigger); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("add hook_new_answer trigger: %w", err)
