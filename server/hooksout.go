@@ -215,8 +215,8 @@ func queueHooks(tx *sql.Tx, e *Event, t time.Time) error {
 			return err
 		}
 	}
-	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at)
-		SELECT h.topic, h.name, ?, ?, ?, ?, ? FROM hooks_out h
+	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at, drops_older)
+		SELECT h.topic, h.name, ?, ?, ?, ?, ?, 1 FROM hooks_out h
 		WHERE h.topic = ? AND h.enabled = 1 AND EXISTS (SELECT 1 FROM json_each(h.events) WHERE value IN (?, ?))
 		  AND (h.kind = ''
 		    OR EXISTS (SELECT 1 FROM hook_posts p WHERE p.topic = h.topic AND p.name = h.name AND p.id = ?)
@@ -1016,23 +1016,18 @@ func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, up
 	return err
 }
 
-// dropReplacedAnswers removes plain hooks' waiting answers that a newer one
-// replaced. queueHooks does this as each answer comes; this is for a queue an
-// older server left (#1103). A newer answer shows as a later delivery, or, if
-// the hook was off then, on the card or in its events. A card only reopened
-// keeps its waiting answer.
-func dropReplacedAnswers(db *sql.DB) error {
-	_, err := db.Exec(`DELETE FROM hook_deliveries WHERE id IN (
-		SELECT d.id FROM hook_deliveries d JOIN hooks_out h ON h.topic = d.topic AND h.name = d.name AND h.kind = ''
-		WHERE d.status = 'pending' AND d.event = 'action' AND (
-			EXISTS (SELECT 1 FROM hook_deliveries l WHERE l.topic = d.topic AND l.name = d.name AND l.id > d.id AND l.event = 'action'
-				AND json_extract(l.body, '$.notification.id') = json_extract(d.body, '$.notification.id'))
-			OR EXISTS (SELECT 1 FROM notifications n WHERE n.id = json_extract(d.body, '$.notification.id') AND n.reply != ''
-				AND (n.reply != json_extract(d.body, '$.notification.reply') OR n.reply_text != COALESCE(json_extract(d.body, '$.notification.reply_text'), '')))
-			OR EXISTS (SELECT 1 FROM events e WHERE e.topic = d.topic AND e.seq > d.seq AND e.type = 'state'
-				AND json_extract(e.data, '$.notification.id') = json_extract(d.body, '$.notification.id') AND json_extract(e.data, '$.notification.reply') != ''
-				AND (json_extract(e.data, '$.notification.reply') != json_extract(d.body, '$.notification.reply')
-					OR COALESCE(json_extract(e.data, '$.notification.reply_text'), '') != COALESCE(json_extract(d.body, '$.notification.reply_text'), '')))))`)
+// stopOldAnswers fails plain hooks' waiting answers that an older server queued.
+// It left an answer waiting after a newer one replaced it, and the database
+// cannot always tell, so none is sent (#1103). drops_older is 1 on what
+// queueHooks wrote, also after a rollback and a new upgrade.
+func stopOldAnswers(db *sql.DB) error {
+	if err := addColumn(db, `ALTER TABLE hook_deliveries ADD COLUMN drops_older INTEGER NOT NULL DEFAULT 0`, "add hook_deliveries drops_older column"); err != nil {
+		return err
+	}
+	_, err := db.Exec(`UPDATE hook_deliveries SET status = 'failed', updated_at = ?,
+		error = 'not sent: queued by an older clrd, and a newer answer may have replaced it'
+		WHERE status = 'pending' AND event = 'action' AND drops_older = 0
+		AND EXISTS (SELECT 1 FROM hooks_out h WHERE h.topic = hook_deliveries.topic AND h.name = hook_deliveries.name AND h.kind = '')`, ms(now()))
 	return err
 }
 

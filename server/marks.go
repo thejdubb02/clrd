@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -115,6 +116,12 @@ func (s *Server) SetMark(ctx context.Context, tok *Token, id, kind, note, link s
 
 // hookMark starts the by_id of an outgoing hook's marks; the rest is its name.
 const hookMark = "hook:"
+
+// dropHookMarks takes off outgoing hooks' marks as n is answered: they are
+// about the answer before (#1103).
+func (n *Notification) dropHookMarks() {
+	n.Marks = slices.DeleteFunc(n.Marks, func(m Mark) bool { return strings.HasPrefix(m.ByID, hookMark) })
+}
 
 // systemMark puts a server-generated mark (such as an outgoing action hook's
 // outcome) on notification id and returns the event for s.write. A missing

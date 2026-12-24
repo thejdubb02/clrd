@@ -2286,69 +2286,41 @@ func TestHooksOutNewerAnswerDropsOlder(t *testing.T) {
 	}
 }
 
-// #1103: a server upgraded with an older answer still waiting for a retry
-// drops it at start, but keeps the last answer of a card, reopened or not.
-func TestHooksOutUpgradeDropsReplacedAnswer(t *testing.T) {
+// #1103: an older server kept an answer waiting after a newer one replaced it,
+// and its database cannot always tell. So an answer it queued is not sent after
+// an upgrade, and shows as failed. An answer this server queued still is.
+func TestHooksOutUpgradeStopsOldAnswers(t *testing.T) {
+	const old = `UPDATE hook_deliveries SET drops_older = 0` // as an older server's insert leaves it
 	for _, tc := range []struct {
-		name   string
-		off    bool // the hook was off when the newer answer came
-		newer  string
-		reopen bool // the card ends reopened, with no answer
-		want   []string
+		name string
+		exec []string
+		sent bool
 	}{
-		{"replaced", false, "decline", false, []string{"/decline"}},
-		{"replaced, reopened", false, "decline", true, []string{"/decline"}},
-		{"same answer again", false, "approve", false, []string{"/approve"}},
-		{"replaced while off", true, "decline", false, nil},
-		{"replaced while off, reopened", true, "decline", true, nil},
-		{"not replaced", false, "", false, []string{"/approve"}},
-		{"only reopened", false, "", true, []string{"/approve"}},
+		{"restart", nil, true},
+		{"upgrade", []string{`ALTER TABLE hook_deliveries DROP COLUMN drops_older`}, false},
+		{"back from a rollback", []string{old}, false},
+		{"damaged body", []string{old, `UPDATE hook_deliveries SET body = '{'`}, false},
+		{"another event", []string{old, `UPDATE hook_deliveries SET event = 'resolved'`}, true},
+		{"already sent", []string{old, `UPDATE hook_deliveries SET status = 'ok'`}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, ts, admin := newTest(t)
-			pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
-			var mu sync.Mutex
-			var got []string
-			srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				got = append(got, r.URL.Path)
-				mu.Unlock()
-			})
 			s.fetch.allow = func(netip.Addr, string) bool { return true }
-			if code, out := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{
-				"url": srv.URL + `/{{get . "notification.reply"}}`, "events": []string{"action"}}); code != 200 {
+			pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+			srv, hits := counter(t, func(http.ResponseWriter, *http.Request) {})
+			if code, out := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{"url": srv.URL, "events": []string{"action"}}); code != 200 {
 				t.Fatalf("save: %d %v", code, out)
 			}
 			_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
-				"actions": []map[string]any{{"label": "Approve", "reply": "approve"}, {"label": "Deny", "reply": "decline"}}})
-			do := func(action, reply string) {
-				t.Helper()
-				if code, out := call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/"+action, admin, map[string]any{"reply": reply}); code != 200 {
-					t.Fatalf("%s: %d %v", action, code, out)
+				"actions": []map[string]any{{"label": "Approve", "reply": "approve"}}})
+			if code, out := call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/reply", admin, map[string]any{"reply": "approve"}); code != 200 {
+				t.Fatalf("reply: %d %v", code, out)
+			}
+			for _, q := range tc.exec {
+				if _, err := s.db.Exec(q); err != nil {
+					t.Error(err)
 				}
 			}
-			exec := func(q string, args ...any) {
-				t.Helper()
-				if _, err := s.db.Exec(q, args...); err != nil {
-					t.Fatal(err)
-				}
-			}
-			do("reply", "approve")
-			if tc.newer != "" {
-				// The old server left the first answer in the queue.
-				exec(`CREATE TEMP TABLE old AS SELECT * FROM hook_deliveries`)
-				if tc.off {
-					exec(`UPDATE hooks_out SET enabled = 0`)
-				}
-				do("reopen", "")
-				do("reply", tc.newer)
-				exec(`INSERT INTO hook_deliveries SELECT * FROM old`)
-				exec(`UPDATE hooks_out SET enabled = 1`)
-			}
-			if tc.reopen {
-				do("reopen", "")
-			}
-
 			s2, err := New(Options{DB: s.DBPath(), Logger: s.opt.Logger})
 			if err != nil {
 				t.Fatal(err)
@@ -2358,10 +2330,50 @@ func TestHooksOutUpgradeDropsReplacedAnswer(t *testing.T) {
 			if err := s2.deliverHooks(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("sent %v, want %v", got, tc.want)
+			if sent := hits.Load() == 1; sent != tc.sent {
+				t.Errorf("%d sent, want sent %v", hits.Load(), tc.sent)
+			}
+			var status, msg string
+			if err := s2.db.QueryRow(`SELECT status, error FROM hook_deliveries`).Scan(&status, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if stopped := status == "failed" && msg != ""; stopped != (!tc.sent && tc.name != "already sent") {
+				t.Errorf("status %q, error %q", status, msg)
 			}
 		})
+	}
+}
+
+// #1103: an ask device's answer, once confirmed, takes the old answer's mark
+// off the card too.
+func TestHooksOutConfirmedAnswerClearsOldMark(t *testing.T) {
+	s, ts, admin := newTest(t)
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	agent := mkToken(t, s, "agent", []string{ScopeRead, ScopePublish}, nil)
+	_, _, ask := askBrowser(t, s, ts)
+	srv, _ := counter(t, func(http.ResponseWriter, *http.Request) {})
+	call(t, ts, "PUT", "/api/v1/topics/agents/hooks/h", admin, map[string]any{"url": srv.URL, "events": []string{"action"}})
+	_, n := call(t, ts, "POST", "/api/v1/notifications", agent, map[string]any{"topic": "agents", "message": "m",
+		"actions": []map[string]any{{"label": "Approve", "reply": "approve"}, {"label": "Deny", "reply": "decline"}}})
+	at := "/api/v1/notifications/" + n["id"].(string)
+	call(t, ts, "POST", at+"/reply", admin, map[string]any{"reply": "approve"})
+	if err := s.deliverHooks(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, n = call(t, ts, "GET", at, admin, nil); len(n["marks"].([]any)) != 1 {
+		t.Fatalf("marks %v, want the hook's", n["marks"])
+	}
+	call(t, ts, "POST", at+"/reopen", admin, nil)
+	code, prompt := call(t, ts, "POST", at+"/reply", ask, map[string]any{"reply": "decline"})
+	if code != 202 {
+		t.Fatalf("ask: %d %v", code, prompt)
+	}
+	if code, out := call(t, ts, "POST", "/api/v1/notifications/"+prompt["id"].(string)+"/reply", admin, map[string]any{"reply": "confirm"}); code != 200 {
+		t.Fatalf("confirm: %d %v", code, out)
+	}
+	_, n = call(t, ts, "GET", at, admin, nil)
+	if m, _ := n["marks"].([]any); n["reply"] != "decline" || len(m) != 0 {
+		t.Errorf("reply %v, marks %v, want decline and no mark", n["reply"], m)
 	}
 }
 
@@ -2447,8 +2459,9 @@ func TestHooksOutNewAnswerClearsOldMark(t *testing.T) {
 	if _, n = call(t, ts, "GET", at, admin, nil); len(n["marks"].([]any)) != 2 {
 		t.Fatalf("marks %v, want the person's and the failure", n["marks"])
 	}
-	hook["enabled"] = false
-	call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, hook)
+	if _, err := s.db.Exec(`UPDATE hooks_out SET enabled = 0`); err != nil {
+		t.Fatal(err)
+	}
 	call(t, ts, "POST", at+"/reopen", admin, nil)
 	call(t, ts, "POST", at+"/reply", admin, map[string]any{"reply": "decline"})
 	_, n = call(t, ts, "GET", at, admin, nil)

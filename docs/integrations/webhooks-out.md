@@ -307,7 +307,9 @@ Each try uses the saved secret and body template. Changing the
 URL, kind or method drops pending deliveries. For plain webhooks, answering a
 card again drops an older answer to it that is still waiting for a retry, so
 only the newest answer is tried again. A request already on its way when you
-change the webhook or the answer is not called back. A webhook with nothing to
+change the webhook or the answer is not called back. After an upgrade from a
+version without this, answers still waiting are not sent and show as `failed`:
+reopen the card and answer it again to send one. A webhook with nothing to
 send stays on;
 the next failure after 24 hours of failing turns it off at once.
 

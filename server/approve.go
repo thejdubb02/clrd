@@ -192,6 +192,7 @@ func (s *Server) confirmed(ctx context.Context, tx *sql.Tx, tok *Token, p *Notif
 		return nil, errf(409, "conflict", "already answered or cleared")
 	}
 	n.Reply, n.ReplyText, n.State, n.SnoozeUntil, n.StateBy, n.StateByID = l.Reply, l.Text, Acknowledged, nil, l.AskerName, l.Asker
+	n.dropHookMarks()
 	n.stopRepeat()
 	return []Event{{Type: EventState, Notification: n, Via: via, replied: true}}, nil
 }
