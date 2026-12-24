@@ -620,6 +620,10 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := dropReplacedAnswers(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("drop replaced answers: %w", err)
+	}
 	if err := addColumn(db, `ALTER TABLE sessions ADD COLUMN phone INTEGER NOT NULL DEFAULT 0`, "add sessions phone column"); err != nil {
 		db.Close()
 		return nil, err
@@ -1573,6 +1577,8 @@ func (s *Server) Reply(ctx context.Context, tok *Token, id, reply, text, via str
 			}
 		}
 		out, n.Reply, n.ReplyText, n.State, n.SnoozeUntil = n, reply, text, Acknowledged, nil
+		// An outgoing hook's mark is about the answer before this one (#1103).
+		n.Marks = slices.DeleteFunc(n.Marks, func(m Mark) bool { return strings.HasPrefix(m.ByID, hookMark) })
 		n.setBy(tok)
 		n.stopRepeat()
 		// A tap on a confirm prompt is not an answer to the topic's hooks.

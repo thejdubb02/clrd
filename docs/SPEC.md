@@ -82,7 +82,8 @@ A mark never changes the state, so it clears and hides nothing for anyone;
 everyone who reads the topic sees it on the card. There is one mark per
 author: a token attached to a person marks as that person (`by_id` is the
 person's id), any other token as the token its device tree starts from.
-Setting it again replaces it; only the author changes or removes it. A mark
+Setting it again replaces it; only the author changes or removes it. (An
+outgoing hook's mark is about one answer, so the next answer removes it.) A mark
 writes a `mark` event (section 3) and moves `updated_at`. A publish that
 updates the row by `external_id` keeps its marks.
 
@@ -1464,7 +1465,8 @@ and `initialize` reports `version` as `serverInfo.version`.
   notification on the topic. Changing its URL, kind or method discards its
   queued deliveries. Otherwise retries use the current secret, headers and
   body. When a card is answered again, a plain hook's older `action` delivery
-  for it is discarded, so a late retry never sends the replaced answer.
+  for it is not tried again and no longer marks the card. A try already on
+  its way is not called back, so it can still reach the receiver.
   A hook with `"kind": "discord"`
   (#166, #673; no body or secret) instead posts each new active notification
   (and each scheduled notification when it wakes) to

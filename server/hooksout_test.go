@@ -2285,3 +2285,174 @@ func TestHooksOutNewerAnswerDropsOlder(t *testing.T) {
 		})
 	}
 }
+
+// #1103: a server upgraded with an older answer still waiting for a retry
+// drops it at start, but keeps the last answer of a card, reopened or not.
+func TestHooksOutUpgradeDropsReplacedAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		off    bool // the hook was off when the newer answer came
+		newer  string
+		reopen bool // the card ends reopened, with no answer
+		want   []string
+	}{
+		{"replaced", false, "decline", false, []string{"/decline"}},
+		{"replaced, reopened", false, "decline", true, []string{"/decline"}},
+		{"same answer again", false, "approve", false, []string{"/approve"}},
+		{"replaced while off", true, "decline", false, nil},
+		{"replaced while off, reopened", true, "decline", true, nil},
+		{"not replaced", false, "", false, []string{"/approve"}},
+		{"only reopened", false, "", true, []string{"/approve"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ts, admin := newTest(t)
+			pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+			var mu sync.Mutex
+			var got []string
+			srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				got = append(got, r.URL.Path)
+				mu.Unlock()
+			})
+			s.fetch.allow = func(netip.Addr, string) bool { return true }
+			if code, out := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{
+				"url": srv.URL + `/{{get . "notification.reply"}}`, "events": []string{"action"}}); code != 200 {
+				t.Fatalf("save: %d %v", code, out)
+			}
+			_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
+				"actions": []map[string]any{{"label": "Approve", "reply": "approve"}, {"label": "Deny", "reply": "decline"}}})
+			do := func(action, reply string) {
+				t.Helper()
+				if code, out := call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/"+action, admin, map[string]any{"reply": reply}); code != 200 {
+					t.Fatalf("%s: %d %v", action, code, out)
+				}
+			}
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := s.db.Exec(q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			do("reply", "approve")
+			if tc.newer != "" {
+				// The old server left the first answer in the queue.
+				exec(`CREATE TEMP TABLE old AS SELECT * FROM hook_deliveries`)
+				if tc.off {
+					exec(`UPDATE hooks_out SET enabled = 0`)
+				}
+				do("reopen", "")
+				do("reply", tc.newer)
+				exec(`INSERT INTO hook_deliveries SELECT * FROM old`)
+				exec(`UPDATE hooks_out SET enabled = 1`)
+			}
+			if tc.reopen {
+				do("reopen", "")
+			}
+
+			s2, err := New(Options{DB: s.DBPath(), Logger: s.opt.Logger})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s2.Close()
+			s2.fetch.allow = s.fetch.allow
+			if err := s2.deliverHooks(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("sent %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// #1103: a send's outcome and its mark on the card are one change, so an
+// answer or a hook change that comes between them never leaves a stale mark.
+func TestHooksOutOutcomeAndMarkTogether(t *testing.T) {
+	for _, status := range []int{200, 500} {
+		for _, change := range []string{"answer", "method"} {
+			t.Run(fmt.Sprint(change, " ", status), func(t *testing.T) {
+				s, ts, admin := newTest(t)
+				s.fetch.allow = func(netip.Addr, string) bool { return true }
+				pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+				var id, base string
+				save := func(method string) {
+					if code, out := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{
+						"url": base, "method": method, "events": []string{"action"}}); code != 200 {
+						t.Errorf("save: %d %v", code, out)
+					}
+				}
+				reply := func(r string) {
+					if code, out := call(t, ts, "POST", "/api/v1/notifications/"+id+"/reply", admin, map[string]any{"reply": r}); code != 200 {
+						t.Errorf("%s: %d %v", r, code, out)
+					}
+				}
+				changed := make(chan struct{})
+				srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+					if change == "answer" {
+						call(t, ts, "POST", "/api/v1/notifications/"+id+"/reopen", admin, nil)
+					}
+					// Hold the write lock while the outcome comes back, with the
+					// change first in line for it. A save commits without the
+					// lock and only then waits for it.
+					s.mu.Lock()
+					go func() {
+						defer close(changed)
+						if change == "answer" {
+							reply("decline")
+							return
+						}
+						time.Sleep(200 * time.Millisecond) // after the outcome
+						save("PUT")
+					}()
+					time.AfterFunc(400*time.Millisecond, s.mu.Unlock)
+					time.Sleep(100 * time.Millisecond)
+					w.WriteHeader(status)
+				})
+				base = srv.URL
+				save("POST")
+				_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
+					"actions": []map[string]any{{"label": "Approve", "reply": "approve"}, {"label": "Deny", "reply": "decline"}}})
+				id = n["id"].(string)
+				reply("approve")
+				if err := s.deliverHooks(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				<-changed
+				var marks int
+				if err := s.db.QueryRow(`SELECT count(*) FROM events WHERE type = 'mark'`).Scan(&marks); err != nil || marks != 0 {
+					t.Errorf("%d marks from the replaced delivery, want none (%v)", marks, err)
+				}
+			})
+		}
+	}
+}
+
+// #1103: a new answer takes the outgoing hook's mark for the old one off the
+// card, even with the hook off, and leaves a person's mark.
+func TestHooksOutNewAnswerClearsOldMark(t *testing.T) {
+	s, ts, admin := newTest(t)
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+	srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	hook := map[string]any{"url": srv.URL, "events": []string{"action"}}
+	call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, hook)
+	_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
+		"actions": []map[string]any{{"label": "Approve", "reply": "approve"}, {"label": "Deny", "reply": "decline"}}})
+	at := "/api/v1/notifications/" + n["id"].(string)
+	call(t, ts, "POST", at+"/mark", admin, map[string]any{"mark": "seen"})
+	call(t, ts, "POST", at+"/reply", admin, map[string]any{"reply": "approve"})
+	if err := s.deliverHooks(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, n = call(t, ts, "GET", at, admin, nil); len(n["marks"].([]any)) != 2 {
+		t.Fatalf("marks %v, want the person's and the failure", n["marks"])
+	}
+	hook["enabled"] = false
+	call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, hook)
+	call(t, ts, "POST", at+"/reopen", admin, nil)
+	call(t, ts, "POST", at+"/reply", admin, map[string]any{"reply": "decline"})
+	_, n = call(t, ts, "GET", at, admin, nil)
+	if m := n["marks"].([]any); n["reply"] != "decline" || len(m) != 1 || m[0].(map[string]any)["mark"] != "seen" {
+		t.Errorf("reply %v, marks %v, want decline and only the person's mark", n["reply"], m)
+	}
+}

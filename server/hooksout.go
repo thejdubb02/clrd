@@ -913,19 +913,13 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	// nor one that moved to another URL, kind or method during the send (#878).
 	const mine = ` AND rev = ? AND EXISTS (SELECT 1 FROM hook_deliveries WHERE id = ?)`
 	if sendErr == nil && code >= 200 && code < 300 {
-		res, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = 'ok', attempts = attempts + 1, code = ?, error = '', updated_at = ? WHERE id = ?`,
-			code, ms(t), j.id)
-		if err != nil {
+		if err := s.saveOutcome(ctx, j, true, "", `UPDATE hook_deliveries SET status = 'ok', attempts = attempts + 1, code = ?, error = '', updated_at = ? WHERE id = ?`,
+			code, ms(t), j.id); err != nil {
 			return err
 		}
 		// Only while on: a hook another send just turned off keeps its streak.
-		if _, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET failing_since = NULL WHERE topic = ? AND name = ? AND enabled = 1`+mine, j.topic, j.name, j.rev, j.id); err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			return s.markActionHook(ctx, j, true, "")
-		}
-		return nil
+		_, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET failing_since = NULL WHERE topic = ? AND name = ? AND enabled = 1`+mine, j.topic, j.name, j.rev, j.id)
+		return err
 	}
 	msg := "HTTP " + strconv.Itoa(code)
 	if sendErr != nil {
@@ -954,19 +948,13 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	if j.attempts+1 >= hookTries {
 		status = "failed"
 	}
-	dres, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = ?, attempts = attempts + 1, next_at = ?, code = ?, error = ?, updated_at = ? WHERE id = ?`,
-		status, ms(next), code, msg, ms(t), j.id)
-	if err != nil {
+	if err := s.saveOutcome(ctx, j, false, msg, `UPDATE hook_deliveries SET status = ?, attempts = attempts + 1, next_at = ?, code = ?, error = ?, updated_at = ? WHERE id = ?`,
+		status, ms(next), code, msg, ms(t), j.id); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET failing_since = COALESCE(failing_since, ?) WHERE topic = ? AND name = ?`+mine,
 		ms(t), j.topic, j.name, j.rev, j.id); err != nil {
 		return err
-	}
-	if n, _ := dres.RowsAffected(); n > 0 {
-		if err := s.markActionHook(ctx, j, false, msg); err != nil {
-			return err
-		}
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE hooks_out SET enabled = 0 WHERE topic = ? AND name = ? AND enabled = 1 AND failing_since <= ?`+mine,
 		j.topic, j.name, ms(t.Add(-hookDisableAfter)), j.rev, j.id)
@@ -996,26 +984,56 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	return err
 }
 
-// markActionHook marks the notification card with an outgoing action hook's
-// outcome: actioned on 2xx, failed with the error on failure (#1096).
-func (s *Server) markActionHook(ctx context.Context, j hookJob, ok bool, errMsg string) error {
-	if j.kind != "" || j.event != "action" {
-		return nil
-	}
-	var ev struct {
-		Notification struct {
-			ID    string `json:"id"`
-			Reply string `json:"reply"`
-		} `json:"notification"`
-	}
-	if err := json.Unmarshal([]byte(j.body), &ev); err != nil || ev.Notification.ID == "" {
-		return nil
-	}
-	kind, note := MarkFailed, errMsg
-	if ok {
-		kind, note = MarkActioned, ev.Notification.Reply
-	}
-	return s.setSystemMark(ctx, ev.Notification.ID, "hook:"+j.name, j.name, kind, note)
+// saveOutcome runs update, which stores a send's outcome on its delivery, and
+// for a plain hook's action marks the card with it: actioned on 2xx, failed
+// with the error on failure (#1096). It is one write, so a newer answer or a
+// changed hook, which take the delivery away, come before both or after both
+// (#1103).
+func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, update string, args ...any) error {
+	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
+		res, err := tx.ExecContext(ctx, update, args...)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 || j.kind != "" || j.event != "action" {
+			return nil, nil
+		}
+		var ev struct {
+			Notification struct {
+				ID    string `json:"id"`
+				Reply string `json:"reply"`
+			} `json:"notification"`
+		}
+		if err := json.Unmarshal([]byte(j.body), &ev); err != nil || ev.Notification.ID == "" {
+			return nil, nil
+		}
+		kind, note := MarkFailed, errMsg
+		if ok {
+			kind, note = MarkActioned, ev.Notification.Reply
+		}
+		return systemMark(ctx, tx, ev.Notification.ID, hookMark+j.name, j.name, kind, note)
+	})
+	return err
+}
+
+// dropReplacedAnswers removes plain hooks' waiting answers that a newer one
+// replaced. queueHooks does this as each answer comes; this is for a queue an
+// older server left (#1103). A newer answer shows as a later delivery, or, if
+// the hook was off then, on the card or in its events. A card only reopened
+// keeps its waiting answer.
+func dropReplacedAnswers(db *sql.DB) error {
+	_, err := db.Exec(`DELETE FROM hook_deliveries WHERE id IN (
+		SELECT d.id FROM hook_deliveries d JOIN hooks_out h ON h.topic = d.topic AND h.name = d.name AND h.kind = ''
+		WHERE d.status = 'pending' AND d.event = 'action' AND (
+			EXISTS (SELECT 1 FROM hook_deliveries l WHERE l.topic = d.topic AND l.name = d.name AND l.id > d.id AND l.event = 'action'
+				AND json_extract(l.body, '$.notification.id') = json_extract(d.body, '$.notification.id'))
+			OR EXISTS (SELECT 1 FROM notifications n WHERE n.id = json_extract(d.body, '$.notification.id') AND n.reply != ''
+				AND (n.reply != json_extract(d.body, '$.notification.reply') OR n.reply_text != COALESCE(json_extract(d.body, '$.notification.reply_text'), '')))
+			OR EXISTS (SELECT 1 FROM events e WHERE e.topic = d.topic AND e.seq > d.seq AND e.type = 'state'
+				AND json_extract(e.data, '$.notification.id') = json_extract(d.body, '$.notification.id') AND json_extract(e.data, '$.notification.reply') != ''
+				AND (json_extract(e.data, '$.notification.reply') != json_extract(d.body, '$.notification.reply')
+					OR COALESCE(json_extract(e.data, '$.notification.reply_text'), '') != COALESCE(json_extract(d.body, '$.notification.reply_text'), '')))))`)
+	return err
 }
 
 const hookOffTitle = "Webhook turned off"
