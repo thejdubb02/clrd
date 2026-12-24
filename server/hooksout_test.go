@@ -2147,3 +2147,141 @@ func TestHooksOutRenderedURLBlockedAndMethodHeaders(t *testing.T) {
 		}
 	}
 }
+
+// #1103: a delivery queued under one method never goes out with another.
+func TestHooksOutMethodChangeDropsPending(t *testing.T) {
+	s, ts, admin := newTest(t)
+	ctx := context.Background()
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	var mu sync.Mutex
+	var got []string
+	srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = append(got, r.Method)
+		mu.Unlock()
+		w.WriteHeader(500)
+	})
+	save := func(method string) {
+		t.Helper()
+		if code, h := call(t, ts, "PUT", "/api/v1/topics/ops/hooks/h", admin, map[string]any{"url": srv.URL, "method": method, "events": []string{"resolved"}}); code != 200 {
+			t.Fatalf("save %q: %d %v", method, code, h)
+		}
+	}
+	deliver := func() {
+		t.Helper()
+		s.db.Exec(`UPDATE hook_deliveries SET next_at = 0 WHERE status = 'pending'`)
+		if err := s.deliverHooks(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolve := func() {
+		_, n := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "ops", "message": "m"})
+		call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/resolve", admin, nil)
+	}
+
+	save("GET")
+	resolve()
+	deliver()
+	save("DELETE")
+	deliver()
+	if !slices.Equal(got, []string{"GET"}) {
+		t.Fatalf("sent %v, want only the GET", got)
+	}
+
+	// No method means POST, so naming it is no change and the retry stays.
+	got = nil
+	save("")
+	resolve()
+	deliver()
+	save("POST")
+	deliver()
+	if !slices.Equal(got, []string{"POST", "POST"}) {
+		t.Fatalf("sent %v, want the POST and its retry", got)
+	}
+}
+
+// #1103: once a card is answered again, the older answer's delivery is not
+// sent again and does not mark the card, whether it waits for a retry or is
+// out when the new answer comes.
+func TestHooksOutNewerAnswerDropsOlder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		midSend bool
+		status  int // of the first approve
+	}{{"queued", false, 500}, {"mid-send, fails", true, 500}, {"mid-send, succeeds", true, 200}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ts, admin := newTest(t)
+			ctx := context.Background()
+			s.fetch.allow = func(netip.Addr, string) bool { return true }
+			pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"}) // a sender cannot answer itself
+			var id string
+			deny := func() {
+				if code, out := call(t, ts, "POST", "/api/v1/notifications/"+id+"/reopen", admin, nil); code != 200 {
+					t.Errorf("reopen: %d %v", code, out)
+				}
+				if code, out := call(t, ts, "POST", "/api/v1/notifications/"+id+"/reply", admin, map[string]any{"reply": "decline"}); code != 200 {
+					t.Errorf("deny: %d %v", code, out)
+				}
+			}
+			var mu sync.Mutex
+			var got []string
+			srv, _ := counter(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				got = append(got, r.URL.Path)
+				first := len(got) == 1
+				mu.Unlock()
+				if first {
+					if tc.midSend {
+						deny()
+					}
+					w.WriteHeader(tc.status)
+				}
+			})
+			if code, out := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{
+				"url": srv.URL + `/{{get . "notification.reply"}}`, "events": []string{"action"}}); code != 200 {
+				t.Fatalf("save: %d %v", code, out)
+			}
+			ask := func() string {
+				_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{"topic": "media", "message": "m",
+					"actions": []map[string]any{{"label": "Approve", "reply": "approve"}, {"label": "Deny", "reply": "decline"}}})
+				return n["id"].(string)
+			}
+			id = ask()
+			if code, out := call(t, ts, "POST", "/api/v1/notifications/"+id+"/reply", admin, map[string]any{"reply": "approve"}); code != 200 {
+				t.Fatalf("approve: %d %v", code, out)
+			}
+			deliver := func() {
+				t.Helper()
+				s.db.Exec(`UPDATE hook_deliveries SET next_at = 0 WHERE status = 'pending'`)
+				if err := s.deliverHooks(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deliver()
+			if !tc.midSend {
+				deny()
+			}
+			deliver()
+			deliver()
+			if !slices.Equal(got, []string{"/approve", "/decline"}) {
+				t.Errorf("sent %v, want approve once, then decline", got)
+			}
+			_, n := call(t, ts, "GET", "/api/v1/notifications/"+id, admin, nil)
+			marks, _ := json.Marshal(n["marks"])
+			if m := n["marks"].([]any); len(m) != 1 || m[0].(map[string]any)["mark"] != MarkActioned || m[0].(map[string]any)["note"] != "decline" {
+				t.Errorf("marks %s, want only the denial", marks)
+			}
+
+			// An answer waiting on another card stays.
+			got = nil
+			a, b := ask(), ask()
+			for _, x := range []string{a, b} {
+				call(t, ts, "POST", "/api/v1/notifications/"+x+"/reply", admin, map[string]any{"reply": "approve"})
+			}
+			deliver()
+			if len(got) != 2 {
+				t.Errorf("two cards answered, sent %v", got)
+			}
+		})
+	}
+}

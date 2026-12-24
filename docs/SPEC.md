@@ -1461,8 +1461,10 @@ and `initialize` reports `version` as `serverInfo.version`.
   `locked`. Non-2xx is tried again from 30 s, doubling, 8 tries in all.
   A non-2xx `Retry-After` can extend the wait by setting a longer interval,
   capped at an hour. After 24 h of failures the hook is turned off with a
-  notification on the topic. Changing its URL or kind discards its queued
-  deliveries. Otherwise retries use the current secret, headers and body.
+  notification on the topic. Changing its URL, kind or method discards its
+  queued deliveries. Otherwise retries use the current secret, headers and
+  body. When a card is answered again, a plain hook's older `action` delivery
+  for it is discarded, so a late retry never sends the replaced answer.
   A hook with `"kind": "discord"`
   (#166, #673; no body or secret) instead posts each new active notification
   (and each scheduled notification when it wakes) to

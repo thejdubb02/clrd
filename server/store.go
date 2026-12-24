@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS hooks_out (
   failing_since INTEGER, -- first failure since the last 2xx
   body TEXT NOT NULL DEFAULT '', -- a template for the POST body; '' sends the event (#239)
   kind TEXT NOT NULL DEFAULT '', -- '' or discord (#166)
-  rev INTEGER NOT NULL DEFAULT 0, -- changes with url or kind (#878)
+  rev INTEGER NOT NULL DEFAULT 0, -- changes with url, kind or method (#878)
   in_secret TEXT NOT NULL DEFAULT '', -- a github hook's key for GitHub's signed close events (#849)
   method TEXT NOT NULL DEFAULT '', -- HTTP method for plain hooks; '' is POST (#1096)
   headers TEXT NOT NULL DEFAULT '', -- write-only JSON map of secret headers for plain hooks (#1096)

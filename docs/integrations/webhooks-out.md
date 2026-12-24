@@ -302,9 +302,10 @@ to order them.
 If a webhook keeps failing for 24 hours, clrd turns it off and posts a
 notification to the topic saying so. Save it again to turn it back on.
 Deliveries still waiting can go out once it is back on at the same destination.
-Each try uses the saved secret and body template. Changing the destination
-URL or kind drops pending deliveries for the old destination. A webhook with
-nothing to send stays on;
+Each try uses the saved secret and body template. Changing the
+URL, kind or method drops pending deliveries. Answering a card again drops
+an older answer to it that is still waiting for a retry, so only the newest
+answer is tried again. A webhook with nothing to send stays on;
 the next failure after 24 hours of failing turns it off at once.
 
 Saving the webhook resolves its turn-off notice. Publisher alerts on the

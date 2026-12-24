@@ -1,0 +1,1 @@
+- Outgoing webhooks no longer retry a waiting delivery with a method you changed since, and answering a card again (say Deny after Approve) drops the older answer still waiting for a retry, so it cannot be sent after the new one.

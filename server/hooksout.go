@@ -5,6 +5,7 @@ package server
 // crash or a slow receiver, then sent by a background job with retries.
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -204,6 +205,15 @@ func queueHooks(tx *sql.Tx, e *Event, t time.Time) error {
 	ev, alt := e.Notification.State, e.Notification.State
 	if e.replied {
 		ev, alt = "action", Acknowledged
+		// Only the newest answer goes out: an older one still waiting, or out
+		// now, is not sent again and marks nothing (#1103). Turned-off hooks
+		// count too, since turning one on again sends what it has waiting.
+		if _, err := tx.Exec(`DELETE FROM hook_deliveries WHERE topic = ? AND status = 'pending' AND event = 'action'
+			AND json_extract(body, '$.notification.id') = ?
+			AND name IN (SELECT name FROM hooks_out WHERE topic = ? AND kind = '')`,
+			e.Notification.Topic, e.Notification.ID, e.Notification.Topic); err != nil {
+			return err
+		}
 	}
 	_, err := tx.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, next_at, updated_at)
 		SELECT h.topic, h.name, ?, ?, ?, ?, ? FROM hooks_out h
@@ -224,7 +234,7 @@ type hookJob struct {
 	kind               string
 	tmpl               string // the hook's body template, rendered at each try
 	attempts           int
-	rev                int64 // the hook's rev when claimed; a new URL or kind changes it (#878)
+	rev                int64 // the hook's rev when claimed; a new URL, kind or method changes it (#878)
 }
 
 func parseHookTemplate(name, src string, maxLen int) (*template.Template, error) {
@@ -900,7 +910,7 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 	// mine limits each hook update to a delivery that still exists: a hook
 	// deleted while this send was out took its deliveries with it, and one
 	// saved since under the same name must not inherit this outcome (#240),
-	// nor one that moved to another URL or kind during the send (#878).
+	// nor one that moved to another URL, kind or method during the send (#878).
 	const mine = ` AND rev = ? AND EXISTS (SELECT 1 FROM hook_deliveries WHERE id = ?)`
 	if sendErr == nil && code >= 200 && code < 300 {
 		res, err := s.db.ExecContext(ctx, `UPDATE hook_deliveries SET status = 'ok', attempts = attempts + 1, code = ?, error = '', updated_at = ? WHERE id = ?`,
@@ -1205,15 +1215,16 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 	}
 	// A new URL or kind is another channel: the old message ids mean nothing
 	// there, and deliveries queued for the old one must not go to it (#871).
-	var oldURL, oldKind string
-	_ = tx.QueryRowContext(ctx, `SELECT url, kind FROM hooks_out WHERE topic = ? AND name = ?`, topic, name).Scan(&oldURL, &oldKind)
+	// A new method is another request, so they must not use it either (#1103).
+	var oldURL, oldKind, oldMethod string
+	_ = tx.QueryRowContext(ctx, `SELECT url, kind, method FROM hooks_out WHERE topic = ? AND name = ?`, topic, name).Scan(&oldURL, &oldKind, &oldMethod)
 	if oldKind == "discord" {
 		oldURL = discordURL(oldURL) // a hook saved before #816 may still carry wait
 	}
 	if oldKind == "slack" {
 		oldURL = slackURL(oldURL) // a hook saved before #870 may carry other params
 	}
-	moved := oldURL != h.URL || oldKind != h.Kind
+	moved := oldURL != h.URL || oldKind != h.Kind || cmp.Or(oldMethod, "POST") != cmp.Or(h.Method, "POST")
 	if moved {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM hook_posts WHERE topic = ? AND name = ?`, topic, name); err != nil {
 			return err
