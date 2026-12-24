@@ -1467,9 +1467,10 @@ and `initialize` reports `version` as `serverInfo.version`.
   body. When a card is answered again, a plain hook's older `action` delivery
   for it is not tried again and no longer marks the card. A try already on
   its way is not called back, so it can still reach the receiver. A delivery
-  keeps the method it was queued with. A pending `action` delivery that a
-  server without these rules queued for a plain hook becomes `failed` at start
-  and is not sent.
+  keeps the method it was queued with, but a server from before methods
+  existed ignores it and sends everything as POST. A pending `action`
+  delivery that a server without these rules queued for a plain hook becomes
+  `failed` at start and is not sent.
   A hook with `"kind": "discord"`
   (#166, #673; no body or secret) instead posts each new active notification
   (and each scheduled notification when it wakes) to

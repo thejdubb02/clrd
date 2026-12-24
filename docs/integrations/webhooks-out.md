@@ -313,6 +313,11 @@ reopen the card and answer it again to send one. A webhook with nothing to
 send stays on;
 the next failure after 24 hours of failing turns it off at once.
 
+Before you go back to an older clrd that has no webhook methods, turn off
+every webhook that uses a method other than `POST`, and check that none of its
+deliveries is still `pending`. The older version ignores the saved method and
+sends everything as `POST`.
+
 Saving the webhook resolves its turn-off notice. Publisher alerts on the
 same topic keep their own keys and state.
 
