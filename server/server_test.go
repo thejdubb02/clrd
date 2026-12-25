@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -430,6 +431,25 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 	}
 	for r := range documented {
 		t.Errorf("openapi.json documents %q, which the server does not serve", r)
+	}
+}
+
+// #1103: Notification.marks[].mark enum includes failed alongside seen and actioned.
+func TestOpenAPIMarkEnum(t *testing.T) {
+	_, ts, _ := newTest(t)
+	code, doc := call(t, ts, "GET", "/openapi.json", "", nil)
+	if code != 200 {
+		t.Fatalf("openapi.json: %d", code)
+	}
+	enum := doc["components"].(map[string]any)["schemas"].(map[string]any)["Notification"].(map[string]any)["properties"].(map[string]any)["marks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["mark"].(map[string]any)["enum"].([]any)
+	got := make([]string, len(enum))
+	for i, v := range enum {
+		got[i] = v.(string)
+	}
+	for _, want := range []string{MarkSeen, MarkActioned, MarkFailed} {
+		if !slices.Contains(got, want) {
+			t.Errorf("Notification.marks[].mark enum %v missing %q", got, want)
+		}
 	}
 }
 

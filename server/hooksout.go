@@ -981,6 +981,7 @@ func (s *Server) recordHook(ctx context.Context, j hookJob, code int, sendErr er
 // changed hook, which take the delivery away, come before both or after both
 // (#1103).
 func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, update string, args ...any) error {
+	marked := false
 	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		res, err := tx.ExecContext(ctx, update, args...)
 		if err != nil {
@@ -1007,8 +1008,15 @@ func (s *Server) saveOutcome(ctx context.Context, j hookJob, ok bool, errMsg, up
 			s.log.Warn("mark card with webhook outcome", "hook", j.name, "err", err)
 			return nil, nil
 		}
+		marked = len(evs) > 0
 		return evs, nil
 	})
+	if err != nil && marked {
+		// Writing the mark rolled back the transaction: still record the
+		// outcome alone so the delivery is not sent again (#1103).
+		s.log.Warn("mark card with webhook outcome", "hook", j.name, "err", err)
+		_, err = s.db.ExecContext(ctx, update, args...)
+	}
 	return err
 }
 
@@ -1249,7 +1257,7 @@ func (s *Server) SaveHook(ctx context.Context, tok *Token, topic, name string, h
 	if oldKind == "slack" {
 		oldURL = slackURL(oldURL) // a hook saved before #870 may carry other params
 	}
-	moved := oldURL != h.URL || oldKind != h.Kind || cmp.Or(oldMethod, "POST") != cmp.Or(h.Method, "POST")
+	moved := oldURL != h.URL || oldKind != h.Kind || h.Kind == "" && cmp.Or(oldMethod, "POST") != cmp.Or(h.Method, "POST")
 	if moved {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM hook_posts WHERE topic = ? AND name = ?`, topic, name); err != nil {
 			return err

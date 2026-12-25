@@ -435,7 +435,10 @@ func (a webAPI) SaveHook(r *http.Request, topic, name, url string, events []stri
 	if tok == nil {
 		return web.ErrUnauthorized
 	}
-	if kind == nil || method == nil {
+	if kind != nil {
+		h.Kind = *kind
+	}
+	if kind == nil || (method == nil && h.Kind == "") {
 		hooks, err := a.s.OutHooks(r.Context(), tok, topic) // a tab from before a field existed keeps the saved one (#673)
 		if err != nil {
 			return webError(err)
@@ -445,14 +448,11 @@ func (a webAPI) SaveHook(r *http.Request, topic, name, url string, events []stri
 				if kind == nil {
 					h.Kind = o.Kind
 				}
-				if method == nil {
+				if method == nil && h.Kind == "" {
 					h.Method = o.Method
 				}
 			}
 		}
-	}
-	if kind != nil {
-		h.Kind = *kind
 	}
 	if method != nil {
 		h.Method = *method
