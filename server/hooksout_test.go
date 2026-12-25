@@ -2558,3 +2558,91 @@ func TestHooksOutNewAnswerClearsOldMark(t *testing.T) {
 		t.Errorf("reply %v, marks %v, want decline and only the person's mark", n["reply"], m)
 	}
 }
+
+// #1103: after a rollback, a DELETE hook switched to Discord on an older
+// version still carries its old method column. Saving it again after upgrading
+// must not wipe its message IDs or waiting edits.
+func TestHooksOutRollbackDiscordKeepsPost(t *testing.T) {
+	s, ts, admin := newTest(t)
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/home/hooks/h", admin, map[string]any{
+		"url": "https://example.com/hook", "method": "DELETE", "events": []string{"dismissed"},
+	}); code != 200 {
+		t.Fatalf("save plain DELETE hook: %d %v", code, out)
+	}
+	// Older version switched the hook to Discord without touching method.
+	const discord = "https://discord.com/api/webhooks/1/tok"
+	if _, err := s.db.Exec(`UPDATE hooks_out SET kind = 'discord', url = ? WHERE topic = 'home' AND name = 'h'`, discord); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hook_posts (topic, name, id, remote_id) VALUES ('home', 'h', 'n1', 'msg-1')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO hook_deliveries (topic, name, seq, event, body, status, next_at, updated_at)
+		VALUES ('home', 'h', 2, 'dismissed', '{}', 'pending', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	// Saving the Discord hook again after upgrading keeps its post and pending edit.
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/home/hooks/h", admin, map[string]any{
+		"url": discord, "kind": "discord", "events": []string{"dismissed", "resolved"},
+	}); code != 200 {
+		t.Fatalf("resave discord hook: %d %v", code, out)
+	}
+	var posts, pending int
+	if err := s.db.QueryRow(`SELECT count(*) FROM hook_posts WHERE topic = 'home' AND name = 'h' AND remote_id = 'msg-1'`).Scan(&posts); err != nil || posts != 1 {
+		t.Errorf("hook_posts count = %d (%v), want 1", posts, err)
+	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM hook_deliveries WHERE topic = 'home' AND name = 'h' AND status = 'pending'`).Scan(&pending); err != nil || pending != 1 {
+		t.Errorf("pending deliveries count = %d (%v), want 1", pending, err)
+	}
+	var method string
+	if err := s.db.QueryRow(`SELECT method FROM hooks_out WHERE topic = 'home' AND name = 'h'`).Scan(&method); err != nil || method != "" {
+		t.Errorf("method = %q (%v), want empty", method, err)
+	}
+}
+
+// #1103: if writing the outcome mark fails with a real database error, the
+// delivery outcome still stays recorded so the delivery is not sent twice.
+func TestHooksOutOutcomeKeptWhenMarkWriteFails(t *testing.T) {
+	s, ts, admin := newTest(t)
+	s.fetch.allow = func(netip.Addr, string) bool { return true }
+	pub := mkToken(t, s, "asker", []string{ScopePublish}, []string{"media"})
+	srv, hits := counter(t, func(w http.ResponseWriter, r *http.Request) {})
+	if code, out := call(t, ts, "PUT", "/api/v1/topics/media/hooks/seerr", admin, map[string]any{
+		"url": srv.URL, "events": []string{"action"},
+	}); code != 200 {
+		t.Fatalf("save hook: %d %v", code, out)
+	}
+	_, n := call(t, ts, "POST", "/api/v1/notifications", pub, map[string]any{
+		"topic": "media", "message": "m",
+		"actions": []map[string]any{{"label": "Approve", "reply": "approve"}},
+	})
+	if code, out := call(t, ts, "POST", "/api/v1/notifications/"+n["id"].(string)+"/reply", admin, map[string]any{"reply": "approve"}); code != 200 {
+		t.Fatalf("reply: %d %v", code, out)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER fail_mark BEFORE INSERT ON events
+		WHEN NEW.type = 'mark'
+		BEGIN SELECT RAISE(ABORT, 'mark write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.deliverHooks(context.Background()); err != nil {
+		t.Fatalf("deliverHooks returned error when only mark write failed: %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("hits after first deliver = %d, want 1", got)
+	}
+	var status string
+	var attempts, code int
+	if err := s.db.QueryRow(`SELECT status, attempts, code FROM hook_deliveries WHERE topic = 'media' AND name = 'seerr'`).Scan(&status, &attempts, &code); err != nil {
+		t.Fatal(err)
+	}
+	if status != "ok" || attempts != 1 || code != 200 {
+		t.Errorf("delivery = (%q, %d, %d), want (ok, 1, 200)", status, attempts, code)
+	}
+	// A second tick must not send the delivery again.
+	if err := s.deliverHooks(context.Background()); err != nil {
+		t.Fatalf("second deliverHooks: %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("hits after second deliver = %d, want 1 (sent twice)", got)
+	}
+}

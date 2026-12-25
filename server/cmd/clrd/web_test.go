@@ -1285,3 +1285,64 @@ func TestSignInLinkDecodesImportedToken(t *testing.T) {
 		t.Fatal("Basic sign-in link did not read the imported token")
 	}
 }
+
+// #1103: switching a PUT hook to Discord in the web form omits the disabled
+// method field; webAPI.SaveHook must not restore the old method for a kind
+// that takes no method, while still preserving it for an older plain-hook tab.
+func TestWebSaveHookSwitchPUTToDiscord(t *testing.T) {
+	s, ts, raw := realServer(t)
+	ctx, tok := context.Background(), mustTok(t, s, raw)
+	if err := s.SaveHook(ctx, tok, "media", "seerr", server.OutHook{
+		URL: "https://example.com/hook", Method: "PUT", Events: []string{"action"},
+	}, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveHook(ctx, tok, "media", "keep", server.OutHook{
+		URL: "https://example.com/keep", Method: "PUT", Events: []string{"action"},
+	}, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	postHook := func(form url.Values) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", ts.URL+"/app/hooks", strings.NewReader(form.Encode()))
+		req.Header.Set("Authorization", "Bearer "+raw)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		code, body, _ := send(t, noRedirect, req)
+		return code, body
+	}
+	// Switching to Discord with no method field submitted must succeed.
+	if code, body := postHook(url.Values{
+		"topic":  {"media"},
+		"name":   {"seerr"},
+		"kind":   {"discord"},
+		"url":    {"https://discord.com/api/webhooks/1/tok"},
+		"events": {"dismissed"},
+	}); code != http.StatusSeeOther {
+		t.Fatalf("switch PUT hook to discord: status %d, want 303 (body snippet: %.300s)", code, body)
+	}
+	// Saving a plain hook without a method field still keeps its saved method.
+	if code, body := postHook(url.Values{
+		"topic":  {"media"},
+		"name":   {"keep"},
+		"kind":   {""},
+		"url":    {"https://example.com/keep2"},
+		"events": {"action"},
+	}); code != http.StatusSeeOther {
+		t.Fatalf("save plain hook without method: status %d, want 303 (body snippet: %.300s)", code, body)
+	}
+	hooks, err := s.OutHooks(ctx, tok, "media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]server.OutHook{}
+	for _, h := range hooks {
+		byName[h.Name] = h.OutHook
+	}
+	if h := byName["seerr"]; h.Kind != "discord" || h.Method != "" {
+		t.Errorf("seerr: kind=%q method=%q, want discord and empty method", h.Kind, h.Method)
+	}
+	if h := byName["keep"]; h.Kind != "" || h.Method != "PUT" {
+		t.Errorf("keep: kind=%q method=%q, want plain and PUT", h.Kind, h.Method)
+	}
+}

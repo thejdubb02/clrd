@@ -1,0 +1,1 @@
+- Switching an outgoing webhook with a custom HTTP method to Discord, Slack or GitHub in Settings now saves cleanly. The OpenAPI schema lists `failed` as a notification mark, saving a Discord webhook after a rollback no longer drops its message IDs or waiting edits, and a delivery outcome stays recorded even if writing the card mark fails.
