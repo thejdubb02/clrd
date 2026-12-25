@@ -1,0 +1,1 @@
+- Keep Android token drafts out of saved activity state, scope agent invites to their server sign-in, reuse the right client certificate when relinking, open only short web links from the tray, and require HTTPS downloads from HTTPS desktop update feeds.

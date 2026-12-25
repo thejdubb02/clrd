@@ -46,6 +46,10 @@ These builds are signed with the project's own key, not a debug key and not F-Dr
 - **Adding servers keeps signed-out entries.** A server with a cleared token stays in the list when you add a different address.
 - **Changing server or token starts clean after a successful connection test.** Cached rows, the replay position and any actions not yet sent are dropped, so nothing from one server reaches another.
 - **No tracking.** No analytics, no crash reporting, no Google Play Services, no Firebase. The only network peer is the server you configure.
+- **Linking an existing server uses its saved client certificate.** The link dialog and its check number survive rotation.
+- **Agent invites belong to one server sign-in.** Drafts and generated links stay in memory and are only shown with that sign-in.
+- **Token edits stay in memory.** Rotation discards unsaved token edits and reloads the saved sign-in.
+- **Tray links open in the browser.** Clicking a notification with an invalid or oversized link opens the inbox.
 
 ### Full-screen alerts and pins
 

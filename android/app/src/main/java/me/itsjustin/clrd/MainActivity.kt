@@ -189,7 +189,8 @@ class MainActivity : ComponentActivity() {
     val opens = mutableStateOf(0)
 
     /** The browser sign-in or phone link in progress, if any. */
-    val pair = mutableStateOf<PairUi?>(null)
+    private val pairHold by lazy { androidx.lifecycle.ViewModelProvider(this)[PairHold::class.java] }
+    val pair get() = pairHold.state
 
     /** In-app QR scanner (zxing, no Google services). Null contents means the person backed out. */
     private val scanner = registerForActivityResult(ScanContract()) { r ->
@@ -258,47 +259,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Claims the link on the scanned server, polling until the browser approves, denies or the code expires.
-     * On its own thread: two minutes on [App.io] would hold up Settings.
-     */
-    private fun claimLink(link: LinkCode) {
-        val app = App.of(this)
-        val secret = newLinkSecret() // one per attempt, sent on every poll
-        val waiting = PairUi.Waiting(link, linkCheck(secret))
-        pair.value = waiting
-        val name = deviceName(this)
-        val install = installId(app, link.server)
-        val detail = deviceDetail()
-        thread(isDaemon = true) {
-            val deadline = System.nanoTime() + LINK_TTL_NS
-            var outcome: Claim = Claim.Gone
-            var error: Exception? = null
-            while (pair.value === waiting && System.nanoTime() < deadline) {
-                try {
-                    outcome = linkClaim(app.http, link.server, link.code, secret, name, install, detail)
-                    error = null
-                    if (outcome != Claim.Waiting) break
-                } catch (e: Exception) {
-                    error = e
-                    if (!claimRetries(e)) break // otherwise keep trying until the code expires
-                }
-                Thread.sleep(LINK_POLL_MS)
-            }
-            if (pair.value !== waiting) return@thread // closed by the person: the code just expires
-            val got = outcome
-            if (got is Claim.Approved) {
-                app.io.execute {
-                    app.saveTo(link.server, got.token)
-                    SyncService.start(this, restart = true)
-                    runOnUiThread { pair.finishLink(waiting, getString(R.string.link_done)) }
-                }
-            } else {
-                // A failed last attempt says why; otherwise it was refused, denied or ran out of time.
-                runOnUiThread { pair.finishLink(waiting, error?.let { pairError(it) } ?: getString(R.string.link_expired)) }
-            }
-        }
-    }
+    private fun claimLink(link: LinkCode) = pairHold.claim(App.of(this), link)
 
     private fun pairWith(link: PairLink) {
         val app = App.of(this)
@@ -327,19 +288,73 @@ class MainActivity : ComponentActivity() {
     private fun approvePair(ask: PairUi.Ask, reconnect: String?) {
         pair.value = null // closed first, so a second tap cannot send it again
         App.of(this).io.execute {
-            pair.value = approved(ask, reconnect, getString(R.string.pair_pick_gone)) { PairUi.Note(it?.let(::pairError) ?: getString(R.string.pair_done)) }
+            pair.value = approved(ask, reconnect, getString(R.string.pair_pick_gone)) { PairUi.Note(it?.let { error -> pairError(error) } ?: getString(R.string.pair_done)) }
         }
     }
 
-    private fun pairError(e: Exception) = when {
-        e is HttpError && e.code == 404 -> getString(R.string.pair_expired)
-        e is HttpError && e.isAuth -> getString(R.string.test_token_rejected)
-        e is HttpError -> getString(R.string.test_http_error, e.code)
-        else -> getString(R.string.test_unreachable, e.message)
+}
+
+private fun Context.pairError(e: Exception) = when {
+    e is HttpError && e.code == 404 -> getString(R.string.pair_expired)
+    e is HttpError && e.isAuth -> getString(R.string.test_token_rejected)
+    e is HttpError -> getString(R.string.test_http_error, e.code)
+    else -> getString(R.string.test_unreachable, e.message)
+}
+
+/** Keeps a pairing dialog and its poll across rotation. Polling never captures an Activity. */
+class PairHold : androidx.lifecycle.ViewModel() {
+    val state = mutableStateOf<PairUi?>(null)
+
+    override fun onCleared() {
+        state.value = null
+    }
+
+    /**
+     * Claims the link on the scanned server, polling until the browser approves, denies or the code expires.
+     * On its own thread: two minutes on [App.io] would hold up Settings.
+     */
+    fun claim(app: App, link: LinkCode) {
+        val secret = newLinkSecret() // one per attempt, sent on every poll
+        val waiting = PairUi.Waiting(link, linkCheck(secret))
+        state.value = waiting
+        val name = deviceName(app)
+        val install = installId(app, link.server)
+        val detail = deviceDetail()
+        val client = app.accountAt(link.server)?.http ?: app.http
+        val main = android.os.Handler(app.mainLooper)
+        thread(isDaemon = true) {
+            val deadline = System.nanoTime() + LINK_TTL_NS
+            var outcome: Claim = Claim.Gone
+            var error: Exception? = null
+            while (state.value === waiting && System.nanoTime() < deadline) {
+                try {
+                    outcome = linkClaim(client, link.server, link.code, secret, name, install, detail)
+                    error = null
+                    if (outcome != Claim.Waiting) break
+                } catch (e: Exception) {
+                    error = e
+                    if (!claimRetries(e)) break // otherwise keep trying until the code expires
+                }
+                Thread.sleep(LINK_POLL_MS)
+            }
+            if (state.value !== waiting) return@thread // closed by the person: the code just expires
+            val got = outcome
+            if (got is Claim.Approved) {
+                app.io.execute {
+                    if (state.value !== waiting) return@execute
+                    app.saveTo(link.server, got.token)
+                    SyncService.start(app, restart = true)
+                    main.post { state.finishLink(waiting, app.getString(R.string.link_done)) }
+                }
+            } else {
+                // A failed last attempt says why; otherwise it was refused, denied or ran out of time.
+                main.post { state.finishLink(waiting, error?.let { app.pairError(it) } ?: app.getString(R.string.link_expired)) }
+            }
+        }
     }
 
     private companion object {
-        const val LINK_TTL_NS = 125_000_000_000L // 2 minutes, plus a poll or two after an approval near expiry (#184)
+        const val LINK_TTL_NS = 125_000_000_000L // a poll or two after an approval near expiry (#184)
         const val LINK_POLL_MS = 1_500L
     }
 }
@@ -1585,12 +1600,13 @@ private fun DeviceSettings(app: App, resumes: Int) {
         }
     }
     val activity = ctx as ComponentActivity
-    val hold = androidx.lifecycle.ViewModelProvider(activity)[AgentHold::class.java]
+    val inviteAccount by app.shown.collectAsState()
+    val hold = agentInviteState(activity, inviteAccount)
     androidx.compose.runtime.DisposableEffect(hold) {
         onDispose { if (!activity.isChangingConfigurations) hold.close() }
     }
     TextButton(onClick = { hold.open.value = true }) { Text(stringResource(R.string.agent_add), color = b.ink) }
-    if (hold.open.value) AgentInvite(app, hold) { hold.close(); reload++ }
+    if (hold.open.value) AgentInvite(app, inviteAccount, hold) { hold.close(); reload++ }
     error?.let { Text(it, color = b.signal, fontSize = 13.sp) }
     if (log.isNotEmpty()) TextButton(onClick = { showLog = !showLog }) {
         Text(stringResource(if (showLog) R.string.device_log_hide else R.string.device_log_show), color = b.ink)
@@ -1925,13 +1941,16 @@ internal fun agentInviteBody(name: String, topics: String, minutes: Int): org.js
     return org.json.JSONObject().put("name", name.trim()).put("topics", org.json.JSONArray(t)).put("expires_in", "${minutes}m")
 }
 
-/**
- * Add agent (#457): a name, its topics and how long the invite lasts, then the invite to copy or share.
- * The invite is never logged or saved: it lives in [AgentHold], so a rotation keeps it and leaving the screen drops it.
- */
+/** Invites belong to one sign-in. Rotation keeps its in-memory dialog and draft. */
+internal fun agentInviteState(owner: androidx.lifecycle.ViewModelStoreOwner, account: Account) =
+    androidx.lifecycle.ViewModelProvider(owner)["agent-invite:${account.id}:${account.configGen}", AgentHold::class.java]
+
 class AgentHold : androidx.lifecycle.ViewModel() {
     val open = mutableStateOf(false)
     val made = mutableStateOf<org.json.JSONObject?>(null)
+    val name = mutableStateOf("")
+    val topics = mutableStateOf("")
+    val minutes = mutableStateOf(15)
     val sending = mutableStateOf(false)
     val error = mutableStateOf<String?>(null)
     private var generation = 0
@@ -1954,17 +1973,21 @@ class AgentHold : androidx.lifecycle.ViewModel() {
         sending.value = false
         open.value = false
         made.value = null
+        name.value = ""
+        topics.value = ""
+        minutes.value = 15
         error.value = null
     }
 }
 
 @Composable
-private fun AgentInvite(app: App, hold: AgentHold, close: () -> Unit) {
+private fun AgentInvite(app: App, account: Account, hold: AgentHold, close: () -> Unit) {
     val b = LocalBrand.current
     val ctx = LocalContext.current
-    var name by remember { mutableStateOf("") }
-    var topics by remember { mutableStateOf("") }
-    var minutes by remember { mutableStateOf(15) }
+    val generation = remember(hold) { account.configGen }
+    var name by hold.name
+    var topics by hold.topics
+    var minutes by hold.minutes
     val sending by hold.sending
     val err by hold.error
     val made by hold.made
@@ -2009,12 +2032,15 @@ private fun AgentInvite(app: App, hold: AgentHold, close: () -> Unit) {
         confirmButton = {
             if (done != null) TextButton(onClick = close) { Text(stringResource(R.string.agent_done)) }
             else TextButton(enabled = body != null && !sending, onClick = {
+                val api = synchronized(account.configLock) {
+                    if (account.removed || account.configGen != generation) return@TextButton
+                    account.api()
+                }
                 val request = hold.begin()
-                val api = app.api()
                 app.io.execute {
                     val result = runCatching { org.json.JSONObject(api.post("/api/v1/agents/invite", body.toString())) }
                     android.os.Handler(app.mainLooper).post {
-                        val message = result.exceptionOrNull()?.let { ctx.getString(R.string.agent_failed, it.message) }
+                        val message = result.exceptionOrNull()?.let { app.getString(R.string.agent_failed, it.message) }
                         hold.finish(request, result.getOrNull(), message)
                     }
                 }
@@ -2283,7 +2309,8 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     /** The address and token form: the shown server's, or [adding] another one through [App.saveTo]. */
     @Composable fun ServerForm(adding: Boolean) {
         var url by rememberSaveable(saved) { mutableStateOf(if (adding) "https://" else app.serverUrl.ifEmpty { "https://" }) }
-        var token by rememberSaveable(saved) { mutableStateOf(if (adding) "" else app.token) }
+        // Never serialize the token into the activity state. A new activity reads the stored sign-in.
+        var token by remember(saved) { mutableStateOf(if (adding) "" else app.token) }
         var result by remember { mutableStateOf<String?>(null) }
         OutlinedTextField(
             url, { url = pastedUrl(it) }, label = { Text(stringResource(R.string.server_url)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
