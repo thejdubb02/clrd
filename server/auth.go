@@ -486,6 +486,38 @@ func (s *Server) deleteTokenIf(ctx context.Context, id, seed string, args ...any
 	return err
 }
 
+// pruneExpiredTokens uses the same cleanup as revocation, including linked
+// devices at any depth and the sender's quiet alarm.
+func (s *Server) pruneExpiredTokens(ctx context.Context, cutoff time.Time) error {
+	// Config-managed rows are reapplied on restart. Keep their stored state.
+	const expired = `SELECT id FROM tokens WHERE config = 0 AND expires_at <= ?`
+	at := ms(cutoff)
+	rows, err := s.db.QueryContext(ctx, expired, at)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// Recheck inside the write transaction. Another delete may have
+		// removed this id already, including through its parent.
+		if err := s.deleteTokenIf(ctx, id, expired+` AND id = ?`, at, id); err != nil && !isNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) lookupToken(ctx context.Context, raw string) *Token {
 	if !isToken(raw) {
 		return nil

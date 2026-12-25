@@ -785,7 +785,9 @@ scheme.
   included, close at once (close reason `token revoked`), without waiting
   for a request or an in-flight write timeout. A pairing or link approved
   before expiry and claimed after it is 401. A token with no
-  expiry never expires. Expired rows stay in the list until revoked.
+  expiry never expires. At startup and then hourly, the server removes expired
+  tokens managed outside `CLRD_CONFIG` from the list and deletes their watches,
+  linked device tokens and associated records, as with revocation.
 - **Per-topic grants:** a token may instead carry an ordered list of grants,
   each a topic pattern (`*` matches any run of characters) and the scopes it
   gives there (`read`, `publish`, both, or none, which denies). For a topic the
