@@ -28,6 +28,13 @@
     <string name="clear">Clear</string>
     <string name="share">Share</string>
     <string name="copy">Copy</string>
+    <string name="select">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="select_done">Done</string>
+    <string name="select_mark">Mark</string>
+    <string name="selected">%1$d selected</string>
+    <!-- Some selected cards could not take the action: "Snooze: 2 of 3 selected". -->
+    <string name="selected_some">%1$s: %2$d of %3$d selected</string>
     <string name="open_link">Open</string>
     <string name="copied">Copied</string>
     <string name="download">Download %1$s</string>

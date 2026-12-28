@@ -1,10 +1,22 @@
 package me.itsjustin.clrd
 
+import android.content.ClipboardManager
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import okhttp3.mockwebserver.Dispatcher
@@ -12,6 +24,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -182,6 +195,56 @@ class ScreensTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("settings-$appearance.png")
+    }
+
+    /** Long press the first card, then tap the third. */
+    private fun pickTwo() {
+        renderHome("light")
+        rule.onNodeWithText("Nightly backup failed").performTouchInput { longClick() }
+        rule.onNodeWithText("1 selected").assertExists()
+        rule.onNodeWithContentDescription("Nightly backup failed").assertIsOn()
+        rule.onNodeWithContentDescription("Disk 91% on web-1").assertIsOff().performClick()
+        rule.onNodeWithText("2 selected").assertExists()
+        rule.waitForIdle()
+    }
+
+    private fun state(id: String) = bg { app.db.query("SELECT state FROM notif WHERE id = ?", arrayOf(id)).use { it.moveToFirst(); it.getString(0) } }
+
+    @Test fun selectCopiesThenClearsOnlyTheSelectedCards() {
+        pickTwo()
+        rule.onNodeWithText("Copy").performClick()
+        val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        assertEquals(
+            "Nightly backup failed\n\nrestic exited 1 after 4m 12s: repository is locked by another process.\n\n---\n\n" +
+                "Disk 91% on web-1\n\n/var is filling at 2 GB an hour.", clip,
+        )
+        rule.onNodeWithText("2 selected").assertExists() // copy keeps the selection
+        rule.onNodeWithText("Clear").performClick()
+        rule.waitUntil(5_000) { state("demo-1") == Notif.DISMISSED && state("demo-3") == Notif.DISMISSED }
+        assertEquals(Notif.ACTIVE, state("demo-2"))
+        rule.onNodeWithText("2 selected").assertDoesNotExist()
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil(5_000) { state("demo-1") == Notif.ACTIVE && state("demo-3") == Notif.ACTIVE }
+    }
+
+    @Test fun selectAllSnoozesAndAcksWhatItCan() {
+        pickTwo()
+        rule.onNodeWithText("Select all").performClick()
+        rule.onNodeWithText("4 selected").assertExists()
+        rule.onNodeWithText("Ack").performScrollTo().performClick() // demo-4 is acknowledged already
+        rule.waitUntil(5_000) { state("demo-2") == Notif.ACKNOWLEDGED }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Ack: 3 of 4 selected").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Nightly backup failed").performTouchInput { longClick() }
+        rule.onNodeWithText("Ack: 3 of 4 selected").assertExists() // the toast sits above the bar, so the tap below lands
+        rule.onNodeWithText("Snooze").performClick()
+        rule.onAllNodes(hasText("hour", substring = true) and hasClickAction() and hasAnyAncestor(isPopup())).onFirst().performClick()
+        rule.waitUntil(5_000) { state("demo-1") == Notif.SNOOZED }
+        assertEquals(Notif.ACKNOWLEDGED, state("demo-2"))
+    }
+
+    @Test fun selectLight() {
+        pickTwo()
+        rule.onRoot().captureRoboImage("select-light.png")
     }
 
     @Test fun inboxLight() = captureInbox("light")

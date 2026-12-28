@@ -87,7 +87,16 @@ data class Notif(
     /** Share: the subject carries the title, so the text is the message plus click. */
     fun shareText() = listOfNotNull(message.takeIf { it.isNotEmpty() }, click?.takeIf { it.isNotEmpty() }).joinToString("\n")
 
+    /** Each action that carries an address, one "Label: address" per line. */
+    private fun links() = runCatching {
+        val a = JSONArray(actions)
+        (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("url").isNotEmpty() }.joinToString("") { "\n${it.optString("label")}: ${it.optString("url")}" }
+    }.getOrDefault("")
+
     companion object {
+        /** Copy of several cards (docs/SPEC.md section 2): each card's copy and its links, a rule between cards. */
+        fun copyAll(rows: List<Notif>) = rows.joinToString("\n\n---\n\n") { it.copyText() + it.links() }
+
         const val ACTIVE = "active"
         const val ACKNOWLEDGED = "acknowledged"
         const val SNOOZED = "snoozed"

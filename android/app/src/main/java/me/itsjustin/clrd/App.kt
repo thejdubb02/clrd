@@ -359,7 +359,7 @@ class App : Application() {
         cur.actAll(listOf(id), action, body, server, via, done = done)
 
     /** One action on several rows from the inbox, such as a stack's Clear (#360): the dismisses go out as one clear call. */
-    fun act(ids: List<String>, action: String, via: String = VIA_APP) = cur.actAll(ids, action, "{}", null, via) {}
+    fun act(ids: List<String>, action: String, via: String = VIA_APP, body: String = "{}") = cur.actAll(ids, action, body, null, via) {}
 
     /** Undo of a Clear (#425): rows come back as they were, so a snoozed one is snoozed again until its old time. */
     fun undoClear(rows: List<Notif>) {
