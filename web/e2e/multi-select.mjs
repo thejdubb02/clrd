@@ -51,6 +51,29 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   await page.locator('[data-toast] button', { hasText: 'Undo' }).click();
   await Promise.all([one, two, three].map(there));
 
+  // Another device clears one while our Clear is on its way: Undo puts back only our own.
+  // Meanwhile a new selection starts, and the late reply leaves it alone.
+  await page.route('**/api/v1/notifications/clear', async r => {
+    await api(phone, `/api/v1/notifications/${two}/dismiss`);
+    await page.keyboard.press('Escape');
+    await select();
+    await card(three).click();
+    await r.continue();
+  });
+  await select();
+  await card(one).click();
+  await card(two).click();
+  await bar.locator('[data-act=dismiss]').click();
+  await page.locator('[data-toast]', { hasText: 'Cleared 1 notification.' }).waitFor();
+  await page.unroute('**/api/v1/notifications/clear');
+  await count(1);
+  await page.locator('[data-toast] button', { hasText: 'Undo' }).click();
+  await there(one);
+  assert.equal(await state(two), 'dismissed', "another device's clear stays");
+  await page.keyboard.press('Escape');
+  await api(phone, `/api/v1/notifications/${two}/reopen`);
+  await there(two);
+
   // Ack, then snooze two for 4 hours from the menu; the third stays.
   await select();
   await card(three).click();
@@ -83,6 +106,13 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   await select();
   await page.locator('[data-stack=pick] .card-title').click();
   await count((await page.locator('article.card[data-topic=pick]:not([data-pinned])').count()));
+  // A new card rebuilds the stack; focus stays on its checkbox.
+  await page.locator('[data-stack=pick] [data-pick-box]').focus();
+  const late = await send({ title: 'Pick late', message: 'Late body' });
+  await until(page, id => !!document.querySelector(`article.card[data-id="${id}"]`), late);
+  assert.ok(await page.evaluate(() => document.activeElement.matches('[data-stack=pick] [data-pick-box]')), 'focus stays on the stack checkbox');
+  await api(laptop, `/api/v1/notifications/${late}/dismiss`);
+  await until(page, id => !document.querySelector(`article.card[data-id="${id}"]`), late);
   await page.keyboard.press('Escape');
   assert.equal(await bar.isVisible(), false);
   assert.notEqual(await state(one), 'dismissed');
@@ -90,10 +120,16 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   // Mark and clear through the stack, then Restore from Cleared.
   await select();
   await page.locator('[data-stack=pick] .card-title').click();
+  assert.equal(await page.evaluate(id => { // a draft typed in a card's own menu, never saved
+    const note = document.querySelector(`article.card[data-id="${id}"] [name=note]`);
+    note.value = 'draft';
+    return note.defaultValue;
+  }, two), '');
   await bar.locator('summary', { hasText: 'Mark' }).click();
   await bar.locator('[value=seen]').click();
   await until(page, () => document.querySelector('[data-pick-bar]').hidden);
   assert.equal((await get(laptop, two)).marks[0].mark, 'seen');
+  assert.ok(!(await get(laptop, two)).marks[0].note, 'the draft is not sent');
   await page.evaluate(() => localStorage.removeItem('clrd.stack'));
   await api(laptop, '/api/v1/notifications/clear', { topic: 'pick' });
   await page.goto(`${base}/app/cleared?topic=pick`);

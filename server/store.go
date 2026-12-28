@@ -1455,6 +1455,9 @@ func (s *Server) act(ctx context.Context, tok *Token, action, via string, until 
 				return evs, err
 			}
 		}
+		if action == "reopen" && via == "undo" && (n.State != Dismissed || n.StateByID != tok.ID) {
+			return nil, errf(409, "conflict", "not cleared by this device, so there is nothing of its own to undo")
+		}
 		if reopenSnoozed && n.Final() {
 			n.RecoveredAt = nil
 			n.State = Active // the reopen half; transition then snoozes it

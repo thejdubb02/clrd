@@ -556,6 +556,46 @@ class TrayRaceTest {
         }
     }
 
+    /** #1109: Undo says it is one, so the server keeps a row another device cleared first. */
+    @Test fun undoOfAClearIsSentAsUndo() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("{}"))
+        server.start()
+        try {
+            app.serverUrl = server.url("/").toString().trimEnd('/')
+            app.token = "t"
+            val a = row("a", Notif.ACTIVE, 1)
+            bg { RoomStore(app).apply(listOf(a.copy(state = Notif.DISMISSED)), 1) }
+            app.undoClear(listOf(a))
+            val r = server.takeRequest(10, TimeUnit.SECONDS)!!
+            assertEquals("/api/v1/notifications/a/reopen", r.bare)
+            assertEquals("undo", JSONObject(r.body.readUtf8()).getString("via"))
+        } finally {
+            app.token = ""
+            server.shutdown()
+        }
+    }
+
+    /** #1109: one card that refuses a mark does not stop the rest of the selection. */
+    @Test fun markingSeveralSkipsARefusedCard() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(409).setBody("{}"))
+        server.enqueue(MockResponse().setBody("""{"id":"b","state":"active","seq":2}"""))
+        server.start()
+        try {
+            app.serverUrl = server.url("/").toString().trimEnd('/')
+            app.token = "t"
+            var got: Int? = null
+            markAll(app.shown.value, listOf(row("a", Notif.ACTIVE, 1), row("b", Notif.ACTIVE, 1)), "seen", "me", app.getString(R.string.mark_no_connection)) { n, _ -> got = n }
+            repeat(100) { if (got == null) { Thread.sleep(50); shadowOf(Looper.getMainLooper()).idle() } }
+            assertEquals(1, got)
+            assertEquals(2, server.requestCount)
+        } finally {
+            app.token = ""
+            server.shutdown()
+        }
+    }
+
     private fun clearTap(id: String) {
         tray(id)!!.actions.single { it.actionIntent.let { pi -> shadowOf(pi).savedIntent.action == Tray.ACTION_CLEAR } }.actionIntent.send()
         shadowOf(Looper.getMainLooper()).idle()

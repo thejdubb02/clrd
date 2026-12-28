@@ -142,7 +142,7 @@
   // Select several: a tap picks a card, or a whole stack, and the bar acts on
   // every picked one. Kept by id, because a refresh swaps the nodes.
   const pickBar = $('[data-pick-bar]'), pickToggle = $('[data-pick-toggle]'), picks = new Set();
-  let picking = false;
+  let picking = false, pickRun = 0, pickBusy = false; // pickRun: a late reply must not end a newer selection
   const picked = () => cards().filter(c => picks.has(c.dataset.id));
   const stackCards = s => cards().filter(c => !isPinned(c) && c.dataset.topic === s.dataset.stack);
   function drawPicks() {
@@ -175,6 +175,7 @@
     if (!pickBar) return;
     const focused = pickBar.contains(document.activeElement);
     picking = on;
+    pickRun++;
     picks.clear();
     pickBar.querySelectorAll('details[open]').forEach(d => { d.open = false; });
     tidy();
@@ -215,7 +216,7 @@
   // Focus inside a stack, as the topic and which button, so a rebuild can put it back.
   const stackFocus = () => {
     const el = document.activeElement, s = el && el.closest && el.closest('[data-stack]:not(.is-leaving)');
-    return s && { t: s.dataset.stack, sel: el === s ? null : el.matches('[data-act]') ? '[data-act]' : '[data-stack-toggle]' };
+    return s && { t: s.dataset.stack, sel: el === s ? null : el.matches('[data-act]') ? '[data-act]' : el.matches('[data-pick-box]') ? '[data-pick-box]' : '[data-stack-toggle]' };
   };
   // A stack's count, newest title and priority dot, from its topic's cards g.
   const fill = (s, g) => {
@@ -801,7 +802,13 @@
       b.addEventListener('click', async () => {
         toast.hidden = true;
         if (typeof undo === 'function') return undo();
-        for (const [id, until] of undo) await post(`/api/v1/notifications/${encodeURIComponent(id)}/reopen`, until && { until });
+        let kept = 0;
+        for (const [id, until] of undo) { // via undo: the server puts back only what this browser cleared
+          const r = await post(`/api/v1/notifications/${encodeURIComponent(id)}/reopen`, { via: 'undo', ...(until && { until }) }, true);
+          if (!r) break;
+          if (!r.ok) kept++;
+        }
+        if (kept) say(`${kept} not restored: changed on another device.`);
         refresh();
       });
       toast.append(b);
@@ -1580,7 +1587,7 @@
 
   // The selection bar: one action on every picked card that offers it.
   async function pickAct(b) {
-    const act = b.dataset.act, total = picks.size;
+    const act = b.dataset.act, total = picks.size, run = pickRun;
     if (!total) return say('Select a notification first.');
     if (act === 'copy' || act === 'share') { // the selection stays, so Clear can follow
       const text = cardsText(picked());
@@ -1599,12 +1606,13 @@
       if (!b.dataset.for && !(t > new Date())) return say('Pick a time in the future.');
       body = b.dataset.for ? { for: b.dataset.for } : { until: t.toISOString() };
     }
-    // A mark keeps the note and link the card already holds, as its own menu does.
+    // A mark keeps the note and link saved on the card, not a draft typed in its menu.
     const jobs = picked().filter(c => c.querySelector(act === 'mark' ? `[data-act=mark][value="${b.value}"]` : `[data-act=${act}]`))
-      .map(c => [c.dataset.id, act === 'mark' ? { mark: b.value, note: c.querySelector('[name=note]').value.trim(), link: c.querySelector('[name=link]').value.trim() } : body]);
+      .map(c => [c.dataset.id, act === 'mark' ? { mark: b.value, note: c.querySelector('[name=note]').defaultValue, link: c.querySelector('[name=link]').defaultValue } : body]);
     const word = { ack: 'Acknowledged', reopen: 'Restored', snooze: 'Snoozed', mark: b.value ? `Marked ${b.value}:` : 'Mark removed from' }[act];
     const unlock = lockCardAction(b);
     let n = 0;
+    pickBusy = true;
     for (const [id, body] of jobs) {
       const url = `/api/v1/notifications/${encodeURIComponent(id)}/${act}`;
       const r = act === 'mark' && !b.value ? await fetch(url, { method: 'DELETE', credentials: 'same-origin' }).catch(() => null) : await post(url, body, true);
@@ -1613,8 +1621,9 @@
       n++;
       if (act === 'snooze' || act === 'reopen') leave(card(id), word);
     }
+    pickBusy = false;
     unlock();
-    if (n) pick(false);
+    if (n && run === pickRun) pick(false);
     if (n === total) tell(`${word} ${n}.`); else say(`${word} ${n} of ${total} selected.`);
     refresh();
   }
@@ -1628,17 +1637,20 @@
     if (b.getAttribute('aria-disabled') === 'true') return;
     const act = b.dataset.act;
     const bar = b.closest('[data-pick-bar]');
+    if (bar && pickBusy) return say('Still working on the last selection.');
     if (bar && act !== 'dismiss') return pickAct(b);
     if (bar && !picks.size) return say('Select a notification first.');
     if (bar || act === 'clear-all' || act === 'clear-stack') {
       // A stack sends the ids it holds, not its topic: clearing a topic on the
       // server would also clear that topic's snoozed notifications.
       const s = act === 'clear-stack' && b.closest('[data-stack]');
-      const ids = (bar ? picked() : s ? stackCards(s) : cards()).map(c => c.dataset.id), undo = ids.map(undoable);
+      const ids = (bar ? picked() : s ? stackCards(s) : cards()).map(c => c.dataset.id), undo = ids.map(undoable), run = pickRun;
       const stacks = s ? [s] : [...list.querySelectorAll('[data-stack]')];
       const unlock = lockCardAction(b); // one tap, one clear
+      if (bar) pickBusy = true;
       ids.forEach(id => clearing.set(id, (clearing.get(id) || 0) + 1));
       const r = ids.length && await post('/api/v1/notifications/clear', { ids, via: 'web_bulk' });
+      if (bar) pickBusy = false;
       unlock();
       const done = () => ids.forEach(id => {
         const remaining = clearing.get(id) - 1;
@@ -1646,7 +1658,7 @@
       });
       if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id) || clearing.has(id)); return; } // they never left, so nothing slides in (#656)
       const n = (await r.json().catch(() => ({}))).cleared;
-      if (bar) pick(false);
+      if (bar) { if (run === pickRun) pick(false); }
       else if (!s && b === document.activeElement) $('#main').focus();
       // Clear all takes every stack with it, so none shrinks card by card.
       // Each one goes a little after the one above it (SPEC 10.1).
@@ -1659,9 +1671,8 @@
       }
       ids.forEach(id => leave(card(id), 'Cleared', lag(card(id))));
       done();
-      // Undo only when we know every id was ours to clear; otherwise it could
-      // reopen something another device cleared first.
-      say(n === undefined ? 'Cleared.' : `Cleared ${n} ${n === 1 ? 'notification' : 'notifications'}.`, n === ids.length ? undo : undefined);
+      // Undo puts back only what this browser cleared, so none when that is nothing.
+      say(n === undefined ? 'Cleared.' : `Cleared ${n} ${n === 1 ? 'notification' : 'notifications'}.`, n ? undo : undefined);
       return refresh();
     }
     const c = b.closest('.card');

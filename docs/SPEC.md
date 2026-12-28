@@ -1086,7 +1086,7 @@ own these paths): `api`, `app`, `assets`, `docs`, `healthz`, `login`,
 | DELETE | `/api/v1/notifications/{id}/mark` | Remove your own mark. |
 | POST | `/api/v1/notifications/{id}/dismiss` | User clears it. |
 | POST | `/api/v1/notifications/{id}/resolve` | Sender resolves it, keeping a recovery note when configured. |
-| POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. |
+| POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. With `"via":"undo"` it takes back only this token's own clear: 409 when another device cleared the row first or it is no longer cleared. |
 | POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. |
 
 Every state change above (ack, reply, snooze, dismiss, resolve, reopen, clear,
@@ -1107,6 +1107,7 @@ and via. Values clients send today:
 | `web` | The web inbox, one notification |
 | `web_bulk` | The web inbox's Clear all, a stack's Clear, or Clear on several selected cards |
 | `app_bulk` | The Android app's Clear on a stack or on several selected cards |
+| `undo` | Undo after a Clear, in the web inbox or the Android app. The one value that changes what `reopen` does: see above |
 | `desktop_button` | The Clear button on a desktop system notification (section 8.1) |
 | `desktop_close` | Closing a desktop system notification, only with "closing clears everywhere" on (section 8.1) |
 | `web_form` | The web inbox's buttons with scripts off |

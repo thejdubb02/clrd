@@ -494,7 +494,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         app.act(n.id, "dismiss")
         scope.launch {
             if (snackbar.showSnackbar(ctx.getString(R.string.cleared_everywhere), ctx.getString(R.string.undo), duration = androidx.compose.material3.SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                app.undoClear(listOf(n))
+                app.undoClear(listOf(n), a)
             }
         }
     }
@@ -504,7 +504,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         app.act(ids, "dismiss", App.VIA_APP_BULK)
         scope.launch {
             if (snackbar.showSnackbar(ctx.getString(R.string.cleared_everywhere), ctx.getString(R.string.undo), duration = androidx.compose.material3.SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                app.undoClear(rows)
+                app.undoClear(rows, a)
             }
         }
     }

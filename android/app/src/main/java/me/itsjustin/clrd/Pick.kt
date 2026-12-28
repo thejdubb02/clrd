@@ -96,9 +96,9 @@ internal fun PickBar(
     val mark = { kind: String? ->
         val some = if (kind == null) rows.filter { it.markBy(app.markId.value) != null } else rows
         busy = true
-        markAll(a, some, kind, app.markId.value) { err ->
+        markAll(a, some, kind, app.markId.value, ctx.getString(R.string.mark_no_connection)) { n, err ->
             busy = false
-            if (err == null) end(if (kind == null) R.string.mark_remove else R.string.select_mark, some.size) else say(ctx.getString(R.string.mark_failed, err))
+            if (n > 0 || err == null) end(if (kind == null) R.string.mark_remove else R.string.select_mark, n) else say(ctx.getString(R.string.mark_failed, err))
         }
     }
     Surface(color = b.surface, border = BorderStroke(1.dp, b.line)) {
@@ -129,12 +129,12 @@ internal fun PickBar(
     }
 }
 
-/** Marks [rows] one after another, each keeping the note and link this phone put on it, and stops at the first that fails. */
-private fun markAll(a: Account, rows: List<Notif>, kind: String?, me: String, end: (String?) -> Unit) {
-    val n = rows.firstOrNull() ?: return end(null)
-    val mine = n.markBy(me)
-    a.mark(n.id, kind, mine?.optString("note").orEmpty(), mine?.optString("link").orEmpty()) { err ->
-        if (err != null) end(err) else markAll(a, rows.drop(1), kind, me, end)
+/** Marks [rows] one after another, each keeping the note and link this phone put on it. A refused card is skipped; [offline] ends it. [end] gets how many took it and the last error. */
+internal fun markAll(a: Account, rows: List<Notif>, kind: String?, me: String, offline: String, n: Int = 0, last: String? = null, end: (Int, String?) -> Unit) {
+    val row = rows.firstOrNull() ?: return end(n, last)
+    val mine = row.markBy(me)
+    a.mark(row.id, kind, mine?.optString("note").orEmpty(), mine?.optString("link").orEmpty()) { err ->
+        if (err == offline) end(n, err) else markAll(a, rows.drop(1), kind, me, offline, if (err == null) n + 1 else n, err ?: last, end)
     }
 }
 
