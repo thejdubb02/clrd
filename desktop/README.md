@@ -186,9 +186,10 @@ Official builds will take updates from this repo's GitHub Releases: the feed
 is `latest.json` on the newest release
 (`https://github.com/thejdubb02/clrd/releases/latest/download/latest.json`),
 and each installer is downloaded from its own release, tagged `v` and its
-version. A build from this tree without that address and a public key never
-asks anywhere and shows no update settings; no release and no key exist yet. Like the installer, the update step has not been
-run on a Windows computer yet; the checks below are proven by tests on Linux.
+version. The v0.2.0 source release has no desktop installers or update feed.
+A build from this tree without a feed address and public key makes no update
+requests and shows no update settings. Installer and updater checks below
+were run on Linux, including under Wine.
 
 A build is given two things when it is compiled, and both are needed:
 
@@ -224,10 +225,9 @@ the key in the repository variable `CLRD_UPDATE_PUBKEY`, points the feed at
 the installer on release `v` plus its version, signs with the secret
 `CLRD_UPDATE_KEY` (and `CLRD_UPDATE_KEY_PASSWORD`), and keeps the installer,
 its signature and `latest.json` as a workflow file for a few days. It
-publishes nothing. None of these are set yet, so a run by hand stops with an
-error.
+publishes nothing. A manual run requires the variable and signing secrets.
 
-- Until the first release exists, GitHub answers the feed address with 404.
+- Until a release includes `latest.json`, GitHub answers the feed address with 404.
   The app reads that as "up to date" and says nothing; any other failure of
   the update server is still shown when Check for updates is pressed.
 - The app asks at start and every six hours. A newer installer is kept and

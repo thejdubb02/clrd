@@ -1,7 +1,7 @@
 {
   "name": "clrd-client",
   "version": "0.1.0",
-  "description": "Tiny client for clrd: self-hosted notifications where dismissing on one device clears every device.",
+  "description": "JavaScript client for clrd, a self-hosted notification server with synced alert state.",
   "type": "module",
   "exports": {
     ".": {

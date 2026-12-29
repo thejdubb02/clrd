@@ -20,9 +20,9 @@
 {{with .Desc}}<meta property="og:description" content="{{.}}">{{end}}
 <meta property="og:url" content="{{.URL}}">
 <meta property="og:image" content="{{.Base}}/assets/og.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="clrd logo and the line: Dismiss once. Gone everywhere.">
+<meta property="og:image:width" content="800">
+<meta property="og:image:height" content="420">
+<meta property="og:image:alt" content="clrd home page with a demo backup alert synced across devices">
 <meta name="twitter:card" content="summary_large_image">
 {{end}}
 
@@ -75,7 +75,7 @@ Sitemap: {{.}}/sitemap.xml
 
 {{define "llms.txt"}}# clrd
 
-> clrd is a self-hosted notification server, Android app and web inbox. Send an alert with one HTTP call; clear it on any device and it clears on all of them. One Go binary with SQLite, ntfy compatible, open source under Apache 2.0.
+> clrd is a self-hosted notification server with an Android app and web inbox. By default, clearing an alert in either inbox clears it on other linked devices. One Go binary with SQLite, with ntfy-compatible API routes. Apache 2.0.
 
 Source: https://github.com/thejdubb02/clrd
 

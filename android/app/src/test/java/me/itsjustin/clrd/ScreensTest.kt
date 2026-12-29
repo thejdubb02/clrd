@@ -78,8 +78,9 @@ class ScreensTest {
         app.soundNow.value = "chime"
         app.subs.value = null
 
-        // Offset by 30 s past each minute mark so ago() prints the same age even across a slow frame.
-        val now = System.currentTimeMillis()
+        // Leave half an hour before the displayed age changes, even on a cold render.
+        val hour = 60 * 60_000L
+        val now = System.currentTimeMillis() - hour / 2
         val demo = listOf(
             Notif(
                 id = "demo-1",
@@ -93,15 +94,15 @@ class ScreensTest {
                 state = Notif.ACTIVE,
                 stateBy = null,
                 snoozeUntil = null,
-                createdAt = now - 2 * 60_000L - 30_000L,
-                updatedAt = now - 2 * 60_000L - 30_000L,
+                createdAt = now - 2 * hour,
+                updatedAt = now - 2 * hour,
                 seq = 4,
             ),
             Notif(
                 id = "demo-2",
                 topic = "agents",
                 title = "Merge pull request 212?",
-                message = "All 48 checks pass on **thejdubb02/clrd**. The agent is waiting for your answer.",
+                message = "All 48 checks passed on **demo/workbench**. The agent is waiting for your answer.",
                 priority = 4,
                 tags = "",
                 click = null,
@@ -109,8 +110,8 @@ class ScreensTest {
                 state = Notif.ACTIVE,
                 stateBy = null,
                 snoozeUntil = null,
-                createdAt = now - 5 * 60_000L - 30_000L,
-                updatedAt = now - 5 * 60_000L - 30_000L,
+                createdAt = now - 5 * hour,
+                updatedAt = now - 5 * hour,
                 seq = 3,
             ),
             Notif(
@@ -125,8 +126,8 @@ class ScreensTest {
                 state = Notif.ACTIVE,
                 stateBy = null,
                 snoozeUntil = null,
-                createdAt = now - 12 * 60_000L - 30_000L,
-                updatedAt = now - 12 * 60_000L - 30_000L,
+                createdAt = now - 12 * hour,
+                updatedAt = now - 12 * hour,
                 seq = 2,
             ),
             Notif(
@@ -141,8 +142,8 @@ class ScreensTest {
                 state = Notif.ACKNOWLEDGED,
                 stateBy = "pixel-9",
                 snoozeUntil = null,
-                createdAt = now - 28 * 60_000L - 30_000L,
-                updatedAt = now - 28 * 60_000L - 30_000L,
+                createdAt = now - 18 * hour,
+                updatedAt = now - 18 * hour,
                 seq = 1,
             ),
         )

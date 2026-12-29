@@ -24,8 +24,10 @@ Thanks for helping. Bug reports, ideas, docs fixes and code are all welcome.
 | JS SDK | Node 22 | `cd sdk/js && node --test test.js` |
 | Python SDK | Python 3.12 | `cd sdk/python && python -m unittest test_clrd.py` |
 
-Run a local server with `CGO_ENABLED=0 go build -o clrd ./server/cmd/clrd && ./clrd`.
-[docs/self-host.md](docs/self-host.md) covers the settings.
+Use the [README quick start](README.md#quick-start) to run a local server on
+loopback. The [self-hosting guide](docs/self-host.md) covers other settings.
+The [web](web/README.md#tests) and [Android](android/README.md#build) guides
+describe how to refresh screenshots after UI changes.
 
 ## Pull requests
 
@@ -37,7 +39,7 @@ Run a local server with `CGO_ENABLED=0 go build -o clrd ./server/cmd/clrd && ./c
     `server/`, `web/`, `android/` and `sdk/`. For tests, CI and refactors
     with no user-visible change, use the `no-changelog` label.
   - `README.md` and the landing page (`web/templates/landing.html`) if a
-    headline feature changes.
+    headline feature, install step or integration changes.
   - The matching page in `docs/`. The website serves `docs/` directly, so
     fixing the file fixes the site.
 - Plain writing in docs and page copy: short sentences, no em dashes, en dashes

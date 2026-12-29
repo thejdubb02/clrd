@@ -20,7 +20,7 @@ APKs land in `app/build/outputs/apk/`.
 
 ## Install from the clrd F-Droid repo
 
-Every change to the app on `main` is built, signed and published to an F-Droid repo. To get it and its updates:
+The project publishes signed builds from `main` to its own F-Droid repo. To get the app and its updates:
 
 1. In the F-Droid app, open Settings, then Repositories, and tap +.
 2. Enter `https://raw.githubusercontent.com/thejdubb02/clrd/fdroid/fdroid/repo`.
@@ -28,13 +28,26 @@ Every change to the app on `main` is built, signed and published to an F-Droid r
 
 These builds are signed with the project's own key, not a debug key and not F-Droid's key. Android will not update an app across signing keys, so uninstall any debug build (or a build from elsewhere) before installing from this repo. Published builds carry the short git commit in their version name (for example `0.1.0-85ba447`) and use the commit count as their version code; a local `./gradlew assembleRelease` with no extra flags does neither.
 
+## Screenshots
+
+<p>
+  <img src="screenshots/inbox-light.png" alt="Inbox with demo alerts in light mode" width="220">
+  <img src="screenshots/card-open-dark.png" alt="An open approval request in dark mode" width="220">
+  <img src="screenshots/select-light.png" alt="Two alerts selected for bulk actions" width="220">
+</p>
+
+[Dark inbox](screenshots/inbox-dark.png) · [Light card view](screenshots/card-open-light.png) · [Light settings](screenshots/settings-light.png) · [Dark settings](screenshots/settings-dark.png)
+
+The screenshot tests render the current Compose UI with demo alerts on the
+JVM. They run without an emulator.
+
 ## How it works
 
 - `SyncService` is a foreground service holding a WebSocket to `/api/v1/ws?since=<last seq>` (docs/SPEC.md section 3). It reconnects with jittered exponential backoff (1 s up to 60 s) and right away when the network comes back.
 - Events replayed after a reconnect are merged per notification until the server sends `ready`, so a phone that was offline does not buzz for alerts that were already cleared elsewhere.
 - Rows live in a Room database with the last applied seq, written in the same transaction.
 - Every inbox action (Ack, Snooze, Clear, inbox swipe) is saved to a local queue first, applied on screen at once, then sent. Queued actions retry once the app confirms it is connected to the same server database. A replacement database drops actions addressed to the previous one.
-- Each open notification is one system notification with `tag` = notification id. Swiping it away only hides it on this phone (#265). A `dismissed` or `resolved` event from the server cancels it.
+- Each open notification is one system notification with `tag` = notification id. Swiping it away hides it on this phone by default. **Swipe clears everywhere** can sync a swipe on a single unpinned alert. A shared dismiss or resolve normally cancels the shade entry. A retained recovery updates the entry quietly.
 - Channels by priority: p1 min, p2 low, p3 default, p4 and p5 high.
 - Sound (Settings, docs/SPEC.md section 2.2): Android fixes a channel's sound when it is created, so each sound has its own set of channels (`p3-chime`, `p5-alert`). `default` keeps the plain `p1` to `p5`, so phones that never pick a sound see no change. Picking a sound creates its channels, deletes the others and reposts open notifications quietly. The six sound files are copied in from `assets/sounds` at build time. If the phone's own notification settings changed the sound or turned a channel down, Settings says so and links there.
 

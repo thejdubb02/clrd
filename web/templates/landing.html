@@ -13,13 +13,12 @@
 <section class="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-4 pt-12 pb-14 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-14 lg:py-22">
   <div>
     <h1 class="text-foreground mb-6 max-w-[9ch] text-[44px]/[0.98] font-semibold tracking-[-0.05em] sm:text-7xl/[0.98]">Dismiss once. Gone everywhere.</h1>
-    <p class="max-w-[34em] text-lg/relaxed">clrd is a self-hosted notification server. Send an alert with one HTTP call. It lands on your phone, your tablet and the web inbox. Clear it on any of them and it clears on all the others.</p>
+    <p class="max-w-[34em] text-lg/relaxed">clrd is a self-hosted notification server. Send an alert with one HTTP call. Clear it in the Android app or web inbox and, by default, it clears on your other linked devices.</p>
     <p class="mt-7 mb-5 flex flex-wrap gap-2">
       <a class="btn" data-variant="primary" data-size="lg" href="#self-host">Self-host clrd</a>
       <a class="btn" data-variant="outline" data-size="lg" href="{{base}}/docs/">Read the docs</a>
     </p>
-    <p class="mb-3 max-w-[34em]">Small on purpose: a 16.3 MB server and a 2.1 MB Android app, against 77.5 MB and 9.3 MB for ntfy. Measurements are from 2026-12-02 for the clrd server, 2026-11-26 for its F-Droid build and 2026-11-20 for ntfy.</p>
-    <p class="meta">In early development. The API is settling; expect changes before 1.0.</p>
+    <p class="meta">Open source. One Go binary with SQLite.</p>
   </div>
 
   <figure aria-labelledby="demo-cap">
@@ -54,9 +53,9 @@
       <h2 class="text-foreground text-[28px]/tight font-semibold tracking-[-0.035em] sm:text-[32px]" id="how">How it works</h2>
       <ol class="mt-5 grid list-decimal gap-3.5 ps-5 marker:font-mono marker:text-sm marker:text-muted-foreground [&_strong]:text-foreground [&_strong]:font-semibold">
         <li><strong>Send.</strong> A script, a monitor or an AI agent posts an alert to a topic.</li>
-        <li><strong>It arrives everywhere.</strong> Every phone, tablet and browser signed in to that topic shows it, an open web inbox plays the sound you picked, and a browser with notifications turned on in Settings shows one even with clrd closed. Adding a device is one QR code scan.</li>
+        <li><strong>It arrives everywhere.</strong> Linked devices subscribed to that topic show it. The web inbox can play a sound or use Web Push on supported browsers with notifications enabled. Link a new phone by scanning a QR code and confirming the code.</li>
         <li><strong>Clear it anywhere.</strong> Swipe it aside and tap Clear in the phone app, click Clear on the web (on a phone, swipe a card and tap Clear), or let the sender resolve it when the fault is fixed.</li>
-        <li><strong>Every device follows.</strong> The server owns the state, so the alert leaves every inbox and every phone tray. An allowed device can turn off Clears everywhere for a device so its clears stay local.</li>
+        <li><strong>Every device follows.</strong> The server syncs a clear to every inbox and Android tray. A device with Clears everywhere switched off keeps its own clears local. Browser alerts in a closed inbox are checked the next time you open it.</li>
       </ol>
       <p class="mt-4"><a class="underline" href="{{base}}/docs/web-app">Install the web inbox</a> on your phone or computer.</p>
       <p class="mt-3">Set up a <a class="underline" href="{{base}}/docs/watches">watch</a> to check a price or health endpoint. clrd alerts on a match and keeps the card current between alerts.</p>
@@ -120,9 +119,9 @@
       <div><dt>Homelab</dt><dd>Built-in templates for Healthchecks.io, Proxmox VE, Zabbix, Netdata, Jellyfin and the *arr apps. Recoveries clear when Healthchecks.io, Zabbix, Netdata or an *arr health check reports them.</dd></div>
       <div><dt>Any webhook</dt><dd>Save a template that maps any service's JSON to a notification.</dd></div>
       <div><dt>Webhooks out</dt><dd>Tell your own service when someone dismisses, acks, resolves, snoozes or replies. Retried, logged, signed when you set a secret, and shaped the way Slack or Discord wants.</dd></div>
-      <div><dt>Any ntfy client</dt><dd>The ntfy app, CLI and libraries publish and subscribe unchanged.</dd></div>
+      <div><dt>ntfy clients</dt><dd>The ntfy CLI, apps and libraries can publish or subscribe using supported <a href="{{base}}/docs/integrations/ntfy-clients">ntfy routes</a>.</dd></div>
       <div><dt>Gotify senders</dt><dd>Scripts and tools that post to Gotify's <code>/message</code> keep working with a clrd app token, Watchtower too.</dd></div>
-      <div><dt>Pushover scripts</dt><dd>Scripts that post to Pushover's <code>/1/messages.json</code> keep working with a clrd app key.</dd></div>
+      <div><dt>Pushover scripts</dt><dd>Senders that let you change the URL can post to clrd's <code>/1/messages.json</code> with a clrd app key.</dd></div>
     </dl>
   </div>
 </section>
@@ -131,23 +130,16 @@
   <div class="grid grid-cols-1 items-start gap-10 lg:grid-cols-2 lg:gap-14 [&_pre]:my-4">
     <div>
       <h2 class="text-foreground text-[28px]/tight font-semibold tracking-[-0.035em] sm:text-[32px]" id="ntfy">Already on ntfy?</h2>
-      <p>Most ntfy scripts work once you point them at clrd and give them a clrd token (or import your ntfy users). What is supported is listed below.</p>
+      <p>Point compatible ntfy scripts at clrd and give them a clrd token, or import your existing ntfy users.</p>
 <pre tabindex="0"><code>curl -H "Authorization: Bearer $CLRD_TOKEN" \
   -H "Title: Disk full" -H "Priority: high" \
   -d "web-1 at 95%" https://clrd.example.com/infra</code></pre>
       <p class="text-muted-foreground text-sm">Publish to <code>/{topic}</code> or send ntfy JSON to <code>/</code>. Read a live stream or poll retained events with the ntfy CLI or the <a href="{{base}}/docs/self-host#publish-and-subscribe-from-the-command-line">bundled clrd commands</a>.</p>
     </div>
     <div>
-      <h3 class="text-foreground text-base font-semibold">What changes</h3>
-      <table class="mt-3 w-full border-collapse text-sm [&_td]:border-b [&_td]:py-3 [&_td]:pe-3 [&_td]:align-top [&_th]:border-b [&_th]:py-3 [&_th]:pe-3 [&_th]:text-start [&_th]:align-top [&_tbody_th]:text-foreground [&_tbody_th]:w-[44%] [&_tbody_th]:font-medium [&_thead_th]:meta [&_thead_th]:font-normal [&_.yes]:text-clear [&_.yes]:font-medium">
-        <thead><tr><th scope="col"><span class="sr-only">Situation</span></th><th scope="col">ntfy</th><th scope="col">clrd</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">You clear an alert on one device</th><td>The others keep it</td><td class="yes">Gone everywhere</td></tr>
-          <tr><th scope="row">The sender clears an alert</th><td class="yes">Gone everywhere</td><td class="yes">Gone everywhere</td></tr>
-          <tr><th scope="row">Someone takes an alert</th><td>No shared state</td><td class="yes">Acknowledged, with who</td></tr>
-          <tr><th scope="row">A phone was offline</th><td>Catches up on messages</td><td class="yes">Catches up on messages and clears</td></tr>
-        </tbody>
-      </table>
+      <h3 class="text-foreground text-base font-semibold">Choose the inbox you need</h3>
+      <p class="mt-3">Use clrd's Android app or web inbox for synced clears, snoozes and acknowledgments. ntfy has a native iOS app. On an iPhone or iPad, clrd uses its installable web inbox.</p>
+      <p class="mt-3"><a href="https://github.com/thejdubb02/clrd#how-clrd-compares">Compare notification tools</a></p>
     </div>
   </div>
   <div class="mt-12 grid grid-cols-1 items-start gap-10 border-t pt-12 lg:grid-cols-2 lg:gap-14 [&_pre]:my-0">
@@ -172,9 +164,9 @@
   <div class="mx-auto grid max-w-6xl grid-cols-1 items-start gap-10 px-4 py-14 sm:px-6 lg:grid-cols-2 lg:gap-14 lg:py-18 [&_pre]:bg-background [&_pre]:mb-3">
     <div>
       <h2 class="text-foreground text-[28px]/tight font-semibold tracking-[-0.035em] sm:text-[32px]" id="self-host">Self-host it</h2>
-      <p>One Go binary and one SQLite file. No Redis, no message broker, no account on anyone else's service. clrd sends no telemetry, and the only pages it fetches are site icons and link previews your devices ask for.</p>
-      <p class="mt-3">The only setting you need is the HTTPS address your proxy serves it on. Open the setup link it prints to make your admin token, scan the Link a phone code with the app and approve it, and send. Check-ins, webhooks, icons and snooze times are optional, and display settings, topics, tokens and webhooks are all on the REST API, so an AI agent can set them up for you.</p>
-      <p class="text-muted-foreground mt-3 text-sm">The Compose file builds the image from source. You can also build the binary with Go 1.24 or newer. See <a href="{{base}}/docs/self-host#server-environment">optional server settings</a>.</p>
+      <p>One Go binary with SQLite. No Redis, message broker or telemetry.</p>
+      <p class="mt-3">The Compose file builds the image from source. Set the HTTPS address served by your proxy and open the one-time setup link from the log. Then you can link a phone or send straight to the web inbox.</p>
+      <p class="mt-3"><a href="{{base}}/docs/self-host">Read the self-hosting guide</a> or <a href="https://github.com/thejdubb02/clrd#quick-start">try it locally with Go</a>.</p>
     </div>
     <div>
 <pre tabindex="0"><code>git clone https://github.com/thejdubb02/clrd
@@ -190,9 +182,9 @@ docker compose logs clrd</code></pre>
 <section class="mx-auto grid max-w-6xl grid-cols-1 items-start gap-10 px-4 py-14 sm:px-6 lg:grid-cols-2 lg:gap-14 lg:py-18" aria-labelledby="android">
   <div>
     <h2 class="text-foreground text-[28px]/tight font-semibold tracking-[-0.035em] sm:text-[32px]" id="android">The Android app</h2>
-    <p>Built for F-Droid. No Google Play Services, so it runs on GrapheneOS, LineageOS and any phone without Google. It removes an alert from the tray the moment it is cleared anywhere else. The app supports Android 8 or newer. Link several servers and switch between their inboxes. Pinned alerts stay at the top of the web inbox until cleared. On Android, you can enable full-screen priority 5 alerts by topic.</p>
+    <p>The app runs on Android 8 or newer without Google Play Services. Link several servers and switch between their inboxes. Enable full-screen priority 5 alerts for selected topics.</p>
     <p class="mt-3">Notifications from one topic can stack together in the tray (off until you turn it on). Reply, copy and link buttons work from the tray. The app trusts certificate authorities you install, so a home-lab server works over HTTPS.</p>
-    <p class="text-muted-foreground mt-3 text-sm">Not in the main F-Droid catalog yet. <a href="https://github.com/thejdubb02/clrd/blob/main/android/README.md#install-from-the-clrd-f-droid-repo">Install from clrd's own F-Droid repository</a>.</p>
+    <p class="mt-3"><a href="https://github.com/thejdubb02/clrd/blob/main/android/README.md#install-from-the-clrd-f-droid-repo">Install the signed app from clrd's F-Droid repository</a>.</p>
   </div>
   <div>
     <h2 class="text-foreground text-[28px]/tight font-semibold tracking-[-0.035em] sm:text-[32px]" id="source">Open source</h2>

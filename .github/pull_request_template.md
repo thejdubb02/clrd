@@ -9,6 +9,6 @@
 ## Docs
 
 - [ ] One new entry added to [changelog.d](https://github.com/thejdubb02/clrd/blob/main/changelog.d/README.md) (or the `no-changelog` label for tests, CI and refactors)
-- [ ] `README.md` and the landing page updated if a headline feature changed
-- [ ] The matching page in `docs/` updated
-- [ ] New features work with zero config (safe default) and can be set up through the API or MCP
+- [ ] Updated the README, landing page and relevant guides for changes to features, installation or integrations
+- [ ] Verified any new install commands against published artifacts or a source build
+- [ ] Checked new features work with zero config, use safe defaults and can be configured through the API or MCP

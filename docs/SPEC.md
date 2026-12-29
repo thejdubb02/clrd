@@ -6,7 +6,7 @@ and say so in the PR.
 
 Tagline: **Dismiss once. Gone everywhere.**
 Docs and examples use `https://clrd.example.com` as a placeholder for your
-own server. There is no public instance and no default server.
+own server. The clients have no default server.
 
 ## 1. Repo layout
 
@@ -19,7 +19,7 @@ own server. There is no public instance and no default server.
 | `sdk/python`, `sdk/js`, `sdk/go` | integrations | Thin clients over the REST API. |
 | `server/mcp/` | integrations | MCP server mounted at `/mcp`. |
 | `plugins/`, `.claude-plugin/` | integrations | Agent plugins: `plugins/claude-code`, listed by the repo's Claude Code marketplace. |
-| `docs/` | everyone | This spec, `api.md`, `self-host.md`, `integrations/*.md`. |
+| `docs/` | everyone | This spec, `self-host.md`, `integrations/*.md`. |
 | `assets/` | web | `logo.svg`, `mark.svg`, icons, notification sounds (`sounds/`). One source for every surface. |
 
 One Go module at the repo root, `github.com/thejdubb02/clrd` (`go.mod`
@@ -62,7 +62,6 @@ A **notification**:
   "expires_at": null,          // RFC3339 when the server resolves it on its own, or null
   "created_at": "2026-11-19T05:00:00Z",
   "updated_at": "2026-11-19T05:00:00Z",
-  "checked_at": "2026-11-19T05:00:00Z", // optional, last check displayed on a watch card
   "seq": 48211,                // seq of the last event that touched it
   "silenced": false,           // a silence matched when that event was written: show, do not alert
   "repeat": null,              // or {"every": "5m", "left": 8, "count": 2, "next": "<RFC3339>" or null}
@@ -1711,9 +1710,9 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
 - `Dockerfile` (distroless or scratch) and `docker-compose.yml` example.
 - Tests: `go test ./...` must cover publish, external_id upsert, each state
   change, replay from seq, and the two-client sync proof (issue #1).
-- No telemetry. The server fetches favicons and link previews on request
-  (section 2.1). When configured, it also sends outgoing webhooks (section 5)
-  and Web Push (section 9).
+- No telemetry. The server fetches favicons, link previews and card images
+  on request (section 2.1). When configured, it polls watch endpoints or sends
+  outgoing webhooks (section 5) and Web Push (section 9).
 
 ## 8. Android
 
@@ -1731,7 +1730,8 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
 - An incoming `dismissed` or ordinary `resolved` event cancels the shade entry.
   A retained recovery updates it quietly with Clear as its only action.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
-- Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
+- Sign in with a server URL and token or link by QR code. Settings includes
+  per-topic mute.
 - `fastlane/metadata/android/` for F-Droid. Reproducible build, no proprietary deps.
 - UnifiedPush distributor support is a later issue, not v0.
 

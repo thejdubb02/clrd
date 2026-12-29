@@ -12,8 +12,8 @@ published with credit to you unless you prefer otherwise.
 
 ## Supported versions
 
-clrd has no tagged release yet. Fixes land on `main`. Once releases start, the
-latest release gets security fixes.
+Fixes land on `main`. The latest [tagged release](https://github.com/thejdubb02/clrd/releases/latest)
+gets security fixes.
 
 ## Scope
 

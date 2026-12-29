@@ -19,4 +19,4 @@ body:
     attributes:
       label: Which part
       multiple: true
-      options: [Server, Web inbox, Android app, SDK or GitHub Action, Integration, Docs]
+      options: [Server, Web inbox, Android app, Desktop app, SDK or GitHub Action, Integration, Docs]
