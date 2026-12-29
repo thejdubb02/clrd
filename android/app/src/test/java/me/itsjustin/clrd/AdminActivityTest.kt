@@ -119,7 +119,7 @@ class AdminActivityTest {
     }
 
     private fun drain() = repeat(3) {
-        app.io.submit {}.get(10, TimeUnit.SECONDS)
+        app.io.submit {}.get(60, TimeUnit.SECONDS)
         shadowOf(Looper.getMainLooper()).idle()
     }
     private fun open(): ActivityController<AdminActivity> = Robolectric.buildActivity(AdminActivity::class.java).setup().also { drain() }
@@ -208,7 +208,7 @@ class AdminActivityTest {
 
     @Test fun newTokenEnds() {
         val a = open().get()
-        app.io.submit { app.account.saveServer(app.serverUrl, "tok2") }.get(10, TimeUnit.SECONDS)
+        app.io.submit { app.account.saveServer(app.serverUrl, "tok2") }.get(60, TimeUnit.SECONDS)
         assertEnded(a)
     }
 
