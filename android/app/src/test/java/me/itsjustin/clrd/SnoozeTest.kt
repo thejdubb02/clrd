@@ -6,6 +6,32 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SnoozeTest {
+    @Test fun wallTimesSurviveDaylightSavingAndQueueDelay() {
+        val now = java.time.ZonedDateTime.parse("2026-03-07T20:00:00-05:00[America/New_York]")
+        assertNull(snoozeAt(now, false))
+        assertEquals(now, snoozeAt(now.minusMinutes(1), false))
+        val morning = snoozeAt(now, true)!!
+        assertEquals(9, morning.hour)
+        val ms = now.toInstant().toEpochMilli()
+        assertEquals("43200000ms", JSONObject(untilBody(morning, ms)!!).getString("for"))
+        assertNull(untilBody(now, ms))
+    }
+
+    @Test fun silencesUseTheExistingServerList() {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"silences":[{"id":"s1","topic":"ci"}]}"""))
+            val api = Api(okhttp3.OkHttpClient(), server.url("/").toString(), "test")
+            assertEquals("s1", api.silences().single().getString("id"))
+            assertEquals("/api/v1/silences?subscribed=mine", server.takeRequest().path)
+        }
+    }
+
+    @Test fun silenceTargetsOneTopic() {
+        val body = JSONObject(silenceBody(" ci ", "8h"))
+        assertEquals("ci", body.getString("topic"))
+        assertEquals("8h", body.getString("for"))
+    }
+
     @Test fun labelsMatchTheWeb() {
         assertEquals("1 hour", snoozeLabel("1h"))
         assertEquals("2 days", snoozeLabel("48h"))

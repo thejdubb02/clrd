@@ -1,0 +1,1 @@
+- Choose which linked devices alert from the Android Send dialog. Other readers still get the card quietly.

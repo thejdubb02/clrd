@@ -1,0 +1,1 @@
+- Android displays saved card colors and themes. Use web Settings to edit them.

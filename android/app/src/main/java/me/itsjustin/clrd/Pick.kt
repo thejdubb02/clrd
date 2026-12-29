@@ -29,6 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -47,9 +51,9 @@ internal class Pick(val on: Boolean?, val toggle: () -> Unit)
 /** A card's surface: a tap opens it and a long press selects it. While selecting, the whole card is one checkbox, so no link in it can be hit. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun CardSurface(pick: Pick?, title: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun CardSurface(pick: Pick?, title: String, onClick: () -> Unit, paint: CardPaint? = null, content: @Composable () -> Unit) {
     val b = LocalBrand.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val on = pick?.on
     Box {
         Surface(
@@ -58,7 +62,17 @@ internal fun CardSurface(pick: Pick?, title: String, onClick: () -> Unit, conten
             else Modifier.fillMaxWidth().stepsIn().clip(shape).combinedClickable(
                 onLongClickLabel = pick?.let { stringResource(R.string.select) }, onLongClick = pick?.toggle, onClick = onClick,
             ),
-            content = content,
+            content = {
+                if (paint == null || paint.style == "solid" || paint.style == "tint") content()
+                else Box(Modifier.fillMaxWidth().drawBehind {
+                    if (paint.style == "gradient") {
+                        drawRect(Brush.horizontalGradient(listOf(paint.color.over(b.surface, .35f), b.surface), endX = size.width * .75f))
+                    } else {
+                        val x = if (layoutDirection == LayoutDirection.Rtl) size.width - 2.dp.toPx() else 2.dp.toPx()
+                        drawLine(paint.color, Offset(x, 0f), Offset(x, size.height), 4.dp.toPx())
+                    }
+                }) { content() }
+            },
         )
         if (on != null) Box(
             Modifier.matchParentSize().clip(shape).semantics { contentDescription = title }
@@ -120,6 +134,8 @@ internal fun PickBar(
                     Act(R.string.clear, b.clear) { clear(rows); done() }
                     if (tab == Tab.Inbox) Menu(R.string.tray_snooze, snooze.times.map { t ->
                         snoozeLabel(t) to { act(R.string.tray_snooze, rows.filter { !it.retainedRecovery }, "snooze", Snooze.body(t)) }
+                    } + laterTimes(a) { body ->
+                        act(R.string.tray_snooze, rows.filter { !it.retainedRecovery }, "snooze", body)
                     })
                 }
                 Act(R.string.copy) { runCatching { copy(ctx, "", Notif.copyAll(rows)) }.onFailure { say(it.toString()) } } // too much text for the clipboard throws
