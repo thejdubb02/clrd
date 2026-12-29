@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -1994,13 +1995,16 @@ private fun SendBox(app: App, topic0: String, close: () -> Unit) {
     // A restored selection must never silently become an alert to everyone.
     val missing = targets.any { id -> devices?.none { it.optString("id") == id } != false }
     val body = if (missing) null else sendBody(topic, title, message, priority, targets)
-    // Bound the scrolling form independently of the title and buttons. The standard
-    // alert layout repeatedly measures the nested scroll areas as the list loads.
-    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!busy) close() }) {
-        Surface(shape = RoundedCornerShape(12.dp), color = b.surface) {
+    // Keep the title and actions in place while the device list loads and the form scrolls.
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { if (!busy) close() },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.padding(16.dp).sizeIn(maxWidth = 520.dp, maxHeight = 740.dp).fillMaxSize(),
+            shape = RoundedCornerShape(12.dp), color = b.surface) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.send_title), style = MaterialTheme.typography.titleLarge)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.send_hint), color = b.slate, fontSize = 13.sp)
                     OutlinedTextField(topic, { topic = it }, label = { Text(stringResource(R.string.send_topic)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.send_title_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
