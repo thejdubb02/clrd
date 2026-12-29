@@ -49,7 +49,7 @@ internal class Pick(val on: Boolean?, val toggle: () -> Unit)
 @Composable
 internal fun CardSurface(pick: Pick?, title: String, onClick: () -> Unit, content: @Composable () -> Unit) {
     val b = LocalBrand.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val on = pick?.on
     Box {
         Surface(

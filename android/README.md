@@ -4,6 +4,8 @@ The Android client for clrd. It keeps one connection open to your clrd server, s
 
 Package: `me.itsjustin.clrd`. Kotlin, Jetpack Compose, minSdk 26 (Android 8.0), targetSdk 35.
 
+Android cards show #tags below the message. Priority dots use signal for 5, ink for 4 and line otherwise. Urgent appears on active priority 5 cards. Pinned appears independently. State labels include the device or snooze time when available. Mark opens the mark dialog. Clear is filled and the other primary actions are outlined.
+
 ## Build
 
 Needs JDK 17 and an Android SDK with platform 35 and build-tools 35.
@@ -84,3 +86,10 @@ Clean builds (`./gradlew clean assembleRelease`) on two separate Linux machines 
 - Sender action buttons are stored but not shown in the tray yet.
 - The tray shows at most the 40 newest open notifications after a full refresh.
 - QR pairing, UnifiedPush and translations are later work.
+
+### Bundled fonts
+
+The Android Geist files keep all glyphs and layout tables. To save space in
+the release APK, the December 2026 card update removed TrueType hinting and
+PostScript glyph names using FontTools offline. No font tools are needed to
+build the app. See [the font license](licenses/Geist-OFL.txt).
