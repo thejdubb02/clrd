@@ -474,4 +474,8 @@
     <string name="silence_end">End now</string>
     <string name="silence_none">No active silences.</string>
     <string name="silence_unavailable">Silences unavailable.</string>
+    <string name="alert_devices">Alert only these devices</string>
+    <string name="alert_hint">Choose up to 20. Select none to alert everyone. Other devices still receive the card quietly.</string>
+    <string name="alert_unavailable">Device list unavailable. Sending without a selection alerts everyone.</string>
+    <string name="alert_reset">Selection unavailable. Reset to all devices</string>
 </resources>

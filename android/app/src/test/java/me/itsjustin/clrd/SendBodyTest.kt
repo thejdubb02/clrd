@@ -15,6 +15,14 @@ class SendBodyTest {
         assertEquals(4, o.getInt("priority"))
     }
 
+    @Test fun onlyExplicitChoicesRestrictAlerts() {
+        assertFalse(sendBody("notes", "", "hi", 3)!!.has("devices"))
+        val ids = sendBody("notes", "", "hi", 3, linkedSetOf("phone-id", "browser-id"))!!.getJSONArray("devices")
+        assertEquals(2, ids.length())
+        assertEquals("phone-id", ids.getString(0))
+        assertEquals("browser-id", ids.getString(1))
+    }
+
     @Test fun noTitleSendsNone() {
         assertFalse(sendBody("notes", "  ", "hi", 3)!!.has("title"))
     }
