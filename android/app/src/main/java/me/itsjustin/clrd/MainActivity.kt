@@ -2547,7 +2547,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
             "senders" -> SenderSettings(app, resumes, senders)
             "admin-web" -> {
                 Toggle(R.string.admin_web, R.string.admin_web_explain, adminOn) { on -> adminOn = on; app.adminWeb = on }
-                if (adminOn && app.configured) TextButton(onClick = { ctx.startActivity(Intent(ctx, AdminActivity::class.java)) }) { Text(stringResource(R.string.admin_web_open), color = b.ink) }
+                if (adminOn && app.configured) TextButton(onClick = { ctx.startActivity(Intent(ctx, AdminActivity::class.java)) }) { Text(stringResource(R.string.open_link), color = b.ink) }
             }
             "about" -> AboutBlock(app, a) { Title(R.string.about_title) }
         }
