@@ -41,8 +41,8 @@ internal fun laterTimes(account: Account, send: (String) -> Unit): List<Pair<Str
     }
     val now = ZonedDateTime.now()
     return listOfNotNull(
-        snoozeAt(now, false)?.let { at -> stringResource(R.string.tonight) to { deliver(at) } },
-        stringResource(R.string.tomorrow) to { deliver(snoozeAt(now, true)) },
+        snoozeAt(now, false)?.let { stringResource(R.string.tonight) to { deliver(snoozeAt(ZonedDateTime.now(), false)) } },
+        stringResource(R.string.tomorrow) to { deliver(snoozeAt(ZonedDateTime.now(), true)) },
         stringResource(R.string.custom_time) to { chooseTime(ctx, deliver) },
     )
 }
