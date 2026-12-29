@@ -62,6 +62,7 @@ offline catches up the moment it reconnects.
   resolve (it is fixed) and snooze, each shown on every device. Snooze times
   and the default are one setting shared by every device.
 - Android cards show tags, Urgent and Pinned badges, a Mark button and a green Clear button.
+- Search Android notifications by title, message or tag. Clear all includes Undo.
 - **Marks.** You (in the web inbox or Android app), another person or an agent with its own token can mark a card
   seen, or actioned with a note and link ("stew actioned: filed relay#512").
   It clears nothing; everyone on the topic sees who handled it.

@@ -68,6 +68,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.MoreVert
@@ -583,8 +584,24 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     val picked = topic?.takeIf { it in topics }
                     if (topics.size > 1) Pills(topics, counts, rows.size, picked) { topic = it }
                     if (tab == Tab.Cleared) ServerCleared(app, rows.size, rows.firstOrNull()?.id)
-                    val shown = rows.filter { picked == null || it.topic == picked }
-                    LaunchedEffect(loaded, picked) { // a card that left, here or on another device, is no longer selected
+                    var query by rememberSaveable(tab) { mutableStateOf("") }
+                    val q = query.trim()
+                    val shown = rows.filter { (picked == null || it.topic == picked) && it.matchesSearch(q) }
+                    if (picks.isEmpty() && (rows.isNotEmpty() || query.isNotEmpty())) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.weight(1f),
+                                label = { Text(stringResource(R.string.inbox_search)) },
+                                trailingIcon = if (query.isEmpty()) null else ({
+                                    IconButton(onClick = { query = "" }) {
+                                        Icon(Icons.Filled.Close, stringResource(R.string.settings_clear))
+                                    }
+                                }))
+                            if (tab == Tab.Inbox && shown.isNotEmpty()) TextButton(onClick = { clearAll(shown) }) {
+                                Text(stringResource(R.string.clear_all), color = b.clear)
+                            }
+                        }
+                    }
+                    LaunchedEffect(loaded, picked, q) { // a card that left, here or on another device, is no longer selected
                         if (loaded?.first == tab) picks = picks intersect shown.mapTo(HashSet()) { it.id }
                     }
                     val pick = { rows: List<Notif> ->
@@ -594,19 +611,21 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     // Stack by topic also folds the list here, as on the web; not when one topic is picked (#231).
                     val entries = if (app.stack && picked == null) stacked(shown, unfolded) else shown.map(::One)
                     // Cards that leave or come while you look move as on the web (#598).
-                    val ms = remember(tab) { MotionState() }
+                    val ms = remember(tab, q) { MotionState() }
                     val toward = remember { HashMap<String, Pair<Int, Long>>() } // the way a card was swiped, +1 for inline end
                     var swept by remember { mutableIntStateOf(0) }
                     swept // read, so a card that is done leaving redraws the list
                     val still = remember(resumes) { stillMotion(ctx) }
                     val now = SystemClock.uptimeMillis()
-                    val list = remember(tab) { LazyListState() }
+                    val list = remember(tab, q) { LazyListState() }
                     val top by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
                     val wiggled = ms.wiggle
                     if (loaded?.first == tab) ms.step(entries, now, app.moved::get) { id -> toward[id]?.takeIf { now - it.second <= FRESH_MS }?.first ?: 1 }
                     // at the top, a new card shows there; the list would otherwise hold the old first card in place
                     if (top && ms.wiggle != wiggled) list.requestScrollToItem(0)
-                    if (shown.isEmpty() && ms.ghosts.isEmpty()) Empty(tab) else LazyColumn(
+                    if (shown.isEmpty() && ms.ghosts.isEmpty() && q.isNotEmpty()) {
+                        Text(stringResource(R.string.no_matches), color = b.slate, modifier = Modifier.padding(16.dp))
+                    } else if (shown.isEmpty() && ms.ghosts.isEmpty()) Empty(tab) else LazyColumn(
                         Modifier.weight(1f),
                         state = list,
                         // Room under the last card for the Undo toast and the Send button on the inbox.
@@ -1109,6 +1128,9 @@ internal fun ago(ctx: Context, t: Long, now: Long = System.currentTimeMillis()):
         else -> DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
     }
 }
+
+internal fun Notif.matchesSearch(q: String) = q.isEmpty() || title.contains(q, true) ||
+    message.contains(q, true) || tags.split(',').any { it.contains(q, true) }
 
 /** How many rows each topic has, for the topic chips. */
 internal fun topicCounts(rows: List<Notif>): Map<String, Int> = rows.groupingBy { it.topic }.eachCount()
