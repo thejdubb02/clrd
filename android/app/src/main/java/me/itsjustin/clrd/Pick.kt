@@ -25,7 +25,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -82,7 +81,7 @@ internal fun PickMark(pick: Pick?) {
 @Composable
 internal fun PickBar(
     app: App, a: Account, rows: List<Notif>, total: Int, tab: Tab, clear: (List<Notif>) -> Unit,
-    all: () -> Unit, done: () -> Unit, say: (String) -> Unit,
+    picks: () -> Set<String>, all: () -> Unit, done: () -> Unit, say: (String) -> Unit,
 ) {
     val b = LocalBrand.current
     val ctx = LocalContext.current
@@ -90,12 +89,11 @@ internal fun PickBar(
     var busy by remember { mutableStateOf(false) }
     // A late answer leaves a selection alone once it ended or changed.
     val here = remember { AtomicBoolean(true) }
-    val ids = rows.mapTo(HashSet()) { it.id }
-    val now by rememberUpdatedState(ids)
+    val ids = picks()
     DisposableEffect(Unit) { onDispose { here.set(false) } }
     val end = { label: Int, reached: Int ->
         if (reached < rows.size) say(ctx.getString(R.string.selected_some, ctx.getString(label), reached, rows.size))
-        if (here.get() && now == ids) done()
+        if (here.get() && picks() == ids) done()
     }
     val act = { label: Int, some: List<Notif>, action: String, body: String ->
         if (some.isNotEmpty()) app.act(some.map { it.id }, action, App.VIA_APP_BULK, body)

@@ -665,7 +665,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     }
                     if (picks.isNotEmpty()) PickBar(
                         app, a, shown.filter { it.id in picks }, shown.size, tab, clearAll,
-                        all = { picks = shown.mapTo(HashSet()) { it.id } }, done = { picks = emptySet() },
+                        picks = { picks }, all = { picks = shown.mapTo(HashSet()) { it.id } }, done = { picks = emptySet() },
                     ) { scope.launch { snackbar.showSnackbar(it) } }
                 }
             }
