@@ -6,6 +6,8 @@ Package: `me.itsjustin.clrd`. Kotlin, Jetpack Compose, minSdk 26 (Android 8.0), 
 
 Android cards show #tags below the message. Priority dots use signal for 5, ink for 4 and line otherwise. Urgent appears on active priority 5 cards. Pinned appears independently. State labels include the device or snooze time when available. Mark opens the mark dialog. Clear is filled and the other primary actions are outlined.
 
+Search filters the current Android tab and topic by title, message or tag, ignoring case. Clear all acts on the matching Inbox cards, including folded stacks. Undo restores that batch.
+
 ## Build
 
 Needs JDK 17 and an Android SDK with platform 35 and build-tools 35.

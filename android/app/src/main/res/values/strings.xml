@@ -459,4 +459,7 @@
     <string name="live_minutes">%1$d min</string>
     <string name="live_hours">%1$d hr</string>
     <string name="live_days">%1$d d</string>
+    <string name="inbox_search">Search</string>
+    <string name="clear_all">Clear all</string>
+    <string name="no_matches">No notifications match.</string>
 </resources>

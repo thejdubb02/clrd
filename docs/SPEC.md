@@ -1731,6 +1731,7 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
 - An incoming `dismissed` or ordinary `resolved` event cancels the shade entry.
   A retained recovery updates it quietly with Clear as its only action.
 - Android cards show #tags below the message. Priority dots use signal for 5, ink for 4 and line otherwise. Urgent appears on active priority 5 cards. Pinned appears independently. State labels include the device or snooze time when available. Mark opens the mark dialog. Clear is filled and the other primary actions are outlined.
+- Search filters the current Android tab and topic by title, message or tag, ignoring case. Clear all acts on the matching Inbox cards, including folded stacks. Undo restores that batch.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
 - Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
 - `fastlane/metadata/android/` for F-Droid. Reproducible build, no proprietary deps.
