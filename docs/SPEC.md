@@ -359,6 +359,15 @@ sends the title, the message and `click` (if set) to the platform's share
 sheet (Web Share API, Android `ACTION_SEND`). Copy puts the same text on the
 clipboard: the title, a blank line, the message, then `click` on its own line.
 
+**Several cards (client guidance):** a client can select several cards and
+run one action on all of them: Copy, Share, Ack, Snooze, Mark, Clear, or
+Restore on the Cleared list. An action skips a card that does not offer it on
+its own. Reply and copy buttons a sender added stay on the single card. Copy
+and Share write one block: each card's Copy text, then each of its link
+buttons as `Label: URL` on its own line, in list order, with a line of `---`
+between blank lines from one card to the next. Clear offers the same Undo as
+one card's Clear.
+
 ## 2.1 Message formatting
 
 **Format.** Each notification has `format`: `markdown` (default) or `text`.
@@ -1077,8 +1086,8 @@ own these paths): `api`, `app`, `assets`, `docs`, `healthz`, `login`,
 | DELETE | `/api/v1/notifications/{id}/mark` | Remove your own mark. |
 | POST | `/api/v1/notifications/{id}/dismiss` | User clears it. |
 | POST | `/api/v1/notifications/{id}/resolve` | Sender resolves it, keeping a recovery note when configured. |
-| POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. |
-| POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. |
+| POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. With `"via":"undo"` it takes back only this token's own clear: 409 when another device cleared the row first or it is no longer cleared. |
+| POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. Answers `{"cleared":2,"ids":[...]}`: what this call cleared, without cards that already were, so an Undo leaves those alone. |
 
 Every state change above (ack, reply, snooze, dismiss, resolve, reopen, clear,
 and `POST /{topic}/{external_id}/resolve|ack`) takes an optional `"via"` in its
@@ -1096,8 +1105,9 @@ and via. Values clients send today:
 | `tray_button` | A button on an Android tray notification (Ack, Snooze, Clear, a reply) |
 | `tray_swipe` | A lone swipe of an Android tray notification, only with "Swipe clears everywhere" on (section 8) |
 | `web` | The web inbox, one notification |
-| `web_bulk` | The web inbox's Clear all or a stack's Clear |
-| `app_bulk` | The Android app's Clear on a stack |
+| `web_bulk` | The web inbox's Clear all, a stack's Clear, or Clear on several selected cards |
+| `app_bulk` | The Android app's Clear on a stack or on several selected cards |
+| `undo` | Undo after a Clear, in the web inbox or the Android app. The one value that changes what `reopen` does: see above |
 | `desktop_button` | The Clear button on a desktop system notification (section 8.1) |
 | `desktop_close` | Closing a desktop system notification, only with "closing clears everywhere" on (section 8.1) |
 | `web_form` | The web inbox's buttons with scripts off |
@@ -1830,7 +1840,8 @@ rules. Its token lives in the OS keychain and is sent only as an
 - Inbox layout per brand: 248 px sidebar (logo, Inbox/Snoozed/Cleared with
   mono counts, TOPICS list, "In sync on N devices" card), cards with priority
   dot, title 17/600, body 15, mono meta 12, Ack / Snooze / Clear (green),
-  search, Clear all, Undo toast.
+  search, Clear all, Undo toast. Select turns taps into picks and shows a bar
+  with the actions for all picked cards.
 - Vanilla JS. CSS is Tailwind v4 (standalone CLI, no Node) with the Basecoat
   components, mapped to the tokens in section 10. Source in `web/ui/`;
   `web/ui/build.sh` writes `web/static/app.css`, which is committed so a plain

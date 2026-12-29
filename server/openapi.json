@@ -1014,6 +1014,13 @@
          "properties": {
           "cleared": {
            "type": "integer"
+          },
+          "ids": {
+           "type": "array",
+           "description": "The notifications this call cleared, without those already cleared.",
+           "items": {
+            "type": "string"
+           }
           }
          }
         }

@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -450,7 +451,7 @@ internal fun PairDialog(ui: PairUi?, set: (PairUi?) -> Unit, approve: (PairUi.As
     }
 }
 
-private enum class Tab(val label: Int, val icon: ImageVector) {
+internal enum class Tab(val label: Int, val icon: ImageVector) {
     Inbox(R.string.tab_inbox, Icons.Filled.Notifications),
     Snoozed(R.string.tab_snoozed, Icons.Filled.DateRange),
     Cleared(R.string.tab_cleared, Icons.Filled.CheckCircle),
@@ -475,6 +476,8 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
     val configured = app.saved.collectAsState().value.let { app.configured } // a link while the Inbox is open shows Send (#1002)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var picks by rememberSaveable(tab) { mutableStateOf(setOf<String>()) } // selected cards; none is the plain list
+    BackHandler(picks.isNotEmpty()) { picks = emptySet() }
     val dao = app.db.dao()
     val a = remember { app.shown.value } // the server this screen was drawn for; a job queued before a switch still writes to it (#78)
     val ctx = LocalContext.current
@@ -491,7 +494,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         app.act(n.id, "dismiss")
         scope.launch {
             if (snackbar.showSnackbar(ctx.getString(R.string.cleared_everywhere), ctx.getString(R.string.undo), duration = androidx.compose.material3.SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                app.undoClear(listOf(n))
+                app.undoClear(listOf(n), a)
             }
         }
     }
@@ -501,7 +504,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         app.act(ids, "dismiss", App.VIA_APP_BULK)
         scope.launch {
             if (snackbar.showSnackbar(ctx.getString(R.string.cleared_everywhere), ctx.getString(R.string.undo), duration = androidx.compose.material3.SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                app.undoClear(rows)
+                app.undoClear(rows, a)
             }
         }
     }
@@ -538,14 +541,14 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
 
     Scaffold(
         containerColor = b.paper,
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { SnackbarHost(snackbar, if (picks.isEmpty()) Modifier else Modifier.padding(bottom = 104.dp)) }, // above the PickBar, two rows of buttons
         floatingActionButton = {
-            if (tab == Tab.Inbox && configured && app.sendButton) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
+            if (tab == Tab.Inbox && configured && app.sendButton && picks.isEmpty()) FloatingActionButton(onClick = { app.sender.open(); sending = true }, containerColor = b.ink, contentColor = b.paper) {
                 Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_title))
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = b.paper, tonalElevation = 0.dp) {
+            if (picks.isEmpty()) NavigationBar(containerColor = b.paper, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { pick(t) },
@@ -580,6 +583,13 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     if (topics.size > 1) Pills(topics, counts, rows.size, picked) { topic = it }
                     if (tab == Tab.Cleared) ServerCleared(app, rows.size, rows.firstOrNull()?.id)
                     val shown = rows.filter { picked == null || it.topic == picked }
+                    LaunchedEffect(loaded, picked) { // a card that left, here or on another device, is no longer selected
+                        if (loaded?.first == tab) picks = picks intersect shown.mapTo(HashSet()) { it.id }
+                    }
+                    val pick = { rows: List<Notif> ->
+                        val ids = rows.map { it.id }
+                        Pick(if (picks.isEmpty()) null else picks.containsAll(ids)) { picks = if (picks.containsAll(ids)) picks - ids.toSet() else picks + ids }
+                    }
                     // Stack by topic also folds the list here, as on the web; not when one topic is picked (#231).
                     val entries = if (app.stack && picked == null) stacked(shown, unfolded) else shown.map(::One)
                     // Cards that leave or come while you look move as on the web (#598).
@@ -596,6 +606,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     // at the top, a new card shows there; the list would otherwise hold the old first card in place
                     if (top && ms.wiggle != wiggled) list.requestScrollToItem(0)
                     if (shown.isEmpty() && ms.ghosts.isEmpty()) Empty(tab) else LazyColumn(
+                        Modifier.weight(1f),
                         state = list,
                         // Room under the last card for the Undo toast and the Send button on the inbox.
                         // Each card carries the 10 dp below it, so a leaving card closes its gap as it shrinks (#726).
@@ -613,11 +624,11 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                             Arrive(came && !still, { e.key == ms.wiggle }) {
                             if (e is Stack) {
                                 val open = e.topic in unfolded
-                                StackCard(e, open, if (tab == Tab.Inbox) ({ clearAll(e.rows) }) else null, { topicMenu(e.topic) }) { unfolded = if (open) unfolded - e.topic else unfolded + e.topic }
+                                StackCard(e, open, if (tab == Tab.Inbox) ({ clearAll(e.rows) }) else null, { topicMenu(e.topic) }, pick = pick(e.rows)) { unfolded = if (open) unfolded - e.topic else unfolded + e.topic }
                                 return@Arrive
                             }
                             val n = (e as One).n
-                            if (tab == Tab.Cleared) Card(n, topicItems(n.topic), listOf(CardAction(stringResource(R.string.restore), { app.act(n.id, "reopen") })))
+                            if (tab == Tab.Cleared) Card(n, topicItems(n.topic), listOf(CardAction(stringResource(R.string.restore), { app.act(n.id, "reopen") })), pick = pick(listOf(n)))
                             else {
                                 // The buttons the shared setting names, minus any this card cannot take (#161).
                                 val reveal = { names: List<String>, dir: Int ->
@@ -637,20 +648,25 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                                         }
                                     }
                                 }
-                                RevealRow(reveal(swipes.start, -1), reveal(swipes.end, 1), app.fastSwipe) {
+                                val picking = picks.isNotEmpty() // no swipe while selecting
+                                RevealRow(if (picking) emptyList() else reveal(swipes.start, -1), if (picking) emptyList() else reveal(swipes.end, 1), app.fastSwipe) {
                                     val snoozeFor = stringResource(R.string.snooze_for, snoozeLabel(snooze.default))
                                     Card(n, topicItems(n.topic), listOfNotNull(
                                         if (n.state == Notif.ACTIVE) CardAction(ackLabel, { app.act(n.id, "ack") }) else null,
                                         if (tab == Tab.Inbox && !n.retainedRecovery) CardAction(snoozeFor, { app.act(n.id, "snooze", Snooze.body(snooze.default)) },
                                             moved = snooze.times.map { t -> stringResource(R.string.snooze_for, snoozeLabel(t)) to { app.act(n.id, "snooze", Snooze.body(t)) } }) { SnoozeButton(app, n.id) } else null,
                                         CardAction(clearLabel, { clear(n) }, strong = true),
-                                    ), copyAccount = a)
+                                    ), copyAccount = a, pick = pick(listOf(n)))
                                 }
                             }
                             }
                           }
                         }
                     }
+                    if (picks.isNotEmpty()) PickBar(
+                        app, a, shown.filter { it.id in picks }, shown.size, tab, clearAll,
+                        picks = { picks }, all = { picks = shown.mapTo(HashSet()) { it.id } }, done = { picks = emptySet() },
+                    ) { scope.launch { snackbar.showSnackbar(it) } }
                 }
             }
         }
@@ -867,16 +883,13 @@ internal class CardAction(
 @Composable
 internal fun Card(
     n: Notif, menu: List<Pair<String, () -> Unit>> = emptyList(), actions: List<CardAction> = emptyList(),
-    copyAccount: Account? = null, end: @Composable () -> Unit = {},
+    copyAccount: Account? = null, pick: Pick? = null, end: @Composable () -> Unit = {},
 ) {
     val b = LocalBrand.current
     // Tap to read the whole message; tap again to fold it.
     var open by rememberSaveable(n.id) { mutableStateOf(false) }
-    Surface(
-        onClick = { open = !open },
-        color = b.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, b.line),
-        modifier = Modifier.fillMaxWidth().stepsIn(),
-    ) {
+    val picking = pick?.on != null
+    CardSurface(pick, n.title.ifEmpty { n.topic }, { open = !open }) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
                 // Orange only when something needs you.
@@ -890,6 +903,7 @@ internal fun Card(
                     maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 if (n.state != Notif.ACTIVE) StateChip(n.state)
+                PickMark(pick)
             }
             if (n.message.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
@@ -913,7 +927,7 @@ internal fun Card(
             // The sender's answers (Allow, Deny) show only once the whole text does: an answer approves all of it (#366).
             val answers = if (n.isFinal) emptyList() else TrayButton.replies(n)
             if (answers.isNotEmpty() && !open) Text(stringResource(R.string.tap_to_answer), color = b.slate, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-            if (answers.isNotEmpty() && open) Row(Modifier.horizontalScroll(rememberScrollState())) { // a long label never hides the next one
+            if (answers.isNotEmpty() && open && !picking) Row(Modifier.horizontalScroll(rememberScrollState())) { // a long label never hides the next one
                 var typing by remember { mutableStateOf(false) }
                 answers.forEach { a ->
                     TextButton(onClick = { if (a.text) typing = true else App.of(ctx).act(n.id, "reply", org.json.JSONObject().put("reply", a.reply).put("seq", n.seq).toString()) }) { Text(a.label, color = b.ink) }
@@ -921,7 +935,7 @@ internal fun Card(
                 answers.firstOrNull { it.text }?.let { a -> if (typing) ReplyBox(n, a) { typing = false } }
             }
             // The topic reader shows a fetched snapshot and does not store its rows in Room.
-            if (copyAccount != null) {
+            if (copyAccount != null && !picking) {
                 val copies = TrayButton.copies(n)
                 val server = copyAccount.serverUrl
                 if (copies.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -937,14 +951,14 @@ internal fun Card(
             if (n.replyText.isNotEmpty() && open) Text(stringResource(R.string.answered_text, n.replyText), color = b.body, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
             Spacer(Modifier.height(8.dp))
             Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = 2, overflow = TextOverflow.Ellipsis) // 2: a full date is long
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (picking) Spacer(Modifier.height(10.dp)) else BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val measure = rememberTextMeasurer()
                 val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) // the widest a label draws
                 val density = LocalDensity.current
                 val px = { d: androidx.compose.ui.unit.Dp -> with(density) { d.roundToPx() } }
                 val pad = 2 * px(12.dp) + 1; val least = px(ButtonDefaults.MinWidth) // each side rounds on its own, so 1 px spare
                 val keep = fitsFromEnd(constraints.maxWidth - px(96.dp), actions.map { maxOf(measure.measure(it.label, style).size.width + pad, least) }) // 96: More and Mark
-                val items = listOf(stringResource(R.string.share) to { share(ctx, n) }, stringResource(R.string.copy) to { copy(ctx, n) }) +
+                val items = listOfNotNull(pick?.let { stringResource(R.string.select) to it.toggle }, stringResource(R.string.share) to { share(ctx, n) }, stringResource(R.string.copy) to { copy(ctx, n) }) +
                     actions.dropLast(keep).flatMap { it.moved } + menu
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     MoreMenu(items)
@@ -1007,14 +1021,18 @@ internal fun rememberPicture(url: String, px: Int): ImageBitmap? {
     return remember(bmp) { bmp?.asImageBitmap() }
 }
 
-private fun share(ctx: Context, n: Notif) {
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, n.shareText())
-    if (n.title.isNotEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, n.title)
+private fun share(ctx: Context, n: Notif) = share(ctx, n.title, n.shareText())
+
+internal fun share(ctx: Context, title: String, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    if (title.isNotEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title)
     runCatching { ctx.startActivity(Intent.createChooser(send, null)) }
 }
 
-private fun copy(ctx: Context, n: Notif) {
-    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(n.title, n.copyText()))
+private fun copy(ctx: Context, n: Notif) = copy(ctx, n.title, n.copyText())
+
+internal fun copy(ctx: Context, title: String, text: String) {
+    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(title, text))
     if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show() // Android 13 shows its own
 }
 
@@ -1080,16 +1098,12 @@ internal fun stacked(rows: List<Notif>, open: Set<String>): List<Entry> = rows.g
 @Composable
 private fun StackCard(
     s: Stack, open: Boolean, onClear: (() -> Unit)?, menu: @Composable () -> Unit,
-    gone: (@Composable () -> Unit)? = null, // a leaving stack shows why in place of its buttons (#598)
+    pick: Pick? = null, gone: (@Composable () -> Unit)? = null, // a leaving stack shows why in place of its buttons (#598)
     onToggle: () -> Unit,
 ) {
     val b = LocalBrand.current
     val top = s.rows.maxOf { it.priority }
-    Surface(
-        onClick = onToggle,
-        color = b.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, b.line),
-        modifier = Modifier.fillMaxWidth().stepsIn(),
-    ) {
+    CardSurface(pick, s.topic, onToggle) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(when { top >= 4 -> b.signal; top == 3 -> b.slate; else -> b.line }))
             Spacer(Modifier.width(10.dp))
@@ -1099,6 +1113,7 @@ private fun StackCard(
                 Text(pluralStringResource(R.plurals.tray_stack, s.rows.size, s.rows.size), style = Mono, color = b.slate)
             }
             if (gone != null) { gone(); return@Row }
+            if (pick?.on != null) { PickMark(pick); return@Row }
             menu()
             if (onClear != null) TextButton(onClick = onClear) { Text(stringResource(R.string.clear), color = b.ink) }
             TextButton(onClick = onToggle) { Text(stringResource(if (open) R.string.stack_hide else R.string.stack_show), color = b.ink) }
@@ -1112,7 +1127,7 @@ private fun StackCard(
  */
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) // FocusDirection.Enter
-private fun Modifier.stepsIn(): Modifier {
+internal fun Modifier.stepsIn(): Modifier {
     val focus = LocalFocusManager.current
     val on = remember { booleanArrayOf(false) } // read only by the key handler, so no state
     return onFocusChanged { on[0] = it.isFocused }.onKeyEvent {

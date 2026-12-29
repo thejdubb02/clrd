@@ -85,6 +85,11 @@
   article.card.cs-gradient { background: linear-gradient(to right, color-mix(in oklab, var(--cc) 35%, var(--card)), var(--card) 75%); }
   article.card.cs-solid { --color-foreground: var(--cc-ink); --color-card-foreground: var(--cc-ink); --color-body: var(--cc-ink); --color-muted-foreground: color-mix(in oklab, var(--cc-ink) 80%, var(--cc)); background: var(--cc); border-color: var(--cc); color: var(--cc-ink); }
   article.card.is-selected { @apply border-foreground/45; }
+  /* Selecting several: a tap picks a card, so its own buttons step aside. */
+  article.card:not(.is-picking *) [data-pick-box] { display: none; }
+  .is-picking article.card { @apply cursor-pointer select-none; }
+  .is-picking article.card :is(form, [data-act], details.popover) { display: none; }
+  .is-picking article.card.is-picked { @apply border-foreground outline-foreground outline; }
 
   /* The cleared moment, the one signature motion (Android plays the same):
      green washes across the card from the start of the line, a check draws in with the
@@ -111,6 +116,7 @@
   /* Undo and error notices only; never one per action. */
   .notice { @apply bg-foreground text-background fixed bottom-4 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg py-1.5 ps-4 pe-1.5 text-sm shadow-lg motion-safe:animate-[clrd-up_180ms_ease-out]; }
   .notice:not(:has(button)) { @apply pe-4; }
+  body:has(.pickbar:not([hidden])) .notice { @apply top-4 bottom-auto; } /* clear of the selection bar */
 
   /* Landing: one alert on three devices. Swiped on the phone, the others follow. */
   .device { @apply bg-card relative overflow-hidden rounded-xl border px-3 py-3.5; }

@@ -38,6 +38,7 @@
       <h1 class="me-auto truncate text-xl font-semibold tracking-tight"{{if .One}} data-live="one-heading"{{end}}>{{with .One}}<a class="text-muted-foreground font-normal" href="{{$base}}?topic={{.Topic}}#t-{{.ID}}" data-back>{{$.Heading}}</a> / {{.Topic}}{{else}}{{.Heading}}{{end}}{{with .Topic}} <span class="text-muted-foreground font-normal" data-topic>in {{.}}</span>{{end}}</h1>
       {{if eq .View "inbox"}}<button type="button" class="btn js-only" data-variant="outline" data-send-open title="Send a notification">{{template "i-send"}}<span class="max-md:sr-only">Send</span></button>{{end}}
       {{if and (eq .View "inbox") (not .One)}}<button type="button" class="btn js-only" data-variant="outline" data-act="clear-all"{{if not .Snap.Items}} hidden{{end}}>{{template "i-check-check"}}Clear all</button>{{end}}
+      {{if not .One}}<button type="button" class="btn js-only" data-variant="outline" data-pick-toggle aria-pressed="false" title="Select several notifications"{{if not .Snap.Items}} hidden{{end}}>Select</button>{{end}}
       <button type="button" class="btn js-only" data-variant="outline" data-palette aria-label="Commands" title="Commands">{{template "i-command"}}<kbd class="kbd max-md:hidden" data-mod>Ctrl K</kbd></button>
       <form class="input-group bg-card max-md:order-last max-md:basis-full md:w-60" role="search" method="get"{{if .One}} action="{{$base}}"{{end}}>
         {{with .Topic}}<input type="hidden" name="topic" value="{{.}}">{{end}}
@@ -57,6 +58,7 @@
       <div class="grid min-w-0 grid-cols-[0.5rem_minmax(0,1fr)] gap-x-3 py-3.5">
         <span class="mt-2 size-2 rounded-full bg-border" aria-hidden="true" data-stack-dot></span>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <input type="checkbox" class="input js-only shrink-0" data-pick-box aria-label="Select the whole stack">
           <h2 class="card-title text-[17px]/snug font-semibold tracking-tight [overflow-wrap:anywhere]"><img class="me-2 inline-block size-6 rounded object-cover align-[-5px]" alt="" width="24" height="24" referrerpolicy="no-referrer" data-icon hidden><span data-stack-topic></span></h2>
           <span class="badge" data-state="acknowledged" data-stack-count></span>
         </div>
@@ -67,6 +69,7 @@
         <button type="button" class="btn" data-variant="clear" data-act="clear-stack">{{template "i-check"}}Clear all</button>
       </div>
     </article></template>{{end}}
+    {{if not .One}}{{template "pickbar" .}}{{end}}
     <div class="text-body grid gap-3 text-sm/relaxed {{if or .Q (ne .View "inbox")}} max-w-xl py-10 {{else}} mx-auto max-w-md justify-items-center py-12 text-center md:pt-[20vh] {{end}}"{{if .Snap.Items}} hidden{{end}} data-empty>
       {{if .Q}}<h2 class="text-foreground text-base font-semibold">No notifications match "{{.Q}}"</h2>
       <p>Search looks at titles, messages and tags{{with .Topic}} in {{.}}{{end}}. <a href="{{$base}}{{with .Topic}}?topic={{.}}{{end}}">Clear the search</a></p>
@@ -151,6 +154,7 @@
   <div class="grid min-w-0 grid-cols-[0.5rem_minmax(0,1fr)] gap-x-3 py-3.5">
     <span class="mt-2 size-2 rounded-full {{if ge $n.Priority 5}}bg-destructive{{else if eq $n.Priority 4}}bg-foreground{{else}}bg-border{{end}}" aria-hidden="true"></span>
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <input type="checkbox" class="input js-only shrink-0" data-pick-box aria-label="Select" aria-describedby="t-{{$n.ID}}">
       <h2 class="card-title text-[17px]/snug font-semibold tracking-tight [overflow-wrap:anywhere]" id="t-{{$n.ID}}">{{with $n.Icon}}<img class="me-2 inline-block size-6 rounded object-cover align-[-5px]" src="{{.}}" alt="" width="24" height="24" loading="lazy" referrerpolicy="no-referrer" data-icon>{{end}}{{if $n.Click}}<a class="hover:underline" href="{{$n.Click}}" rel="noopener noreferrer">{{$n.Heading}}</a>{{else}}{{$n.Heading}}{{end}}</h2>
       {{if eq $n.State "acknowledged"}}<span class="badge" data-state="acknowledged">{{if $n.Reply}}Answered {{$n.Answer}}{{else}}Acknowledged{{end}}{{with $n.StateBy}} on {{.}}{{end}}</span>
       {{else if eq $n.State "snoozed"}}<span class="badge" data-state="snoozed">Snoozed{{with $n.SnoozeUntil}} until <time datetime="{{iso .}}" title="{{clock .}}">{{clock .}}</time>{{end}}</span>
@@ -217,6 +221,40 @@
   {{if ne .View "cleared"}}<form id="mk-{{$n.ID}}" method="post" action="{{base}}/app/mark" hidden><input type="hidden" name="id" value="{{$n.ID}}"><input type="hidden" name="next" value="{{.Here}}"></form>{{end}}
 </article>
 {{end}}
+
+{{/* The bar for several selected notifications. Its buttons carry the same
+data-act and data-for as a card's, so inbox.js reads both the same way. */}}
+{{define "pickbar"}}<div class="pickbar bg-card sticky bottom-3 z-40 mt-3 flex flex-wrap items-center gap-1.5 rounded-lg border p-2 shadow-lg" role="group" aria-label="Selected notifications" data-pick-bar hidden>
+  <span class="me-auto px-1 text-sm font-medium tabular-nums" role="status" data-pick-count></span>
+  <button type="button" class="btn" data-variant="ghost" data-pick-all>Select all</button>
+  <button type="button" class="btn" data-variant="ghost" data-pick-done>Done</button>
+  <div class="flex basis-full flex-wrap gap-1.5">
+    <button type="button" class="btn [.no-copy_&]:hidden" data-variant="outline" data-act="copy">{{template "i-copy"}}Copy</button>
+    <button type="button" class="btn [.no-share_&]:hidden" data-variant="outline" data-act="share">{{template "i-share"}}Share</button>
+    {{if eq .View "cleared"}}<button type="button" class="btn" data-variant="outline" data-act="reopen">{{template "i-rotate-ccw"}}Restore</button>
+    {{else}}<button type="button" class="btn" data-variant="outline" data-act="ack">Ack</button>
+    {{if eq .View "inbox"}}<span class="inline-flex">
+      <button type="button" class="btn rounded-e-none select-none [-webkit-touch-callout:none]" data-variant="outline" data-act="snooze" data-for="{{.Snap.SnoozeDefault}}" data-snooze-main title="Snooze {{snoozeLabel .Snap.SnoozeDefault}}. Long press for more times.">Snooze</button>
+      <details class="popover static">
+        <summary class="btn rounded-s-none border-s-0 px-2" data-variant="outline" aria-label="More snooze times" title="More snooze times">{{template "i-chevron-down"}}</summary>
+        <div data-popover class="start-2 top-auto bottom-full mb-1 grid w-72 max-w-[calc(100%-1rem)] min-w-0 gap-0.5 p-1">
+          {{range .Snap.SnoozeIntervals}}<button type="button" class="btn justify-start" data-variant="ghost" data-size="sm" data-act="snooze" data-for="{{.}}">{{snoozeLabel .}}</button>
+          {{end}}<button type="button" class="btn justify-start" data-variant="ghost" data-size="sm" data-act="snooze" data-at="tonight">Tonight <span class="meta ms-auto">20:00</span></button>
+          <button type="button" class="btn justify-start" data-variant="ghost" data-size="sm" data-act="snooze" data-at="tomorrow">Tomorrow <span class="meta ms-auto">09:00</span></button>
+          <span class="snooze-custom flex min-w-0 flex-wrap gap-1 border-t p-1 pt-2"><input class="input h-7 w-auto min-w-0 flex-auto text-xs" type="datetime-local" aria-label="Snooze until" data-until><button type="button" class="btn" data-variant="outline" data-size="sm" data-act="snooze" data-at="custom">Set</button></span>
+        </div>
+      </details></span>{{end}}
+    <details class="popover static">
+      <summary class="btn" data-variant="outline" title="Tell everyone on these topics you saw or dealt with them. It clears nothing.">Mark{{template "i-chevron-down"}}</summary>
+      <div data-popover class="start-2 top-auto bottom-full mb-1 grid w-48 gap-0.5 p-1">
+        <button type="button" class="btn justify-start" data-variant="ghost" data-size="sm" value="actioned" data-act="mark">Actioned</button>
+        <button type="button" class="btn justify-start" data-variant="ghost" data-size="sm" value="seen" data-act="mark">Seen</button>
+        <button type="button" class="btn justify-start border-t" data-variant="ghost" data-size="sm" value="" data-act="mark">Unmark</button>
+      </div>
+    </details>
+    <button type="button" class="btn" data-variant="clear" data-act="dismiss">{{template "i-check"}}Clear</button>{{end}}
+  </div>
+</div>{{end}}
 
 {{define "settings"}}
 <header class="mb-6 flex min-h-9 items-center gap-2">
@@ -742,6 +780,7 @@
         {{else}}<div role="option" data-cmd="dismiss" data-keywords="dismiss done">{{template "i-check"}}Clear <kbd class="kbd" data-shortcut aria-hidden="true">C</kbd></div>{{end}}
         {{if ne .View "cleared"}}<div role="option" data-cmd="ack" data-keywords="acknowledge">{{template "i-reply"}}Acknowledge <kbd class="kbd" data-shortcut aria-hidden="true">A</kbd></div>{{end}}
         {{if eq .View "inbox"}}<div role="option" data-cmd="snooze" data-keywords="later hour">{{template "i-clock"}}Snooze <kbd class="kbd" data-shortcut aria-hidden="true">S</kbd></div>{{end}}
+        {{if not .One}}<div role="option" data-cmd="select" data-keywords="multiple several bulk pick">{{template "i-check-check"}}Select several</div>{{end}}
         <div role="option" data-cmd="next" data-keywords="down select">{{template "i-chevron-down"}}Next <kbd class="kbd" data-shortcut aria-hidden="true">J</kbd></div>
         <div role="option" data-cmd="prev" data-keywords="up select">{{template "i-chevron-up"}}Previous <kbd class="kbd" data-shortcut aria-hidden="true">K</kbd></div>
       </div>

@@ -113,7 +113,8 @@ offline catches up the moment it reconnects.
 - **Web inbox built in.** [Install it as an app](docs/web-app.md) on your phone
   or computer. Server-rendered, live over WebSocket, the main actions
   work without JavaScript, Markdown formatting and links, link previews,
-  Share and Copy on each card, a part swipe on a phone that shows a card's buttons, optional stacking by topic, a Ctrl+K command
+  Share and Copy on each card, [select several](docs/web-app.md#select-several-notifications) to copy,
+  snooze or clear them together, a part swipe on a phone that shows a card's buttons, optional stacking by topic, a Ctrl+K command
   palette, a Send box for a quick note to your phone, a sound for new
   notifications (pick one in Settings, silenced ones stay quiet), system
   notifications through Web Push even with the tab closed (off until you
@@ -131,7 +132,7 @@ offline catches up the moment it reconnects.
 - **Android app.** Kotlin, no Google Play Services, so it runs on GrapheneOS
   and LineageOS on Android 8 or newer. It can receive from several servers.
   Reply, copy and link buttons in the tray, notifications stacked by
-  topic if you turn it on (off by default), Share and Copy, Markdown formatting and tappable links, a Send
+  topic if you turn it on (off by default), Share and Copy, press and hold to select several cards, Markdown formatting and tappable links, a Send
   button for a quick note to your other devices. A choice of
   six built-in notification sounds (or the phone's default, or none), kept
   on the server so an agent can set it. Trusts

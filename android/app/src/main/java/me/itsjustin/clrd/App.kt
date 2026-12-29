@@ -359,16 +359,19 @@ class App : Application() {
         cur.actAll(listOf(id), action, body, server, via, done = done)
 
     /** One action on several rows from the inbox, such as a stack's Clear (#360): the dismisses go out as one clear call. */
-    fun act(ids: List<String>, action: String, via: String = VIA_APP) = cur.actAll(ids, action, "{}", null, via) {}
+    fun act(ids: List<String>, action: String, via: String = VIA_APP, body: String = "{}") = cur.actAll(ids, action, body, null, via) {}
 
-    /** Undo of a Clear (#425): rows come back as they were, so a snoozed one is snoozed again until its old time. */
-    fun undoClear(rows: List<Notif>) {
+    /**
+     * Undo of a Clear on [acct] (#425): rows come back as they were, so a snoozed one is snoozed again until its old time.
+     * Sent as [VIA_UNDO], so the server refuses it for a row another device cleared first, and that row stays cleared.
+     */
+    fun undoClear(rows: List<Notif>, acct: Account = cur) {
         val now = System.currentTimeMillis()
         val (snoozed, rest) = rows.partition { it.state == Notif.SNOOZED && (it.snoozeUntil ?: 0) > now }
-        if (rest.isNotEmpty()) act(rest.map { it.id }, "reopen")
+        if (rest.isNotEmpty()) acct.actAll(rest.map { it.id }, "reopen", "{}", null, VIA_UNDO) {}
         snoozed.forEach {
             val body = JSONObject().put("until", java.time.Instant.ofEpochMilli(it.snoozeUntil!!).toString()).toString()
-            act(it.id, "reopen", body) // #473: one change, never active in between. No follow-up snooze (#508): it could undo another device's ack
+            acct.actAll(listOf(it.id), "reopen", body, null, VIA_UNDO) {} // #473: one change, never active in between. No follow-up snooze (#508): it could undo another device's ack
         }
     }
 
@@ -394,6 +397,7 @@ class App : Application() {
         const val VIA_TRAY_SWIPE = "tray_swipe"
         const val LONE_MS = 1000L
         const val VIA_APP_BULK = "app_bulk"
+        const val VIA_UNDO = "undo"
         /** The most days of cleared history this phone keeps, whatever the server keeps. */
         const val KEEP_DAYS = 7
 

@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { checkAppearance } from './appearance.mjs';
 import { checkCommandPalette, checkShortcutSwitch } from './command-palette.mjs';
+import { checkMultiSelect } from './multi-select.mjs';
 
 const bin = process.env.CLRD_BIN || 'clrd';
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -2906,6 +2907,14 @@ try {
     await row.locator('[data-state=dismissed]').waitFor();
     assert.match(await line.textContent(), /^Recovered at /);
     await live.context().close();
+  }
+
+  { // select several cards
+    const several = await (await browser.newContext()).newPage();
+    await several.goto(`${base}/app?auth=${Buffer.from(`Bearer ${laptop}`).toString('base64url')}`);
+    await checkMultiSelect(several, { base, api, get, until, laptop, phone });
+    await several.context().close();
+    console.log('ok: several cards copy, ack, snooze, mark, clear with Undo and restore together');
   }
 } finally {
   await browser?.close();

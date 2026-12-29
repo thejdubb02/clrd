@@ -136,7 +136,70 @@
     const none = cards().length === 0 && !list.querySelector('.is-leaving');
     if (empty) empty.hidden = !none;
     if (clearAll) clearAll.hidden = cards().length === 0;
+    drawPicks();
   };
+
+  // Select several: a tap picks a card, or a whole stack, and the bar acts on
+  // every picked one. Kept by id, because a refresh swaps the nodes.
+  const pickBar = $('[data-pick-bar]'), pickToggle = $('[data-pick-toggle]'), picks = new Set();
+  let picking = false, pickRun = 0, pickBusy = false; // pickRun: a late reply must not end a newer or changed selection
+  const picked = () => cards().filter(c => picks.has(c.dataset.id));
+  const stackCards = s => cards().filter(c => !isPinned(c) && c.dataset.topic === s.dataset.stack);
+  function drawPicks() {
+    if (!pickBar) return;
+    const all = cards(), ids = new Set(all.map(c => c.dataset.id));
+    picks.forEach(id => { if (!ids.has(id)) picks.delete(id); }); // cleared from another device meanwhile
+    if (!all.length) picking = false;
+    list.classList.toggle('is-picking', picking);
+    pickBar.hidden = !picking;
+    if (!all.length && document.activeElement === pickToggle) $('#main').focus();
+    pickToggle.hidden = !all.length;
+    pickToggle.setAttribute('aria-pressed', picking);
+    if (clearAll && picking) clearAll.hidden = true; // two Clears would invite a mistake
+    const draw = (el, n, of) => {
+      const box = el.querySelector('[data-pick-box]');
+      el.classList.toggle('is-picked', n === of && n > 0);
+      box.checked = n === of;
+      box.indeterminate = n > 0 && n < of;
+    };
+    all.forEach(c => draw(c, Number(picks.has(c.dataset.id)), 1));
+    list.querySelectorAll('[data-stack]:not(.is-leaving)').forEach(s => {
+      const g = stackCards(s);
+      draw(s, g.filter(c => picks.has(c.dataset.id)).length, g.length);
+    });
+    const count = `${picks.size} selected`, el = pickBar.querySelector('[data-pick-count]');
+    if (el.textContent !== count) el.textContent = count; // read out only when it changes
+    pickBar.querySelector('[data-pick-all]').textContent = picks.size === all.length ? 'Select none' : 'Select all';
+  }
+  function pick(on) {
+    if (!pickBar) return;
+    const focused = pickBar.contains(document.activeElement);
+    picking = on;
+    pickRun++;
+    picks.clear();
+    pickBar.querySelectorAll('details[open]').forEach(d => { d.open = false; });
+    tidy();
+    if (focused && !on) (pickToggle.hidden ? $('#main') : pickToggle).focus();
+  }
+  const flip = cs => {
+    const off = cs.every(c => picks.has(c.dataset.id));
+    cs.forEach(c => off ? picks.delete(c.dataset.id) : picks.add(c.dataset.id));
+    pickRun++;
+    drawPicks();
+  };
+  // Capture: a tap anywhere on a card picks it, its links and buttons included.
+  list && list.addEventListener('click', e => {
+    const c = picking && e.target.closest('.card');
+    if (!c || e.target.closest('[data-stack-toggle]')) return;
+    e.stopPropagation();
+    if (!e.target.matches('[data-pick-box]')) e.preventDefault(); // the box itself is set in drawPicks, after the browser's own change
+    if (!c.classList.contains('is-leaving')) flip(c.dataset.id ? [c] : stackCards(c));
+  }, true);
+  pickToggle?.addEventListener('click', () => pick(!picking));
+  pickBar?.addEventListener('click', e => {
+    if (e.target.closest('[data-pick-done]')) pick(false);
+    if (e.target.closest('[data-pick-all]')) flip(cards());
+  });
 
   // Stack by topic (#108), a setting kept in this browser: two or more
   // notifications from one topic fold into one card. Rebuilt from scratch after
@@ -154,7 +217,7 @@
   // Focus inside a stack, as the topic and which button, so a rebuild can put it back.
   const stackFocus = () => {
     const el = document.activeElement, s = el && el.closest && el.closest('[data-stack]:not(.is-leaving)');
-    return s && { t: s.dataset.stack, sel: el === s ? null : el.matches('[data-act]') ? '[data-act]' : '[data-stack-toggle]' };
+    return s && { t: s.dataset.stack, sel: el === s ? null : el.matches('[data-act]') ? '[data-act]' : el.matches('[data-pick-box]') ? '[data-pick-box]' : '[data-stack-toggle]' };
   };
   // A stack's count, newest title and priority dot, from its topic's cards g.
   const fill = (s, g) => {
@@ -196,6 +259,7 @@
       if (selId === key(s)) s.classList.add('is-selected');
       if (focus && focus.t === t) (focus.sel ? s.querySelector(focus.sel) : s).focus();
     }
+    drawPicks();
   }
   restack();
   // Tap a stack to open or close it in place.
@@ -725,26 +789,35 @@
   // A notice only for Undo and for errors; everything else shows on the card
   // and is read out by the live region.
   let toastTimer;
-  function say(text, undoIds) {
+  // What Undo needs to put a cleared card back: its id, and its snooze time if it had one.
+  const undoable = id => [id, card(id)?.querySelector('.badge[data-state=snoozed] time')?.dateTime];
+  function say(text, undo) {
     const span = document.createElement('span');
     span.textContent = text;
     toast.replaceChildren(span);
-    if (undoIds) {
+    if (undo) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'h-7 rounded-md px-2.5 font-semibold underline underline-offset-3 hover:bg-background/10';
       b.textContent = 'Undo';
       b.addEventListener('click', async () => {
         toast.hidden = true;
-        if (typeof undoIds === 'function') return undoIds();
-        for (const id of undoIds) await post(`/api/v1/notifications/${encodeURIComponent(id)}/reopen`);
+        if (typeof undo === 'function') return undo();
+        let kept = 0;
+        for (const [i, [id, until]] of undo.entries()) { // via undo: the server puts back only what this browser cleared
+          const r = await post(`/api/v1/notifications/${encodeURIComponent(id)}/reopen`, { via: 'undo', ...(until && { until }) }, true);
+          // Not an answer about the card: keep the rest to try again.
+          if (!r || r.status === 429 || r.status >= 500) return say(`Could not restore ${undo.length - i}. Try again.`, undo.slice(i)), refresh();
+          if (!r.ok) kept++;
+        }
+        if (kept) say(`${kept} not restored: changed on another device.`);
         refresh();
       });
       toast.append(b);
     }
     toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.hidden = true; }, undoIds ? 30000 : 6000);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, undo ? 30000 : 6000);
   }
 
   async function post(url, body, refusals) {
@@ -779,12 +852,12 @@
     if (t) t.hidden = new Date().getHours() >= 20;
     // One menu open per card: Mark would cover Snooze.
     const d = e.target;
-    if (d.open && d.matches && d.matches('article details.popover')) d.closest('article').querySelectorAll('details.popover[open]').forEach(o => { if (o !== d) o.open = false; });
+    if (d.open && d.matches && d.matches(':is(article, [data-pick-bar]) details.popover')) d.closest('article, [data-pick-bar]').querySelectorAll('details.popover[open]').forEach(o => { if (o !== d) o.open = false; });
   }, true);
 
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    const menu = e.target.closest('article details.popover[open]');
+    const menu = e.target.closest(':is(article, [data-pick-bar]) details.popover[open]');
     if (!menu) return;
     e.preventDefault();
     menu.open = false;
@@ -877,7 +950,7 @@
     if (drag?.on) return; // a second finger leaves the first one's swipe alone
     const card = e.pointerType === 'touch' && list?.contains(e.target) && e.target.closest('article[data-id]');
     if (opened && opened !== card) shut(opened); // a touch or click anywhere else closes it
-    drag = card && !e.target.closest('input, textarea, select, [data-swipe-tray]') ? { card, id: e.pointerId, x: e.clientX, y: e.clientY, from: card.x || 0, on: false } : null;
+    drag = card && !picking && !e.target.closest('input, textarea, select, [data-swipe-tray]') ? { card, id: e.pointerId, x: e.clientX, y: e.clientY, from: card.x || 0, on: false } : null;
   });
   document.addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -1368,11 +1441,19 @@
     ta.remove();
     if (!ok) throw new Error('copy refused');
   };
+  const cardText = c => {
+    const d = c.querySelector('[data-share]'), url = d.dataset.click;
+    return [d.value, d.dataset.message].filter(Boolean).join('\n\n') + (url ? `\n${url}` : '');
+  };
+  // Several cards as one block (SPEC section 2): each card's own text, then its
+  // link buttons, with a line between cards.
+  const cardsText = cs => cs.map(c => [cardText(c), ...[...c.querySelectorAll('[data-links] a')]
+    .map(a => `${a.textContent.trim()}: ${a.getAttribute('href')}`)].join('\n')).join('\n\n---\n\n');
   async function shareCard(act, c) {
     const d = c.querySelector('[data-share]'), title = d.value, text = d.dataset.message, url = d.dataset.click;
     try {
       if (act === 'share') return await navigator.share({ title, text, ...(url && { url }) });
-      await copyText([title, text].filter(Boolean).join('\n\n') + (url ? `\n${url}` : ''));
+      await copyText(cardText(c));
       say('Copied.');
     } catch (err) {
       if (err.name !== 'AbortError') say(act === 'share' ? 'Could not share.' : 'Could not copy.');
@@ -1506,6 +1587,49 @@
     refresh();
   }
 
+  // The selection bar: one action on every picked card that offers it.
+  async function pickAct(b) {
+    const act = b.dataset.act, total = picks.size, run = pickRun;
+    if (!total) return say('Select a notification first.');
+    if (act === 'copy' || act === 'share') { // the selection stays, so Clear can follow
+      const text = cardsText(picked());
+      try {
+        if (act === 'share') return await navigator.share({ text });
+        await copyText(text);
+        say(`Copied ${total}.`);
+      } catch (err) {
+        if (err.name !== 'AbortError') say(act === 'share' ? 'Could not share.' : 'Could not copy.');
+      }
+      return;
+    }
+    let body;
+    if (act === 'snooze') {
+      const t = !b.dataset.for && snoozeAt(b.dataset.at, pickBar);
+      if (!b.dataset.for && !(t > new Date())) return say('Pick a time in the future.');
+      body = b.dataset.for ? { for: b.dataset.for } : { until: t.toISOString() };
+    }
+    // A mark keeps the note and link saved on the card, not a draft typed in its menu.
+    const jobs = picked().filter(c => c.querySelector(act === 'mark' ? `[data-act=mark][value="${b.value}"]` : `[data-act=${act}]`))
+      .map(c => [c.dataset.id, act === 'mark' ? { mark: b.value, note: c.querySelector('[name=note]').defaultValue, link: c.querySelector('[name=link]').defaultValue } : body]);
+    const word = { ack: 'Acknowledged', reopen: 'Restored', snooze: 'Snoozed', mark: b.value ? `Marked ${b.value}:` : 'Mark removed from' }[act];
+    const unlock = lockCardAction(b);
+    let n = 0;
+    pickBusy = true;
+    for (const [id, body] of jobs) {
+      const url = `/api/v1/notifications/${encodeURIComponent(id)}/${act}`;
+      const r = act === 'mark' && !b.value ? await fetch(url, { method: 'DELETE', credentials: 'same-origin' }).catch(() => null) : await post(url, body, true);
+      if (!r) break; // no connection: the rest would fail too
+      if (!r.ok) continue;
+      n++;
+      if (act === 'snooze' || act === 'reopen') leave(card(id), word);
+    }
+    pickBusy = false;
+    unlock();
+    if (n && run === pickRun) pick(false);
+    if (n === total) tell(`${word} ${n}.`); else say(`${word} ${n} of ${total} selected.`);
+    refresh();
+  }
+
   const done = { ack: 'Acknowledged', dismiss: 'Cleared', reopen: 'Restored to the inbox' };
   const tell = text => { announce.textContent = text; };
   document.addEventListener('click', async e => {
@@ -1514,23 +1638,30 @@
     e.preventDefault(); // the buttons are also a form for when this script is off
     if (b.getAttribute('aria-disabled') === 'true') return;
     const act = b.dataset.act;
-    if (act === 'clear-all' || act === 'clear-stack') {
+    const bar = b.closest('[data-pick-bar]');
+    if (bar && pickBusy) return say('Still working on the last selection.');
+    if (bar && act !== 'dismiss') return pickAct(b);
+    if (bar && !picks.size) return say('Select a notification first.');
+    if (bar || act === 'clear-all' || act === 'clear-stack') {
       // A stack sends the ids it holds, not its topic: clearing a topic on the
       // server would also clear that topic's snoozed notifications.
       const s = act === 'clear-stack' && b.closest('[data-stack]');
-      const ids = cards().filter(c => !s || (!isPinned(c) && c.dataset.topic === s.dataset.stack)).map(c => c.dataset.id);
+      const ids = (bar ? picked() : s ? stackCards(s) : cards()).map(c => c.dataset.id), undo = ids.map(undoable), run = pickRun;
       const stacks = s ? [s] : [...list.querySelectorAll('[data-stack]')];
       const unlock = lockCardAction(b); // one tap, one clear
+      if (bar) pickBusy = true;
       ids.forEach(id => clearing.set(id, (clearing.get(id) || 0) + 1));
       const r = ids.length && await post('/api/v1/notifications/clear', { ids, via: 'web_bulk' });
+      if (bar) pickBusy = false;
       unlock();
       const done = () => ids.forEach(id => {
         const remaining = clearing.get(id) - 1;
         if (remaining) clearing.set(id, remaining); else clearing.delete(id);
       });
       if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id) || clearing.has(id)); return; } // they never left, so nothing slides in (#656)
-      const n = (await r.json().catch(() => ({}))).cleared;
-      if (!s && b === document.activeElement) $('#main').focus();
+      const { cleared: n, ids: ours = [] } = await r.json().catch(() => ({}));
+      if (bar) { if (run === pickRun) pick(false); }
+      else if (!s && b === document.activeElement) $('#main').focus();
       // Clear all takes every stack with it, so none shrinks card by card.
       // Each one goes a little after the one above it (SPEC 10.1).
       const order = nav(), lag = el => Math.min(Math.max(order.indexOf(el), 0), 8) * 40;
@@ -1542,9 +1673,8 @@
       }
       ids.forEach(id => leave(card(id), 'Cleared', lag(card(id))));
       done();
-      // Undo only when we know every id was ours to clear; otherwise it could
-      // reopen something another device cleared first.
-      say(n === undefined ? 'Cleared.' : `Cleared ${n} ${n === 1 ? 'notification' : 'notifications'}.`, n === ids.length ? ids : undefined);
+      // Undo takes only what this clear did, not a card another device or tab cleared first.
+      say(n === undefined ? 'Cleared.' : `Cleared ${n} ${n === 1 ? 'notification' : 'notifications'}.`, n ? undo.filter(([id]) => ours.includes(id)) : undefined);
       return refresh();
     }
     const c = b.closest('.card');
@@ -1559,7 +1689,7 @@
     const typed = act === 'reply' && b.form.elements.text; // a typed answer (#153)
     if (typed && !typed.value.trim()) { typed.focus(); return say('Type an answer first.'); }
     if (act === 'reply') body = { reply: b.value, text: typed ? typed.value : undefined, seq: Number(c.dataset.seq) }; // 409 if it changed since this card
-    const unlock = lockCardAction(b);
+    const unlock = lockCardAction(b), undo = [undoable(c.dataset.id)];
     const r = await post(`/api/v1/notifications/${encodeURIComponent(c.dataset.id)}/${act}`, body, act === 'reply');
     unlock();
     if (!r) return;
@@ -1587,7 +1717,7 @@
     } else {
       if (act !== 'ack') leave(c, done[act]);
       else tell(`${c.querySelector('.card-title').textContent.trim()}: Acknowledged`);
-      if (act === 'dismiss') say('Cleared.', [c.dataset.id]);
+      if (act === 'dismiss') say('Cleared.', undo);
     }
     refresh();
   });
@@ -1707,6 +1837,7 @@
   const search = $('[data-search]');
   // Each command presses the selected card's own button, so Undo and errors work the same.
   const press = (sel, c = selected() || shown()[0]) => {
+    if (picking) { const b = pickBar.querySelector(sel); return b ? b.click() : tell('Not available here.'); }
     if (stackFocus() || c && c.matches('[data-stack]')) return tell('Open the stack to act on one notification.'); // not the card next to it
     const b = c && c.querySelector(sel);
     if (!b) return tell(c ? 'Not available on this notification.' : 'No notification to act on.');
@@ -1718,6 +1849,7 @@
     restore: () => press('[data-act=reopen]'),
     ack: () => press('[data-act=ack]'),
     snooze: () => press('[data-snooze-main]'),
+    select: () => pick(!picking),
     next: () => move(1),
     prev: () => move(-1),
     search: () => search && (search.focus(), search.select()),
@@ -1760,6 +1892,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return commandPalette(true); }
     const t = e.target;
     if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || $('dialog[open]')) return; // the palette or Send is open
+    if (e.key === 'Escape' && picking && t !== search) return pick(false);
     if (t.closest && t.closest('input, textarea, select, [contenteditable], details[open]')) {
       if (e.key === 'Escape' && t === search) search.blur();
       return;

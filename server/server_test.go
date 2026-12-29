@@ -100,6 +100,36 @@ func TestReopenWithUntilLandsSnoozed(t *testing.T) {
 	}
 }
 
+// #1109: an Undo takes back this device's own clear, never another device's.
+func TestUndoReopensOnlyOwnClear(t *testing.T) {
+	s, ts, admin := newTest(t)
+	_, phone, err := s.CreateToken(context.Background(), "phone", "", []string{ScopeAdmin}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for range 2 {
+		_, n := call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "infra", "message": "x"})
+		ids = append(ids, n["id"].(string))
+	}
+	call(t, ts, "POST", "/api/v1/notifications/"+ids[0]+"/dismiss", admin, nil)
+	if _, r := call(t, ts, "POST", "/api/v1/notifications/clear", phone, map[string]any{"ids": ids}); r["cleared"] != 1.0 || len(r["ids"].([]any)) != 1 || r["ids"].([]any)[0] != ids[1] {
+		t.Fatalf("clear: %v", r)
+	}
+	undo := func(id string) (int, map[string]any) {
+		return call(t, ts, "POST", "/api/v1/notifications/"+id+"/reopen", phone, map[string]any{"via": "undo"})
+	}
+	if code, r := undo(ids[0]); code != 409 {
+		t.Fatalf("undo of another device's clear: %d %v", code, r)
+	}
+	if code, r := undo(ids[1]); code != 200 || r["state"] != "active" {
+		t.Fatalf("undo of its own clear: %d %v", code, r)
+	}
+	if code, r := call(t, ts, "POST", "/api/v1/notifications/"+ids[0]+"/reopen", phone, nil); code != 200 || r["state"] != "active" {
+		t.Fatalf("a plain reopen still works on any clear: %d %v", code, r)
+	}
+}
+
 // #693: a retried action that changed nothing says so.
 func TestActionSaysChanged(t *testing.T) {
 	_, ts, admin := newTest(t)

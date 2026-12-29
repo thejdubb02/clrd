@@ -27,6 +27,18 @@ inbox windows are closed, their system alerts are checked when you open the
 inbox again. clrd sends background pushes for new alerts, repeats and snoozes
 ending, so a clear never triggers a new system notification.
 
+## Select several notifications
+
+Choose **Select** above the list, then tap the notifications you want, or
+**Select all** for the list you are looking at. A closed topic stack counts as
+every notification in it. The bar at the bottom then copies, acknowledges,
+snoozes, marks or clears them together, and on the Cleared page it restores
+them. **Copy** gives one block of text with each title, message and link. After
+**Clear**, **Undo** brings them all back. **Done** or Escape leaves selecting.
+
+In the Android app, press and hold a card to start, or choose **Select** in its
+menu, then tap the others. Back leaves selecting.
+
 ## Pinned notifications
 
 Publish with `"pinned": true` in the [native API](./SPEC.md) or MCP `send`.

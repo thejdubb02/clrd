@@ -1455,6 +1455,9 @@ func (s *Server) act(ctx context.Context, tok *Token, action, via string, until 
 				return evs, err
 			}
 		}
+		if action == "reopen" && via == "undo" && (n.State != Dismissed || n.StateByID != tok.ID) {
+			return nil, errf(409, "conflict", "not cleared by this device, so there is nothing of its own to undo")
+		}
 		if reopenSnoozed && n.Final() {
 			n.RecoveredAt = nil
 			n.State = Active // the reopen half; transition then snoozes it
@@ -1668,10 +1671,11 @@ func transition(n *Notification, target string, by *Token, via string, until *ti
 	return &Event{Type: EventState, Notification: n, Via: via}, nil
 }
 
-// Clear dismisses every open notification in topic, or the given ids.
-func (s *Server) Clear(ctx context.Context, tok *Token, topic string, ids []string, via string) (int, error) {
+// Clear dismisses every open notification in topic, or the given ids, and
+// returns the ids it cleared.
+func (s *Server) Clear(ctx context.Context, tok *Token, topic string, ids []string, via string) ([]string, error) {
 	if (topic == "") == (len(ids) == 0) {
-		return 0, errf(400, "bad_request", "give topic or ids, not both")
+		return nil, errf(400, "bad_request", "give topic or ids, not both")
 	}
 	evs, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		q := `SELECT ` + notifCols + ` FROM notifications WHERE NOT ` + clearedRows + ` AND `
@@ -1713,7 +1717,11 @@ func (s *Server) Clear(ctx context.Context, tok *Token, topic string, ids []stri
 		}
 		return evs, nil
 	})
-	return len(evs), err
+	ids = make([]string, len(evs))
+	for i, ev := range evs {
+		ids[i] = ev.Notification.ID
+	}
+	return ids, err
 }
 
 // wakeSnoozed moves snoozed notifications whose time has come back to active.
