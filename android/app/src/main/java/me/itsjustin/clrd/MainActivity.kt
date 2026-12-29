@@ -988,7 +988,8 @@ internal fun Card(
                 val px = { d: androidx.compose.ui.unit.Dp -> with(density) { d.roundToPx() } }
                 val pad = 2 * px(7.dp) + px(4.dp) + 1
                 val least = px(48.dp)
-                val markWidth = measure.measure(stringResource(R.string.mark), style).size.width + pad
+                val me by App.of(ctx).markId.collectAsState()
+                val markWidth = measure.measure(markLabel(n.markBy(me)), style).size.width + pad
                 val keep = fitsFromEnd(constraints.maxWidth - px(48.dp) - maxOf(markWidth, least), actions.map { maxOf(measure.measure(it.label, style).size.width + pad, least) }) // 96: More and Mark
                 val items = listOfNotNull(pick?.let { stringResource(R.string.select) to it.toggle }, stringResource(R.string.share) to { share(ctx, n) }, stringResource(R.string.copy) to { copy(ctx, n) }) +
                     actions.dropLast(keep).flatMap { it.moved } + menu
@@ -1378,6 +1379,16 @@ private fun SnoozeButton(app: App, id: String, later: List<Pair<String, () -> Un
     }
 }
 
+/** What the Mark button says: this phone's own mark, or the plain verb. */
+@Composable
+private fun markLabel(mine: org.json.JSONObject?) = stringResource(
+    when (mine?.optString("mark")) {
+        "actioned" -> R.string.marked_actioned
+        "seen" -> R.string.marked_seen
+        else -> R.string.mark
+    }
+)
+
 /**
  * Seen or Actioned, with an optional note and link, as on the web (#451). By hand only: opening a card
  * never marks it. A mark clears nothing and never rings. Remove takes only this phone's own mark.
@@ -1388,12 +1399,8 @@ private fun MarkButton(app: App, n: Notif) {
     val me by app.markId.collectAsState()
     val mine = n.markBy(me)
     var open by remember { mutableStateOf(false) }
-    val label = when (mine?.optString("mark")) {
-        "actioned" -> stringResource(R.string.marked_actioned)
-        "seen" -> stringResource(R.string.marked_seen)
-        else -> stringResource(R.string.mark)
-    }
-    CardButton(stringResource(R.string.mark)) { open = true }
+    val label = markLabel(mine)
+    CardButton(label) { open = true }
     if (!open) return
     var note by remember(mine != null) { mutableStateOf(mine?.optString("note").orEmpty()) } // refill if ready names our mark late
     var link by remember(mine != null) { mutableStateOf(mine?.optString("link").orEmpty()) }
