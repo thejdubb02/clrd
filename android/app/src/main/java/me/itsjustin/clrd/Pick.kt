@@ -120,6 +120,8 @@ internal fun PickBar(
                     Act(R.string.clear, b.clear) { clear(rows); done() }
                     if (tab == Tab.Inbox) Menu(R.string.tray_snooze, snooze.times.map { t ->
                         snoozeLabel(t) to { act(R.string.tray_snooze, rows.filter { !it.retainedRecovery }, "snooze", Snooze.body(t)) }
+                    } + laterTimes { body ->
+                        act(R.string.tray_snooze, rows.filter { !it.retainedRecovery }, "snooze", body)
                     })
                 }
                 Act(R.string.copy) { runCatching { copy(ctx, "", Notif.copyAll(rows)) }.onFailure { say(it.toString()) } } // too much text for the clipboard throws

@@ -462,4 +462,16 @@
     <string name="inbox_search">Search</string>
     <string name="clear_all">Clear all</string>
     <string name="no_matches">No notifications match.</string>
+    <string name="tonight">Tonight at 20:00</string>
+    <string name="tomorrow">Tomorrow at 09:00</string>
+    <string name="custom_time">Custom time</string>
+    <string name="future_time">Choose a future time.</string>
+    <string name="silences">Silences</string>
+    <string name="silence_explain">Mute a topic on every device for a while, including urgent alerts. Cards still arrive.</string>
+    <string name="silence_topic">Silence %1$s</string>
+    <string name="silence_manage">Manage silences</string>
+    <string name="silence_start">Start silence</string>
+    <string name="silence_end">End now</string>
+    <string name="silence_none">No active silences.</string>
+    <string name="silence_unavailable">Silences unavailable.</string>
 </resources>

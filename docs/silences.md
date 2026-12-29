@@ -10,6 +10,10 @@ away from a work topic.
 
 ## Start one
 
+On Android, open the card menu and choose Silence, or open Settings, Silences,
+Manage silences. Choose a topic and 1, 8 or 24 hours. End now stops a running
+silence early. The server checks publish access for each change.
+
 In the web inbox, open Settings, then Silences: give a topic, a tag or both,
 pick how long, and press Start silence. The list above the form shows each
 running silence with the time left, and End now ends it early. Both work
