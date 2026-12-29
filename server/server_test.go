@@ -113,7 +113,7 @@ func TestUndoReopensOnlyOwnClear(t *testing.T) {
 		ids = append(ids, n["id"].(string))
 	}
 	call(t, ts, "POST", "/api/v1/notifications/"+ids[0]+"/dismiss", admin, nil)
-	if _, r := call(t, ts, "POST", "/api/v1/notifications/clear", phone, map[string]any{"ids": ids}); r["cleared"] != 1.0 {
+	if _, r := call(t, ts, "POST", "/api/v1/notifications/clear", phone, map[string]any{"ids": ids}); r["cleared"] != 1.0 || len(r["ids"].([]any)) != 1 || r["ids"].([]any)[0] != ids[1] {
 		t.Fatalf("clear: %v", r)
 	}
 	undo := func(id string) (int, map[string]any) {

@@ -1041,11 +1041,11 @@ func (s *Server) routesSetup() {
 		if err := decodeJSON(r, &in); err != nil {
 			return err
 		}
-		n, err := s.Clear(r.Context(), tok, in.Topic, in.IDs, cleanVia(in.Via, "api"))
+		ids, err := s.Clear(r.Context(), tok, in.Topic, in.IDs, cleanVia(in.Via, "api"))
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]int{"cleared": n})
+		writeJSON(w, 200, map[string]any{"cleared": len(ids), "ids": ids})
 		return nil
 	})
 	s.api("GET /api/v1/topics", func(w http.ResponseWriter, r *http.Request, tok *Token) error {

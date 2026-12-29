@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Selecting several cards. [on] is null until something is selected, then whether this card is; [toggle] flips it. */
 internal class Pick(val on: Boolean?, val toggle: () -> Unit)
@@ -85,9 +87,11 @@ internal fun PickBar(
     val ctx = LocalContext.current
     val snooze by app.snooze.collectAsState()
     var busy by remember { mutableStateOf(false) }
+    val here = remember { AtomicBoolean(true) } // false once this selection ended, so a late answer leaves the next one alone
+    DisposableEffect(Unit) { onDispose { here.set(false) } }
     val end = { label: Int, reached: Int ->
         if (reached < rows.size) say(ctx.getString(R.string.selected_some, ctx.getString(label), reached, rows.size))
-        done()
+        if (here.get()) done()
     }
     val act = { label: Int, some: List<Notif>, action: String, body: String ->
         if (some.isNotEmpty()) app.act(some.map { it.id }, action, App.VIA_APP_BULK, body)

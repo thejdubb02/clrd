@@ -803,9 +803,10 @@
         toast.hidden = true;
         if (typeof undo === 'function') return undo();
         let kept = 0;
-        for (const [id, until] of undo) { // via undo: the server puts back only what this browser cleared
+        for (const [i, [id, until]] of undo.entries()) { // via undo: the server puts back only what this browser cleared
           const r = await post(`/api/v1/notifications/${encodeURIComponent(id)}/reopen`, { via: 'undo', ...(until && { until }) }, true);
-          if (!r) break;
+          // Not an answer about the card: keep the rest to try again.
+          if (!r || r.status === 429 || r.status >= 500) return say(`Could not restore ${undo.length - i}. Try again.`, undo.slice(i)), refresh();
           if (!r.ok) kept++;
         }
         if (kept) say(`${kept} not restored: changed on another device.`);
@@ -1657,7 +1658,7 @@
         if (remaining) clearing.set(id, remaining); else clearing.delete(id);
       });
       if (!r) { done(); arrived = arrived.filter(id => !ids.includes(id) || clearing.has(id)); return; } // they never left, so nothing slides in (#656)
-      const n = (await r.json().catch(() => ({}))).cleared;
+      const { cleared: n, ids: ours = [] } = await r.json().catch(() => ({}));
       if (bar) { if (run === pickRun) pick(false); }
       else if (!s && b === document.activeElement) $('#main').focus();
       // Clear all takes every stack with it, so none shrinks card by card.
@@ -1671,8 +1672,8 @@
       }
       ids.forEach(id => leave(card(id), 'Cleared', lag(card(id))));
       done();
-      // Undo puts back only what this browser cleared, so none when that is nothing.
-      say(n === undefined ? 'Cleared.' : `Cleared ${n} ${n === 1 ? 'notification' : 'notifications'}.`, n ? undo : undefined);
+      // Undo takes only what this clear did, not a card another device or tab cleared first.
+      say(n === undefined ? 'Cleared.' : `Cleared ${n} ${n === 1 ? 'notification' : 'notifications'}.`, n ? undo.filter(([id]) => ours.includes(id)) : undefined);
       return refresh();
     }
     const c = b.closest('.card');

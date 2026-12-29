@@ -1087,7 +1087,7 @@ own these paths): `api`, `app`, `assets`, `docs`, `healthz`, `login`,
 | POST | `/api/v1/notifications/{id}/dismiss` | User clears it. |
 | POST | `/api/v1/notifications/{id}/resolve` | Sender resolves it, keeping a recovery note when configured. |
 | POST | `/api/v1/notifications/{id}/reopen` | Undo a dismiss (powers the Undo toast, 30 s window not enforced by server). Optional `{"until": RFC3339}` in the future lands it snoozed until then in one change, for undoing a Clear on a snoozed row; a past `until` is a plain reopen. With `"via":"undo"` it takes back only this token's own clear: 409 when another device cleared the row first or it is no longer cleared. |
-| POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. |
+| POST | `/api/v1/notifications/clear` | Bulk dismiss, body `{"topic":"infra"}` or `{"ids":[...]}`. Answers `{"cleared":2,"ids":[...]}`: what this call cleared, without cards that already were, so an Undo leaves those alone. |
 
 Every state change above (ack, reply, snooze, dismiss, resolve, reopen, clear,
 and `POST /{topic}/{external_id}/resolve|ack`) takes an optional `"via"` in its

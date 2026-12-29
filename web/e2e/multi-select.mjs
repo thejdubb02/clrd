@@ -51,10 +51,10 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   await page.locator('[data-toast] button', { hasText: 'Undo' }).click();
   await Promise.all([one, two, three].map(there));
 
-  // Another device clears one while our Clear is on its way: Undo puts back only our own.
+  // Another tab of this browser clears one while our Clear is on its way: Undo puts back only what the bulk Clear did.
   // Meanwhile a new selection starts, and the late reply leaves it alone.
   await page.route('**/api/v1/notifications/clear', async r => {
-    await api(phone, `/api/v1/notifications/${two}/dismiss`);
+    assert.equal(await page.evaluate(id => fetch(`/api/v1/notifications/${id}/dismiss`, { method: 'POST' }).then(x => x.status), two), 200);
     await page.keyboard.press('Escape');
     await select();
     await card(three).click();
@@ -67,14 +67,18 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   await page.locator('[data-toast]', { hasText: 'Cleared 1 notification.' }).waitFor();
   await page.unroute('**/api/v1/notifications/clear');
   await count(1);
+  // A busy server keeps the Undo on offer.
+  await page.route('**/reopen', r => r.fulfill({ status: 503, body: '{}' }), { times: 1 });
+  await page.locator('[data-toast] button', { hasText: 'Undo' }).click();
+  await page.locator('[data-toast]', { hasText: 'Could not restore 1. Try again.' }).waitFor();
   await page.locator('[data-toast] button', { hasText: 'Undo' }).click();
   await there(one);
-  assert.equal(await state(two), 'dismissed', "another device's clear stays");
+  assert.equal(await state(two), 'dismissed', "another tab's clear stays");
   await page.keyboard.press('Escape');
   await api(phone, `/api/v1/notifications/${two}/reopen`);
   await there(two);
 
-  // Ack, then snooze two for 4 hours from the menu; the third stays.
+  // Ack, then snooze two from the menu, whatever times are set; the third stays.
   await select();
   await card(three).click();
   await bar.locator('[data-act=ack]').click();
@@ -83,7 +87,7 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   await card(one).click();
   await card(two).click();
   await bar.locator('summary[aria-label="More snooze times"]').click();
-  await bar.locator('[data-for="4h"]:not([data-snooze-main])').click();
+  await bar.locator('[data-act=snooze]:not([data-snooze-main])').first().click();
   await Promise.all([one, two].map(gone));
   assert.equal(await state(three), 'acknowledged');
 

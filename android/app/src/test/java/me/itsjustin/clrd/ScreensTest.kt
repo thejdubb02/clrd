@@ -242,6 +242,32 @@ class ScreensTest {
         assertEquals(Notif.ACKNOWLEDGED, state("demo-2"))
     }
 
+    @Test fun aLateMarkLeavesTheNextSelectionAlone() {
+        val answer = java.util.concurrent.CountDownLatch(1)
+        val rest = server.dispatcher
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.bare != "/api/v1/notifications/demo-1/mark") return rest.dispatch(request)
+                answer.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                return MockResponse().setBody(
+                    """{"id":"demo-1","topic":"backups","title":"Nightly backup failed","message":"marked","priority":5,"state":"active",
+                        "created_at":"2026-12-28T00:00:00Z","updated_at":"2026-12-28T00:00:00Z","seq":5}""",
+                )
+            }
+        }
+        renderHome("light")
+        rule.onNodeWithText("Nightly backup failed").performTouchInput { longClick() }
+        rule.onNodeWithText("Mark").performScrollTo().performClick()
+        rule.onNodeWithText("Seen").performClick()
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Disk 91% on web-1").performTouchInput { longClick() }
+        answer.countDown()
+        rule.waitUntil(5_000) { bg { app.db.query("SELECT message FROM notif WHERE id = 'demo-1'", arrayOf()).use { it.moveToFirst(); it.getString(0) } } == "marked" }
+        app.io.submit {}.get() // the mark's own job is over, so its answer is on the main thread
+        rule.waitForIdle()
+        rule.onNodeWithText("1 selected").assertExists()
+    }
+
     @Test fun selectLight() {
         pickTwo()
         rule.onRoot().captureRoboImage("select-light.png")

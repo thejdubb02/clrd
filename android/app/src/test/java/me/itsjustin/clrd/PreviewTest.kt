@@ -87,6 +87,7 @@ class PreviewTest {
         rule.onNodeWithText("Build 42 failed").assertDoesNotExist() // nothing is fetched for a folded card
         assertEquals(0, previews()) // nothing is fetched for a folded card
         rule.onNodeWithText("T").performClick()
+        rule.waitForIdle() // waitUntil alone does not run what the tap posted to the main looper
         rule.waitUntil(5_000) { previews() > 0 }; val r = seen.first()
         assertEquals("/api/v1/preview", r.requestUrl!!.encodedPath)
         assertEquals("https://x.example/a", r.requestUrl!!.queryParameter("url"))
@@ -152,6 +153,7 @@ class PreviewTest {
         }
         rule.setContent { Card(row("See https://x.example/d")) }
         rule.onNodeWithText("T").performClick()
+        rule.waitForIdle() // waitUntil alone does not run what the tap posted to the main looper
         rule.waitUntil(5_000) { refused.get() > 0 } // the first ask was answered "off" before the save
         rule.onNodeWithTag("preview").assertDoesNotExist()
         onIo { app.saveDisplay("link_previews", true) }
