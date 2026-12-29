@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -893,18 +894,19 @@ internal fun Card(
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
                 // Orange only when something needs you.
-                val dot = when { n.isFinal -> b.clear; n.priority >= 4 -> b.signal; n.priority == 3 -> b.slate; else -> b.line }
+                Box(Modifier.size(8.dp).clip(CircleShape).background(b.priorityDot(n.priority)))
+                Spacer(Modifier.width(8.dp))
                 val icon = rememberPicture(n.icon, Images.ICON_PX)
                 if (icon != null) Image(icon, null, Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(b.iconTile).padding(if (b.iconTile == Color.Transparent) 0.dp else 1.dp))
-                else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-                Spacer(Modifier.width(10.dp))
+                if (icon != null) Spacer(Modifier.width(10.dp))
                 Text(
                     n.title.ifEmpty { n.topic }, color = b.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (n.state != Notif.ACTIVE) StateChip(n.state)
                 PickMark(pick)
             }
+            cardState(LocalContext.current, n)?.let { StateChip(n.state, it) }
+            if (n.pinned) StateChip("pinned", stringResource(R.string.pinned))
             if (n.message.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 val app = App.of(LocalContext.current)
@@ -950,14 +952,16 @@ internal fun Card(
             // What was typed, as plain text: never Markdown (#153).
             if (n.replyText.isNotEmpty() && open) Text(stringResource(R.string.answered_text, n.replyText), color = b.body, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
             Spacer(Modifier.height(8.dp))
-            Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = 2, overflow = TextOverflow.Ellipsis) // 2: a full date is long
+            Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
             if (picking) Spacer(Modifier.height(10.dp)) else BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val measure = rememberTextMeasurer()
                 val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) // the widest a label draws
                 val density = LocalDensity.current
                 val px = { d: androidx.compose.ui.unit.Dp -> with(density) { d.roundToPx() } }
-                val pad = 2 * px(12.dp) + 1; val least = px(ButtonDefaults.MinWidth) // each side rounds on its own, so 1 px spare
-                val keep = fitsFromEnd(constraints.maxWidth - px(96.dp), actions.map { maxOf(measure.measure(it.label, style).size.width + pad, least) }) // 96: More and Mark
+                val pad = 2 * px(7.dp) + px(4.dp) + 1
+                val least = px(48.dp)
+                val markWidth = measure.measure(stringResource(R.string.mark), style).size.width + pad
+                val keep = fitsFromEnd(constraints.maxWidth - px(48.dp) - maxOf(markWidth, least), actions.map { maxOf(measure.measure(it.label, style).size.width + pad, least) }) // 96: More and Mark
                 val items = listOfNotNull(pick?.let { stringResource(R.string.select) to it.toggle }, stringResource(R.string.share) to { share(ctx, n) }, stringResource(R.string.copy) to { copy(ctx, n) }) +
                     actions.dropLast(keep).flatMap { it.moved } + menu
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -965,9 +969,7 @@ internal fun Card(
                     MarkButton(App.of(ctx), n)
                     Spacer(Modifier.weight(1f))
                     actions.takeLast(keep).forEach { a ->
-                        a.button?.invoke() ?: TextButton(onClick = a.run) {
-                            Text(a.label, color = if (a.strong) b.clear else b.ink, fontWeight = if (a.strong) FontWeight.SemiBold else null, maxLines = 1)
-                        }
+                        a.button?.invoke() ?: CardButton(a.label, a.strong, tap = a.run)
                     }
                     end()
                 }
@@ -1036,16 +1038,48 @@ internal fun copy(ctx: Context, title: String, text: String) {
     if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show() // Android 13 shows its own
 }
 
+internal fun Brand.priorityDot(priority: Int) = when {
+    priority >= 5 -> signal
+    priority == 4 -> ink
+    else -> line
+}
+
+internal fun cardState(ctx: Context, n: Notif): String? {
+    if (n.state == Notif.ACTIVE) return if (n.priority >= 5) ctx.getString(R.string.send_p5) else null
+    val label = stateLabel(n.state)?.let { ctx.getString(it) } ?: return n.state
+    if (n.state == Notif.SNOOZED) return n.snoozeUntil?.let {
+        ctx.getString(R.string.snoozed_until, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)))
+    } ?: label
+    val text = if (n.state == Notif.ACKNOWLEDGED && n.reply.isNotEmpty()) {
+        val action = TrayButton.objs(n).firstOrNull { it.optString("reply") == n.reply }
+        ctx.getString(R.string.card_answered, action?.optString("label")?.ifBlank { n.reply } ?: n.reply)
+    } else label
+    val by = n.stateBy?.takeIf { it.isNotBlank() && !n.retainedRecovery } ?: return text
+    return ctx.getString(if (n.state == Notif.RESOLVED) R.string.card_by else R.string.card_on, text, by)
+}
+
 @Composable
-private fun StateChip(state: String) {
+private fun StateChip(state: String, label: String) {
     val b = LocalBrand.current
     val (bg, fg) = chip(state)
-    Text(
-        stateLabel(state)?.let { stringResource(it) } ?: state, style = Mono, color = fg,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg)
-            .border(1.dp, if (bg == Color.Transparent) b.line else bg, RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-    )
+    Text(label, style = Mono, color = if (bg == Color.Transparent) b.slate else fg,
+        modifier = Modifier.padding(top = 4.dp).background(bg)
+            .border(1.dp, if (bg == Color.Transparent) b.line else bg)
+            .padding(horizontal = 8.dp, vertical = 2.dp))
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun CardButton(label: String, strong: Boolean = false, hold: (() -> Unit)? = null, tap: () -> Unit) {
+    val b = LocalBrand.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(Modifier.padding(end = 4.dp).defaultMinSize(48.dp, 48.dp)
+        .combinedClickable(role = Role.Button, onLongClick = hold, onClick = tap), contentAlignment = Alignment.Center) {
+        Text(label, color = if (strong) b.paper else b.ink, style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.clip(shape).background(if (strong) b.clear else Color.Transparent)
+                .border(1.dp, if (strong) b.clear else b.line, shape).padding(horizontal = 7.dp, vertical = 7.dp))
+    }
 }
 
 /** The chip text for a state the server sends; an unknown one shows as sent. */
@@ -1059,13 +1093,7 @@ private fun stateLabel(state: String): Int? = when (state) {
 
 private fun meta(ctx: Context, n: Notif): String {
     val parts = mutableListOf(n.topic, ago(ctx, n.createdAt))
-    val by = n.stateBy ?: ctx.getString(R.string.unknown_device)
-    when (n.state) {
-        Notif.ACKNOWLEDGED -> parts += ctx.getString(R.string.acked_on, by)
-        Notif.SNOOZED -> n.snoozeUntil?.let { parts += ctx.getString(R.string.snoozed_until, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))) }
-        Notif.DISMISSED -> parts += ctx.getString(R.string.cleared_on, by)
-        Notif.RESOLVED -> parts += ctx.getString(R.string.state_resolved)
-    }
+    for (tag in n.tags.split(',')) if (tag.isNotEmpty()) parts += "#$tag"
     parts += n.markLines
     return parts.joinToString("  ·  ")
 }
@@ -1105,7 +1133,7 @@ private fun StackCard(
     val top = s.rows.maxOf { it.priority }
     CardSurface(pick, s.topic, onToggle) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(when { top >= 4 -> b.signal; top == 3 -> b.slate; else -> b.line }))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(b.priorityDot(top)))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(s.topic, color = b.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1301,16 +1329,12 @@ private fun Empty(tab: Tab) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SnoozeButton(app: App, id: String) {
-    val b = LocalBrand.current
     val s by app.snooze.collectAsState()
     var menu by remember { mutableStateOf(false) }
     Box {
-        Text(
-            stringResource(R.string.snooze_for, snoozeLabel(s.default)), color = b.ink, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(20.dp))
-                .combinedClickable(role = Role.Button, onLongClick = { menu = true }) { app.act(id, "snooze", Snooze.body(s.default)) }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        )
+        CardButton(stringResource(R.string.snooze_for, snoozeLabel(s.default)), hold = { menu = true }) {
+            app.act(id, "snooze", Snooze.body(s.default))
+        }
         DropdownMenu(menu, { menu = false }) {
             s.times.forEach { t ->
                 DropdownMenuItem(text = { Text(snoozeLabel(t)) }, onClick = { menu = false; app.act(id, "snooze", Snooze.body(t)) })
@@ -1334,7 +1358,7 @@ private fun MarkButton(app: App, n: Notif) {
         "seen" -> stringResource(R.string.marked_seen)
         else -> stringResource(R.string.mark)
     }
-    IconButton(onClick = { open = true }) { Icon(Icons.Filled.Check, label, tint = if (mine != null) b.ink else b.slate) }
+    CardButton(stringResource(R.string.mark)) { open = true }
     if (!open) return
     var note by remember(mine != null) { mutableStateOf(mine?.optString("note").orEmpty()) } // refill if ready names our mark late
     var link by remember(mine != null) { mutableStateOf(mine?.optString("link").orEmpty()) }
