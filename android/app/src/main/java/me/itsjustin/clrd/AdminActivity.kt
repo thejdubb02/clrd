@@ -138,6 +138,7 @@ class AdminActivity : Activity() {
                 domStorageEnabled = true
                 allowFileAccess = false
                 allowContentAccess = false
+                safeBrowsingEnabled = false // it asks Google about addresses, and only this server's pages load here
             }
             w.webViewClient = Pages()
             w.webChromeClient = WebChromeClient() // without one, the page's own "are you sure" boxes answer no
