@@ -56,14 +56,11 @@
     </plurals>
 
     <!-- Notification states, on the chip and in the line under each one. %1$s is a device name. -->
-    <string name="state_acknowledged">acknowledged</string>
-    <string name="state_snoozed">snoozed</string>
-    <string name="state_dismissed">dismissed</string>
-    <string name="state_resolved">resolved</string>
-    <string name="acked_on">acked on %1$s</string>
-    <string name="cleared_on">cleared on %1$s</string>
-    <string name="snoozed_until">until %1$s</string>
-    <string name="unknown_device">?</string>
+    <string name="state_acknowledged">Acknowledged</string>
+    <string name="state_snoozed">Snoozed</string>
+    <string name="state_dismissed">Cleared</string>
+    <string name="state_resolved">Resolved</string>
+    <string name="snoozed_until">Snoozed until %1$s</string>
 
     <!-- How long ago, kept short -->
     <string name="ago_now">now</string>
@@ -375,7 +372,11 @@
     <string name="link_waiting_title">Approve on your computer</string>
     <string name="link_waiting_text">Your browser on %1$s now shows this phone. Approve it there only if it shows %2$s.</string>
     <string name="link_cancel">Cancel</string>
-    <string name="mark">Mark seen or actioned</string>
+    <string name="mark">Mark</string>
+    <string name="pinned">Pinned</string>
+    <string name="card_on">%1$s on %2$s</string>
+    <string name="card_by">%1$s by %2$s</string>
+    <string name="card_answered">Answered %1$s</string>
     <string name="marked_seen">Marked seen</string>
     <string name="marked_actioned">Marked actioned</string>
     <string name="mark_note">Note (optional)</string>
@@ -462,4 +463,23 @@
     <string name="live_minutes">%1$d min</string>
     <string name="live_hours">%1$d hr</string>
     <string name="live_days">%1$d d</string>
+    <string name="inbox_search">Search</string>
+    <string name="clear_all">Clear all</string>
+    <string name="no_matches">No notifications match.</string>
+    <string name="tonight">Tonight at 20:00</string>
+    <string name="tomorrow">Tomorrow at 09:00</string>
+    <string name="custom_time">Custom time</string>
+    <string name="future_time">Choose a future time.</string>
+    <string name="silences">Silences</string>
+    <string name="silence_explain">Mute a topic on every device for a while, including urgent alerts. Cards still arrive.</string>
+    <string name="silence_topic">Silence %1$s</string>
+    <string name="silence_manage">Manage silences</string>
+    <string name="silence_start">Start silence</string>
+    <string name="silence_end">End now</string>
+    <string name="silence_none">No active silences.</string>
+    <string name="silence_unavailable">Silences unavailable.</string>
+    <string name="alert_devices">Alert only these devices</string>
+    <string name="alert_hint">Choose up to 20. Select none to alert everyone. Other devices still receive the card quietly.</string>
+    <string name="alert_unavailable">Device list unavailable. Sending without a selection alerts everyone.</string>
+    <string name="alert_reset">Selection unavailable. Reset to all devices</string>
 </resources>

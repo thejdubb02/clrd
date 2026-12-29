@@ -49,11 +49,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -67,6 +69,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.MoreVert
@@ -74,6 +77,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -225,7 +230,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) { handlePair(intent); handleOpen(intent) }
         setContent {
             val look by app.appearance.collectAsState()
-            ClrdTheme(look) {
+            val account by app.shown.collectAsState()
+            val colors by account.colors.collectAsState()
+            ClrdTheme(look, colors) {
                 Home(app, battery.value, resumes.value, opens.value, ::scan)
                 PairDialog(pair.value, { pair.value = it }, ::approvePair, ::claimLink)
             }
@@ -535,8 +542,11 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         }
     }
     val topicMenu: @Composable (String) -> Unit = { t -> if (subs?.filtered == true) TopicMenu(t, unsubscribe) }
+    var silence by remember { mutableStateOf<String?>(null) }
+    silence?.let { SilenceDialog(a, it) { silence = null } }
     val topicItems: @Composable (String) -> List<Pair<String, () -> Unit>> = { t ->
-        if (subs?.filtered == true) listOf(stringResource(R.string.unsubscribe_from, t) to { unsubscribe(t) }) else emptyList()
+        listOf(stringResource(R.string.silence_topic, t) to { silence = t }) +
+            if (subs?.filtered == true) listOf(stringResource(R.string.unsubscribe_from, t) to { unsubscribe(t) }) else emptyList()
     }
 
     Scaffold(
@@ -582,8 +592,24 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     val picked = topic?.takeIf { it in topics }
                     if (topics.size > 1) Pills(topics, counts, rows.size, picked) { topic = it }
                     if (tab == Tab.Cleared) ServerCleared(app, rows.size, rows.firstOrNull()?.id)
-                    val shown = rows.filter { picked == null || it.topic == picked }
-                    LaunchedEffect(loaded, picked) { // a card that left, here or on another device, is no longer selected
+                    var query by rememberSaveable(tab) { mutableStateOf("") }
+                    val q = query.trim()
+                    val shown = rows.filter { (picked == null || it.topic == picked) && it.matchesSearch(q) }
+                    if (picks.isEmpty() && (rows.isNotEmpty() || query.isNotEmpty())) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.weight(1f),
+                                label = { Text(stringResource(R.string.inbox_search)) },
+                                trailingIcon = if (query.isEmpty()) null else ({
+                                    IconButton(onClick = { query = "" }) {
+                                        Icon(Icons.Filled.Close, stringResource(R.string.settings_clear))
+                                    }
+                                }))
+                            if (tab == Tab.Inbox && shown.isNotEmpty()) TextButton(onClick = { clearAll(shown) }) {
+                                Text(stringResource(R.string.clear_all), color = b.clear)
+                            }
+                        }
+                    }
+                    LaunchedEffect(loaded, picked, q) { // a card that left, here or on another device, is no longer selected
                         if (loaded?.first == tab) picks = picks intersect shown.mapTo(HashSet()) { it.id }
                     }
                     val pick = { rows: List<Notif> ->
@@ -593,19 +619,21 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                     // Stack by topic also folds the list here, as on the web; not when one topic is picked (#231).
                     val entries = if (app.stack && picked == null) stacked(shown, unfolded) else shown.map(::One)
                     // Cards that leave or come while you look move as on the web (#598).
-                    val ms = remember(tab) { MotionState() }
+                    val ms = remember(tab, q) { MotionState() }
                     val toward = remember { HashMap<String, Pair<Int, Long>>() } // the way a card was swiped, +1 for inline end
                     var swept by remember { mutableIntStateOf(0) }
                     swept // read, so a card that is done leaving redraws the list
                     val still = remember(resumes) { stillMotion(ctx) }
                     val now = SystemClock.uptimeMillis()
-                    val list = remember(tab) { LazyListState() }
+                    val list = remember(tab, q) { LazyListState() }
                     val top by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 } }
                     val wiggled = ms.wiggle
                     if (loaded?.first == tab) ms.step(entries, now, app.moved::get) { id -> toward[id]?.takeIf { now - it.second <= FRESH_MS }?.first ?: 1 }
                     // at the top, a new card shows there; the list would otherwise hold the old first card in place
                     if (top && ms.wiggle != wiggled) list.requestScrollToItem(0)
-                    if (shown.isEmpty() && ms.ghosts.isEmpty()) Empty(tab) else LazyColumn(
+                    if (shown.isEmpty() && ms.ghosts.isEmpty() && q.isNotEmpty()) {
+                        Text(stringResource(R.string.no_matches), color = b.slate, modifier = Modifier.padding(16.dp))
+                    } else if (shown.isEmpty() && ms.ghosts.isEmpty()) Empty(tab) else LazyColumn(
                         Modifier.weight(1f),
                         state = list,
                         // Room under the last card for the Undo toast and the Send button on the inbox.
@@ -631,13 +659,14 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                             if (tab == Tab.Cleared) Card(n, topicItems(n.topic), listOf(CardAction(stringResource(R.string.restore), { app.act(n.id, "reopen") })), pick = pick(listOf(n)))
                             else {
                                 // The buttons the shared setting names, minus any this card cannot take (#161).
+                                val later = laterTimes(a) { app.act(n.id, "snooze", it) }
                                 val reveal = { names: List<String>, dir: Int ->
                                     val swiped = { // it slides away the way it went
                                         val t = SystemClock.uptimeMillis()
                                         toward.values.removeIf { t - it.second > FRESH_MS }
                                         toward[n.id] = dir to t
                                     }
-                                    val snoozeTimes = snooze.times.map { t -> snoozeLabel(t) to { swiped(); app.act(n.id, "snooze", Snooze.body(t)) } }
+                                    val snoozeTimes = snooze.times.map { t -> snoozeLabel(t) to { swiped(); app.act(n.id, "snooze", Snooze.body(t)) } } + later
                                     Swipes.shown(names, n.state == Notif.ACTIVE, tab == Tab.Inbox && !n.retainedRecovery).map { name ->
                                         when (name) {
                                             "clear" -> RevealAction(clearLabel, Icons.Filled.Check, b.clear, "reveal_clear") { swiped(); clear(n) }
@@ -654,7 +683,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                                     Card(n, topicItems(n.topic), listOfNotNull(
                                         if (n.state == Notif.ACTIVE) CardAction(ackLabel, { app.act(n.id, "ack") }) else null,
                                         if (tab == Tab.Inbox && !n.retainedRecovery) CardAction(snoozeFor, { app.act(n.id, "snooze", Snooze.body(snooze.default)) },
-                                            moved = snooze.times.map { t -> stringResource(R.string.snooze_for, snoozeLabel(t)) to { app.act(n.id, "snooze", Snooze.body(t)) } }) { SnoozeButton(app, n.id) } else null,
+                                            moved = snooze.times.map { t -> stringResource(R.string.snooze_for, snoozeLabel(t)) to { app.act(n.id, "snooze", Snooze.body(t)) } } + later) { SnoozeButton(app, n.id, later) } else null,
                                         CardAction(clearLabel, { clear(n) }, strong = true),
                                     ), copyAccount = a, pick = pick(listOf(n)))
                                 }
@@ -885,26 +914,30 @@ internal fun Card(
     n: Notif, menu: List<Pair<String, () -> Unit>> = emptyList(), actions: List<CardAction> = emptyList(),
     copyAccount: Account? = null, pick: Pick? = null, end: @Composable () -> Unit = {},
 ) {
-    val b = LocalBrand.current
+    val rules = LocalRules.current
+    val paint = remember(n, rules) { matchPaint(n, rules) }
+    val b = LocalBrand.current.forCard(paint)
     // Tap to read the whole message; tap again to fold it.
     var open by rememberSaveable(n.id) { mutableStateOf(false) }
     val picking = pick?.on != null
-    CardSurface(pick, n.title.ifEmpty { n.topic }, { open = !open }) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalBrand provides b) {
+      CardSurface(pick, n.title.ifEmpty { n.topic }, { open = !open }, paint) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
                 // Orange only when something needs you.
-                val dot = when { n.isFinal -> b.clear; n.priority >= 4 -> b.signal; n.priority == 3 -> b.slate; else -> b.line }
+                Box(Modifier.size(8.dp).clip(CircleShape).background(b.priorityDot(n.priority)))
+                Spacer(Modifier.width(8.dp))
                 val icon = rememberPicture(n.icon, Images.ICON_PX)
                 if (icon != null) Image(icon, null, Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(b.iconTile).padding(if (b.iconTile == Color.Transparent) 0.dp else 1.dp))
-                else Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-                Spacer(Modifier.width(10.dp))
+                if (icon != null) Spacer(Modifier.width(10.dp))
                 Text(
                     n.title.ifEmpty { n.topic }, color = b.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (n.state != Notif.ACTIVE) StateChip(n.state)
                 PickMark(pick)
             }
+            cardState(LocalContext.current, n)?.let { StateChip(n.state, it) }
+            if (n.pinned) StateChip("pinned", stringResource(R.string.pinned))
             if (n.message.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 val app = App.of(LocalContext.current)
@@ -950,14 +983,17 @@ internal fun Card(
             // What was typed, as plain text: never Markdown (#153).
             if (n.replyText.isNotEmpty() && open) Text(stringResource(R.string.answered_text, n.replyText), color = b.body, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, end = 8.dp))
             Spacer(Modifier.height(8.dp))
-            Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = 2, overflow = TextOverflow.Ellipsis) // 2: a full date is long
+            Text(meta(ctx, n), style = Mono, color = b.slate, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
             if (picking) Spacer(Modifier.height(10.dp)) else BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val measure = rememberTextMeasurer()
                 val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold) // the widest a label draws
                 val density = LocalDensity.current
                 val px = { d: androidx.compose.ui.unit.Dp -> with(density) { d.roundToPx() } }
-                val pad = 2 * px(12.dp) + 1; val least = px(ButtonDefaults.MinWidth) // each side rounds on its own, so 1 px spare
-                val keep = fitsFromEnd(constraints.maxWidth - px(96.dp), actions.map { maxOf(measure.measure(it.label, style).size.width + pad, least) }) // 96: More and Mark
+                val pad = 2 * px(7.dp) + px(4.dp) + 1
+                val least = px(48.dp)
+                val me by App.of(ctx).markId.collectAsState()
+                val markWidth = measure.measure(markLabel(n.markBy(me)), style).size.width + pad
+                val keep = fitsFromEnd(constraints.maxWidth - px(48.dp) - maxOf(markWidth, least), actions.map { maxOf(measure.measure(it.label, style).size.width + pad, least) }) // 96: More and Mark
                 val items = listOfNotNull(pick?.let { stringResource(R.string.select) to it.toggle }, stringResource(R.string.share) to { share(ctx, n) }, stringResource(R.string.copy) to { copy(ctx, n) }) +
                     actions.dropLast(keep).flatMap { it.moved } + menu
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -965,14 +1001,13 @@ internal fun Card(
                     MarkButton(App.of(ctx), n)
                     Spacer(Modifier.weight(1f))
                     actions.takeLast(keep).forEach { a ->
-                        a.button?.invoke() ?: TextButton(onClick = a.run) {
-                            Text(a.label, color = if (a.strong) b.clear else b.ink, fontWeight = if (a.strong) FontWeight.SemiBold else null, maxLines = 1)
-                        }
+                        a.button?.invoke() ?: CardButton(a.label, a.strong, tap = a.run)
                     }
                     end()
                 }
             }
         }
+      }
     }
 }
 
@@ -1036,16 +1071,48 @@ internal fun copy(ctx: Context, title: String, text: String) {
     if (Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show() // Android 13 shows its own
 }
 
+internal fun Brand.priorityDot(priority: Int) = when {
+    priority >= 5 -> signal
+    priority == 4 -> ink
+    else -> line
+}
+
+internal fun cardState(ctx: Context, n: Notif): String? {
+    if (n.state == Notif.ACTIVE) return if (n.priority >= 5) ctx.getString(R.string.send_p5) else null
+    val label = stateLabel(n.state)?.let { ctx.getString(it) } ?: return n.state
+    if (n.state == Notif.SNOOZED) return n.snoozeUntil?.let {
+        ctx.getString(R.string.snoozed_until, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)))
+    } ?: label
+    val text = if (n.state == Notif.ACKNOWLEDGED && n.reply.isNotEmpty()) {
+        val action = TrayButton.objs(n).firstOrNull { it.optString("reply") == n.reply }
+        ctx.getString(R.string.card_answered, action?.optString("label")?.ifBlank { n.reply } ?: n.reply)
+    } else label
+    val by = n.stateBy?.takeIf { it.isNotBlank() && !n.retainedRecovery } ?: return text
+    return ctx.getString(if (n.state == Notif.RESOLVED) R.string.card_by else R.string.card_on, text, by)
+}
+
 @Composable
-private fun StateChip(state: String) {
+private fun StateChip(state: String, label: String) {
     val b = LocalBrand.current
-    val (bg, fg) = chip(state)
-    Text(
-        stateLabel(state)?.let { stringResource(it) } ?: state, style = Mono, color = fg,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(bg)
-            .border(1.dp, if (bg == Color.Transparent) b.line else bg, RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-    )
+    val (bg, fg) = b.stateChip(state)
+    Text(label, style = Mono, color = if (bg == Color.Transparent) b.slate else fg,
+        modifier = Modifier.padding(top = 4.dp).background(bg)
+            .border(1.dp, if (bg == Color.Transparent) b.line else bg)
+            .padding(horizontal = 8.dp, vertical = 2.dp))
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun CardButton(label: String, strong: Boolean = false, hold: (() -> Unit)? = null, tap: () -> Unit) {
+    val b = LocalBrand.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(Modifier.padding(end = 4.dp).defaultMinSize(48.dp, 48.dp)
+        .combinedClickable(role = Role.Button, onLongClick = hold, onClick = tap), contentAlignment = Alignment.Center) {
+        Text(label, color = when { !strong -> b.ink; b.themed -> b.clear.inkOn(); else -> b.paper }, style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.clip(shape).background(if (strong) b.clear else Color.Transparent)
+                .border(1.dp, if (strong) b.clear else b.line, shape).padding(horizontal = 7.dp, vertical = 7.dp))
+    }
 }
 
 /** The chip text for a state the server sends; an unknown one shows as sent. */
@@ -1059,13 +1126,7 @@ private fun stateLabel(state: String): Int? = when (state) {
 
 private fun meta(ctx: Context, n: Notif): String {
     val parts = mutableListOf(n.topic, ago(ctx, n.createdAt))
-    val by = n.stateBy ?: ctx.getString(R.string.unknown_device)
-    when (n.state) {
-        Notif.ACKNOWLEDGED -> parts += ctx.getString(R.string.acked_on, by)
-        Notif.SNOOZED -> n.snoozeUntil?.let { parts += ctx.getString(R.string.snoozed_until, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))) }
-        Notif.DISMISSED -> parts += ctx.getString(R.string.cleared_on, by)
-        Notif.RESOLVED -> parts += ctx.getString(R.string.state_resolved)
-    }
+    for (tag in n.tags.split(',')) if (tag.isNotEmpty()) parts += "#$tag"
     parts += n.markLines
     return parts.joinToString("  ·  ")
 }
@@ -1080,6 +1141,9 @@ internal fun ago(ctx: Context, t: Long, now: Long = System.currentTimeMillis()):
         else -> DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
     }
 }
+
+internal fun Notif.matchesSearch(q: String) = q.isEmpty() || title.contains(q, true) ||
+    message.contains(q, true) || tags.split(',').any { it.contains(q, true) }
 
 /** How many rows each topic has, for the topic chips. */
 internal fun topicCounts(rows: List<Notif>): Map<String, Int> = rows.groupingBy { it.topic }.eachCount()
@@ -1105,7 +1169,7 @@ private fun StackCard(
     val top = s.rows.maxOf { it.priority }
     CardSurface(pick, s.topic, onToggle) {
         Row(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(when { top >= 4 -> b.signal; top == 3 -> b.slate; else -> b.line }))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(b.priorityDot(top)))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(s.topic, color = b.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1300,24 +1364,33 @@ private fun Empty(tab: Tab) {
 /** Tap snoozes for the default time; a long press offers the other saved times, like the web (#193). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SnoozeButton(app: App, id: String) {
-    val b = LocalBrand.current
+private fun SnoozeButton(app: App, id: String, later: List<Pair<String, () -> Unit>>) {
     val s by app.snooze.collectAsState()
     var menu by remember { mutableStateOf(false) }
     Box {
-        Text(
-            stringResource(R.string.snooze_for, snoozeLabel(s.default)), color = b.ink, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(20.dp))
-                .combinedClickable(role = Role.Button, onLongClick = { menu = true }) { app.act(id, "snooze", Snooze.body(s.default)) }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        )
+        CardButton(stringResource(R.string.snooze_for, snoozeLabel(s.default)), hold = { menu = true }) {
+            app.act(id, "snooze", Snooze.body(s.default))
+        }
         DropdownMenu(menu, { menu = false }) {
+            later.forEach { (label, run) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; run() })
+            }
             s.times.forEach { t ->
                 DropdownMenuItem(text = { Text(snoozeLabel(t)) }, onClick = { menu = false; app.act(id, "snooze", Snooze.body(t)) })
             }
         }
     }
 }
+
+/** What the Mark button says: this phone's own mark, or the plain verb. */
+@Composable
+private fun markLabel(mine: org.json.JSONObject?) = stringResource(
+    when (mine?.optString("mark")) {
+        "actioned" -> R.string.marked_actioned
+        "seen" -> R.string.marked_seen
+        else -> R.string.mark
+    }
+)
 
 /**
  * Seen or Actioned, with an optional note and link, as on the web (#451). By hand only: opening a card
@@ -1329,12 +1402,8 @@ private fun MarkButton(app: App, n: Notif) {
     val me by app.markId.collectAsState()
     val mine = n.markBy(me)
     var open by remember { mutableStateOf(false) }
-    val label = when (mine?.optString("mark")) {
-        "actioned" -> stringResource(R.string.marked_actioned)
-        "seen" -> stringResource(R.string.marked_seen)
-        else -> stringResource(R.string.mark)
-    }
-    IconButton(onClick = { open = true }) { Icon(Icons.Filled.Check, label, tint = if (mine != null) b.ink else b.slate) }
+    val label = markLabel(mine)
+    CardButton(label) { open = true }
     if (!open) return
     var note by remember(mine != null) { mutableStateOf(mine?.optString("note").orEmpty()) } // refill if ready names our mark late
     var link by remember(mine != null) { mutableStateOf(mine?.optString("link").orEmpty()) }
@@ -1895,15 +1964,18 @@ class Sender(private val run: (Runnable) -> Unit) {
 }
 
 /** The body of POST /api/v1/notifications from the Send box (#150), or null without a topic or without both title and message. */
-internal fun sendBody(topic: String, title: String, message: String, priority: Int): org.json.JSONObject? {
+internal fun sendBody(topic: String, title: String, message: String, priority: Int, devices: Set<String> = emptySet()): org.json.JSONObject? {
     if (topic.isBlank() || (message.isBlank() && title.isBlank())) return null // the server needs only a topic; a blank one says nothing
     return org.json.JSONObject().put("topic", topic.trim()).put("message", message.trim()).put("priority", priority)
-        .apply { if (title.isNotBlank()) put("title", title.trim()) }
+        .apply {
+            if (title.isNotBlank()) put("title", title.trim())
+            if (devices.isNotEmpty()) put("devices", org.json.JSONArray(devices))
+        }
 }
 
 /**
  * Send a notification from this phone with its own token (#150), like the web inbox's Send box:
- * topic, title, message, priority. An error keeps the box open with the server's reason.
+ * topic, title, message, priority and optional alert devices. An error keeps the box open with the server's reason.
  */
 @Composable
 private fun SendBox(app: App, topic0: String, close: () -> Unit) {
@@ -1915,35 +1987,70 @@ private fun SendBox(app: App, topic0: String, close: () -> Unit) {
     var priority by rememberSaveable { mutableStateOf(3) }
     val s = app.sender
     val busy = s.busy || s.done
-    val body = sendBody(topic, title, message, priority)
-    AlertDialog(
+    val saved by app.saved.collectAsState()
+    var targets by rememberSaveable(saved) { mutableStateOf(setOf<String>()) }
+    var devices by remember(saved) { mutableStateOf<List<org.json.JSONObject>?>(null) }
+    var failed by remember(saved) { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+        val api = app.api()
+        app.io.execute {
+            runCatching { objects(org.json.JSONObject(api.get("/api/v1/devices?all=1")), "devices") }
+                .onSuccess { devices = it.filter { d -> d.optString("id").isNotBlank() } }
+                .onFailure { failed = true }
+        }
+    }
+    // A restored selection must never silently become an alert to everyone.
+    val missing = targets.any { id -> devices?.none { it.optString("id") == id } != false }
+    val body = if (missing) null else sendBody(topic, title, message, priority, targets)
+    // Keep the title and actions in place while the device list loads and the form scrolls.
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = { if (!busy) close() },
-        title = { Text(stringResource(R.string.send_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.send_hint), color = b.slate, fontSize = 13.sp)
-                OutlinedTextField(topic, { topic = it }, label = { Text(stringResource(R.string.send_topic)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.send_title_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(message, { message = it }, label = { Text(stringResource(R.string.send_message)) }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                Text(stringResource(R.string.send_priority), color = b.slate, fontSize = 13.sp)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(R.string.send_p1, R.string.send_p2, R.string.send_p3, R.string.send_p4, R.string.send_p5).forEachIndexed { i, label ->
-                        FilterChip(selected = priority == i + 1, onClick = { priority = i + 1 }, label = { Text(stringResource(label)) })
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(Modifier.padding(16.dp).sizeIn(maxWidth = 520.dp, maxHeight = 740.dp).fillMaxSize(),
+            shape = RoundedCornerShape(12.dp), color = b.surface) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.send_title), style = MaterialTheme.typography.titleLarge)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.send_hint), color = b.slate, fontSize = 13.sp)
+                    OutlinedTextField(topic, { topic = it }, label = { Text(stringResource(R.string.send_topic)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.send_title_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(message, { message = it }, label = { Text(stringResource(R.string.send_message)) }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.send_priority), color = b.slate, fontSize = 13.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(R.string.send_p1, R.string.send_p2, R.string.send_p3, R.string.send_p4, R.string.send_p5).forEachIndexed { i, label ->
+                            FilterChip(selected = priority == i + 1, onClick = { priority = i + 1 }, label = { Text(stringResource(label)) })
+                        }
                     }
+                    Text(stringResource(R.string.alert_devices), color = b.ink)
+                    Text(stringResource(if (failed) R.string.alert_unavailable else R.string.alert_hint), color = b.slate, fontSize = 13.sp)
+                    for (d in devices.orEmpty()) {
+                        val id = d.getString("id")
+                        val selected = id in targets
+                        Row(Modifier.fillMaxWidth().toggleable(selected, enabled = !busy && (selected || targets.size < 20), role = Role.Checkbox) {
+                            targets = if (it) targets + id else targets - id
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = selected, onCheckedChange = null)
+                            Text(d.optString("name").ifBlank { id } + " (" + d.optString("kind") + ")", Modifier.padding(12.dp))
+                        }
+                    }
+                    if (missing) TextButton(onClick = { targets = emptySet() }) {
+                        Text(stringResource(R.string.alert_reset))
+                    }
+                    s.err?.let { Text(it, color = b.signal, fontSize = 13.sp) }
                 }
-                s.err?.let { Text(it, color = b.signal, fontSize = 13.sp) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.link_cancel)) }
+                    TextButton(enabled = body != null && !busy, onClick = { // one tap, one notification, across a rotation too
+                        val api = app.api()
+                        s.send({ api.post("/api/v1/notifications", body.toString()) }) {
+                            ctx.getString(R.string.send_failed, (it as? HttpError)?.message?.substringAfter(": ")?.ifBlank { it.message } ?: it.message)
+                        }
+                    }) { Text(stringResource(R.string.send)) }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = body != null && !busy, onClick = { // one tap, one notification, across a rotation too
-                val api = app.api()
-                s.send({ api.post("/api/v1/notifications", body.toString()) }) {
-                    ctx.getString(R.string.send_failed, (it as? HttpError)?.message?.substringAfter(": ")?.ifBlank { it.message } ?: it.message)
-                }
-            }) { Text(stringResource(R.string.send)) }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.link_cancel)) } },
-    )
+        }
+    }
 }
 
 /** The topics typed in the Add agent form, split on commas and spaces. */
@@ -2305,6 +2412,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val open = mapOf(
         "full-screen-alerts" to (app.configured && alertTopics.isNotEmpty()),
         "subscriptions" to (app.configured && subs != null && !subsGone),
+        "silences" to (app.configured && canRead),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
         "status-icons" to (app.configured && iconTopics.isNotEmpty()),
         "swipe" to app.configured, "formatting" to app.configured, "snooze" to (app.configured && canRead), "devices" to (app.configured && (canRead || rejected)), // rejected: a publish-only phone may still unlink itself (#643)
@@ -2454,6 +2562,13 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                         })
                     }
                 }
+            }
+            "silences" -> androidx.compose.runtime.key(saved) {
+                Title(R.string.silences)
+                Explain(R.string.silence_explain)
+                var show by remember { mutableStateOf(false) }
+                TextButton(onClick = { show = true }) { Text(stringResource(R.string.silence_manage)) }
+                if (show) SilenceDialog(a, "") { show = false }
             }
             "muted-topics" -> {
                 Title(R.string.topics)

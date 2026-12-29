@@ -32,6 +32,21 @@ class CardRowTest {
 
     private val n = Notif("a", "t", "Build failed", "m", 3, "", null, "[]", Notif.ACTIVE, null, null, 1, 1, 1)
 
+    @Test fun badgesAndTagsFollowWebPriorityAndState() {
+        rule.setContent { Card(n.copy(priority = 5, pinned = true, tags = "ci,build")) }
+        for (label in listOf("Pinned", "Urgent", "#ci", "#build", "Mark")) rule.onNodeWithText(label, substring = true).assertExists()
+        assertEquals(LightBrand.ink, LightBrand.priorityDot(4))
+        assertEquals(LightBrand.line, LightBrand.priorityDot(3))
+        assertEquals(DarkBrand.signal, DarkBrand.priorityDot(5))
+    }
+
+    @Test fun answeredReplacesUrgentAndUsesActionLabel() {
+        rule.setContent { Card(n.copy(priority = 5, state = Notif.ACKNOWLEDGED, stateBy = "phone",
+            reply = "yes", actions = """[{"label":"OK","reply":"yes"}]""")) }
+        rule.onNodeWithText("Answered OK on phone").assertExists()
+        rule.onAllNodesWithText("Urgent").assertCountEquals(0)
+    }
+
     private fun card(width: Dp, fontScale: Float) = rule.setContent {
         CompositionLocalProvider(LocalDensity provides Density(2.625f, fontScale)) { // 420 dpi
             Box(Modifier.requiredWidth(width)) { // required: the test screen is narrower than some rows here
