@@ -67,8 +67,9 @@ available from [clrd's own F-Droid repo](android/README.md#install-from-the-clrd
   an urgent alert when a backup or cron job stops reporting in.
 - **See who sends.** The Senders page lists every service that sends, and lets
   you pause, mute, cap or reroute one.
-- **No token typing.** Link a phone or sign in a browser by scanning a QR code
-  and matching a 4-digit number.
+- **No token typing.** Link a phone by scanning a QR code and matching a
+  4-digit number, or sign in a browser by scanning its code and approving it
+  on your phone.
 - **Approve agent commands from your phone.** The
   [Claude Code plugin](docs/integrations/claude-code.md) and Codex setup can
   ask you before running a command.
