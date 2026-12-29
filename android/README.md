@@ -12,6 +12,8 @@ Long press Snooze or use the selection menu to choose Tonight (20:00 while still
 
 Android caches color rules and theme settings per account. It applies section 2.1 rules before sender colors and section 10 device theme overrides before the owner theme. Editors remain web only.
 
+Android Send accepts up to 20 linked device IDs. Selecting none omits devices and alerts all eligible devices. Device targeting only changes alerts, never access.
+
 ## Build
 
 Needs JDK 17 and an Android SDK with platform 35 and build-tools 35.

@@ -76,6 +76,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -1954,15 +1956,18 @@ class Sender(private val run: (Runnable) -> Unit) {
 }
 
 /** The body of POST /api/v1/notifications from the Send box (#150), or null without a topic or without both title and message. */
-internal fun sendBody(topic: String, title: String, message: String, priority: Int): org.json.JSONObject? {
+internal fun sendBody(topic: String, title: String, message: String, priority: Int, devices: Set<String> = emptySet()): org.json.JSONObject? {
     if (topic.isBlank() || (message.isBlank() && title.isBlank())) return null // the server needs only a topic; a blank one says nothing
     return org.json.JSONObject().put("topic", topic.trim()).put("message", message.trim()).put("priority", priority)
-        .apply { if (title.isNotBlank()) put("title", title.trim()) }
+        .apply {
+            if (title.isNotBlank()) put("title", title.trim())
+            if (devices.isNotEmpty()) put("devices", org.json.JSONArray(devices))
+        }
 }
 
 /**
  * Send a notification from this phone with its own token (#150), like the web inbox's Send box:
- * topic, title, message, priority. An error keeps the box open with the server's reason.
+ * topic, title, message, priority and optional alert devices. An error keeps the box open with the server's reason.
  */
 @Composable
 private fun SendBox(app: App, topic0: String, close: () -> Unit) {
@@ -1974,35 +1979,67 @@ private fun SendBox(app: App, topic0: String, close: () -> Unit) {
     var priority by rememberSaveable { mutableStateOf(3) }
     val s = app.sender
     val busy = s.busy || s.done
-    val body = sendBody(topic, title, message, priority)
-    AlertDialog(
-        onDismissRequest = { if (!busy) close() },
-        title = { Text(stringResource(R.string.send_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.send_hint), color = b.slate, fontSize = 13.sp)
-                OutlinedTextField(topic, { topic = it }, label = { Text(stringResource(R.string.send_topic)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.send_title_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(message, { message = it }, label = { Text(stringResource(R.string.send_message)) }, minLines = 3, modifier = Modifier.fillMaxWidth())
-                Text(stringResource(R.string.send_priority), color = b.slate, fontSize = 13.sp)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(R.string.send_p1, R.string.send_p2, R.string.send_p3, R.string.send_p4, R.string.send_p5).forEachIndexed { i, label ->
-                        FilterChip(selected = priority == i + 1, onClick = { priority = i + 1 }, label = { Text(stringResource(label)) })
+    val saved by app.saved.collectAsState()
+    var targets by rememberSaveable(saved) { mutableStateOf(setOf<String>()) }
+    var devices by remember(saved) { mutableStateOf<List<org.json.JSONObject>?>(null) }
+    var failed by remember(saved) { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+        val api = app.api()
+        app.io.execute {
+            runCatching { objects(org.json.JSONObject(api.get("/api/v1/devices?all=1")), "devices") }
+                .onSuccess { devices = it.filter { d -> d.optString("id").isNotBlank() } }
+                .onFailure { failed = true }
+        }
+    }
+    // A restored selection must never silently become an alert to everyone.
+    val missing = targets.any { id -> devices?.none { it.optString("id") == id } != false }
+    val body = if (missing) null else sendBody(topic, title, message, priority, targets)
+    // Bound the scrolling form independently of the title and buttons. The standard
+    // alert layout repeatedly measures the nested scroll areas as the list loads.
+    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!busy) close() }) {
+        Surface(shape = RoundedCornerShape(12.dp), color = b.surface) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.send_title), style = MaterialTheme.typography.titleLarge)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.send_hint), color = b.slate, fontSize = 13.sp)
+                    OutlinedTextField(topic, { topic = it }, label = { Text(stringResource(R.string.send_topic)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(title, { title = it }, label = { Text(stringResource(R.string.send_title_field)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(message, { message = it }, label = { Text(stringResource(R.string.send_message)) }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.send_priority), color = b.slate, fontSize = 13.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(R.string.send_p1, R.string.send_p2, R.string.send_p3, R.string.send_p4, R.string.send_p5).forEachIndexed { i, label ->
+                            FilterChip(selected = priority == i + 1, onClick = { priority = i + 1 }, label = { Text(stringResource(label)) })
+                        }
                     }
+                    Text(stringResource(R.string.alert_devices), color = b.ink)
+                    Text(stringResource(if (failed) R.string.alert_unavailable else R.string.alert_hint), color = b.slate, fontSize = 13.sp)
+                    for (d in devices.orEmpty()) {
+                        val id = d.getString("id")
+                        val selected = id in targets
+                        Row(Modifier.fillMaxWidth().toggleable(selected, enabled = !busy && (selected || targets.size < 20), role = Role.Checkbox) {
+                            targets = if (it) targets + id else targets - id
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = selected, onCheckedChange = null)
+                            Text(d.optString("name").ifBlank { id } + " (" + d.optString("kind") + ")", Modifier.padding(12.dp))
+                        }
+                    }
+                    if (missing) TextButton(onClick = { targets = emptySet() }) {
+                        Text(stringResource(R.string.alert_reset))
+                    }
+                    s.err?.let { Text(it, color = b.signal, fontSize = 13.sp) }
                 }
-                s.err?.let { Text(it, color = b.signal, fontSize = 13.sp) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.link_cancel)) }
+                    TextButton(enabled = body != null && !busy, onClick = { // one tap, one notification, across a rotation too
+                        val api = app.api()
+                        s.send({ api.post("/api/v1/notifications", body.toString()) }) {
+                            ctx.getString(R.string.send_failed, (it as? HttpError)?.message?.substringAfter(": ")?.ifBlank { it.message } ?: it.message)
+                        }
+                    }) { Text(stringResource(R.string.send)) }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = body != null && !busy, onClick = { // one tap, one notification, across a rotation too
-                val api = app.api()
-                s.send({ api.post("/api/v1/notifications", body.toString()) }) {
-                    ctx.getString(R.string.send_failed, (it as? HttpError)?.message?.substringAfter(": ")?.ifBlank { it.message } ?: it.message)
-                }
-            }) { Text(stringResource(R.string.send)) }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = close) { Text(stringResource(R.string.link_cancel)) } },
-    )
+        }
+    }
 }
 
 /** The topics typed in the Add agent form, split on commas and spaces. */
