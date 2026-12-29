@@ -395,6 +395,11 @@
     <string name="snooze_saved">Saved.</string>
     <string name="snooze_not_saved">Not saved: %1$s</string>
     <!-- Senders (#119): shown only to an admin token for every topic. -->
+    <string name="admin_web">Admin screens</string>
+    <string name="admin_web_explain">Opens the server\'s own web pages in this app: watches, webhooks, templates, colors, stats and more. What they show depends on what this phone\'s token may do. Leaving them signs them out.</string>
+    <string name="admin_web_open">Open admin screens</string>
+    <string name="admin_web_failed">Could not open the admin screens. %1$s</string>
+    <string name="admin_web_ended">The server ended this sign-in. Open the admin screens again.</string>
     <string name="senders_title">Senders</string>
     <string name="senders_explain">Every token, app and person that has sent a notification here. Tap one for more.</string>
     <string name="senders_none">No senders yet. Send a notification and its sender shows up here.</string>

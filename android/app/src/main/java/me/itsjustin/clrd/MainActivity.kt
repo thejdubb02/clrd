@@ -2271,6 +2271,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     var drop by remember { mutableStateOf(app.dropCleared) }
     var fast by remember { mutableStateOf(app.fastSwipe) }
     var sendOn by remember { mutableStateOf(app.sendButton) }
+    var adminOn by remember { mutableStateOf(app.adminWeb) }
     var shade by remember { mutableStateOf(app.shadeClears) }
     var query by rememberSaveable { mutableStateOf("") }
     val topics by app.db.dao().topics().collectAsState(emptyList())
@@ -2544,6 +2545,10 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
             "snooze" -> SnoozeSettings(app)
             "devices" -> DeviceSettings(app, resumes)
             "senders" -> SenderSettings(app, resumes, senders)
+            "admin-web" -> {
+                Toggle(R.string.admin_web, R.string.admin_web_explain, adminOn) { on -> adminOn = on; app.adminWeb = on }
+                if (adminOn && app.configured) TextButton(onClick = { ctx.startActivity(Intent(ctx, AdminActivity::class.java)) }) { Text(stringResource(R.string.admin_web_open), color = b.ink) }
+            }
             "about" -> AboutBlock(app, a) { Title(R.string.about_title) }
         }
     }

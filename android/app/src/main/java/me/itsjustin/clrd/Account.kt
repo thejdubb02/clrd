@@ -36,14 +36,15 @@ class Account(private val ctx: Context, val id: Int) {
         return if (alias != null && u != null && origin(u) == at) alias to (u.host to u.port) else null
     }
     private val certKeys by lazy {
-        ClientCertKeys(::certOffer) { a ->
-            runCatching { // a removed key or revoked access means no certificate, not a crash
-                val k = android.security.KeyChain.getPrivateKey(ctx, a)
-                val c = android.security.KeyChain.getCertificateChain(ctx, a)
-                if (k != null && c != null) k to c else null
-            }.getOrNull()
-        }
+        ClientCertKeys(::certOffer, keys = ::certKey)
     }
+
+    /** The key and chain behind [alias]. Not on the main thread. */
+    internal fun certKey(alias: String) = runCatching { // a removed key or revoked access means no certificate, not a crash
+        val k = android.security.KeyChain.getPrivateKey(ctx, alias)
+        val c = android.security.KeyChain.getCertificateChain(ctx, alias)
+        if (k != null && c != null) k to c else null
+    }.getOrNull()
 
     /**
      * This server's own client (#78): its own client certificate (#152) and its own connection pool, so no
@@ -474,6 +475,7 @@ class Account(private val ctx: Context, val id: Int) {
             // and bumping configGen fence the old client (RoomStore.ifMine) and keeps the service from starting
             // one; a crash before the final save leaves the app unconfigured, never mixed.
             synchronized(configLock) { configGen++; prefs.edit().putInt(CONFIG_GEN, configGen).remove("local_url").apply(); token = "" }
+            AdminActivity.end(app)
             drafts.clear() // the old server's typed answers, keyed by its ids (#860)
             val old = sync
             sync = null
