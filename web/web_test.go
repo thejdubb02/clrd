@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"html"
 	"html/template"
@@ -19,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,6 +118,20 @@ func TestPages(t *testing.T) {
 	}
 	if code, _ := get(t, h, "/docs/nope"); code != 404 {
 		t.Errorf("/docs/nope: %d, want 404", code)
+	}
+}
+
+// html/template escapes "<?xml", which made the whole sitemap unreadable.
+func TestSitemapIsXML(t *testing.T) {
+	code, body := get(t, Handler(NewFake(), "https://clrd.example.com"), "/sitemap.xml")
+	var m struct {
+		Locs []string `xml:"url>loc"`
+	}
+	if err := xml.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatalf("status %d: %v in %.80q", code, err, body)
+	}
+	if !strings.HasPrefix(body, "<?xml ") || !slices.Contains(m.Locs, "https://clrd.example.com/docs/spec") {
+		t.Errorf("sitemap: %.200q", body)
 	}
 }
 

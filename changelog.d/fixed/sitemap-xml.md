@@ -1,0 +1,1 @@
+- `/sitemap.xml` is valid XML again, so search engines can read it. Its first line was sent with an escaped `<`.

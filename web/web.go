@@ -1623,6 +1623,8 @@ func Handler(api API, baseURL string) http.Handler {
 	})
 	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
+		// Written here: html/template escapes the "<" of an XML declaration.
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?>`+"\n")
 		tpl.ExecuteTemplate(w, "sitemap.xml", struct {
 			Base string
 			Docs []doc
