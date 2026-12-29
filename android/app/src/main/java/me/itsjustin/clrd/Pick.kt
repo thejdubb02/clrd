@@ -25,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -87,11 +88,14 @@ internal fun PickBar(
     val ctx = LocalContext.current
     val snooze by app.snooze.collectAsState()
     var busy by remember { mutableStateOf(false) }
-    val here = remember { AtomicBoolean(true) } // false once this selection ended, so a late answer leaves the next one alone
+    // A late answer leaves a selection alone once it ended or changed.
+    val here = remember { AtomicBoolean(true) }
+    val ids = rows.mapTo(HashSet()) { it.id }
+    val now by rememberUpdatedState(ids)
     DisposableEffect(Unit) { onDispose { here.set(false) } }
     val end = { label: Int, reached: Int ->
         if (reached < rows.size) say(ctx.getString(R.string.selected_some, ctx.getString(label), reached, rows.size))
-        if (here.get()) done()
+        if (here.get() && now == ids) done()
     }
     val act = { label: Int, some: List<Notif>, action: String, body: String ->
         if (some.isNotEmpty()) app.act(some.map { it.id }, action, App.VIA_APP_BULK, body)

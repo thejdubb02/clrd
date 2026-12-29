@@ -142,7 +142,7 @@
   // Select several: a tap picks a card, or a whole stack, and the bar acts on
   // every picked one. Kept by id, because a refresh swaps the nodes.
   const pickBar = $('[data-pick-bar]'), pickToggle = $('[data-pick-toggle]'), picks = new Set();
-  let picking = false, pickRun = 0, pickBusy = false; // pickRun: a late reply must not end a newer selection
+  let picking = false, pickRun = 0, pickBusy = false; // pickRun: a late reply must not end a newer or changed selection
   const picked = () => cards().filter(c => picks.has(c.dataset.id));
   const stackCards = s => cards().filter(c => !isPinned(c) && c.dataset.topic === s.dataset.stack);
   function drawPicks() {
@@ -184,6 +184,7 @@
   const flip = cs => {
     const off = cs.every(c => picks.has(c.dataset.id));
     cs.forEach(c => off ? picks.delete(c.dataset.id) : picks.add(c.dataset.id));
+    pickRun++;
     drawPicks();
   };
   // Capture: a tap anywhere on a card picks it, its links and buttons included.

@@ -81,8 +81,14 @@ export async function checkMultiSelect(page, { base, api, get, until, laptop, ph
   // Ack, then snooze two from the menu, whatever times are set; the third stays.
   await select();
   await card(three).click();
+  await page.route('**/ack', async r => { // a card picked while the ack is on its way stays picked
+    await card(one).click();
+    await r.continue();
+  }, { times: 1 });
   await bar.locator('[data-act=ack]').click();
   await until(page, id => document.querySelector(`article.card[data-id="${id}"]`)?.dataset.state === 'acknowledged', three);
+  await count(2);
+  await page.keyboard.press('Escape');
   await select();
   await card(one).click();
   await card(two).click();

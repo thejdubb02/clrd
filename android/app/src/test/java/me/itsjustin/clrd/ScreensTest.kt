@@ -24,7 +24,6 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -214,14 +213,14 @@ class ScreensTest {
         pickTwo()
         rule.onNodeWithText("Copy").performClick()
         val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
-        assertEquals(
+        org.junit.Assert.assertEquals(
             "Nightly backup failed\n\nrestic exited 1 after 4m 12s: repository is locked by another process.\n\n---\n\n" +
                 "Disk 91% on web-1\n\n/var is filling at 2 GB an hour.", clip,
         )
         rule.onNodeWithText("2 selected").assertExists() // copy keeps the selection
         rule.onNodeWithText("Clear").performClick()
         rule.waitUntil(5_000) { state("demo-1") == Notif.DISMISSED && state("demo-3") == Notif.DISMISSED }
-        assertEquals(Notif.ACTIVE, state("demo-2"))
+        org.junit.Assert.assertEquals(Notif.ACTIVE, state("demo-2"))
         rule.onNodeWithText("2 selected").assertDoesNotExist()
         rule.onNodeWithText("Undo").performClick()
         rule.waitUntil(5_000) { state("demo-1") == Notif.ACTIVE && state("demo-3") == Notif.ACTIVE }
@@ -239,10 +238,20 @@ class ScreensTest {
         rule.onNodeWithText("Snooze").performClick()
         rule.onAllNodes(hasText("hour", substring = true) and hasClickAction() and hasAnyAncestor(isPopup())).onFirst().performClick()
         rule.waitUntil(5_000) { state("demo-1") == Notif.SNOOZED }
-        assertEquals(Notif.ACKNOWLEDGED, state("demo-2"))
+        org.junit.Assert.assertEquals(Notif.ACKNOWLEDGED, state("demo-2"))
     }
 
-    @Test fun aLateMarkLeavesTheNextSelectionAlone() {
+    @Test fun aLateMarkLeavesTheNextSelectionAlone() = lateMark("1 selected") {
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Disk 91% on web-1").performTouchInput { longClick() }
+    }
+
+    @Test fun aLateMarkLeavesAChangedSelectionAlone() = lateMark("2 selected") {
+        rule.onNodeWithContentDescription("Disk 91% on web-1").performClick()
+    }
+
+    /** Marks one card, runs [meanwhile] before the server answers, and expects the selection to still read [left]. */
+    private fun lateMark(left: String, meanwhile: () -> Unit) {
         val answer = java.util.concurrent.CountDownLatch(1)
         val rest = server.dispatcher
         server.dispatcher = object : Dispatcher() {
@@ -259,13 +268,12 @@ class ScreensTest {
         rule.onNodeWithText("Nightly backup failed").performTouchInput { longClick() }
         rule.onNodeWithText("Mark").performScrollTo().performClick()
         rule.onNodeWithText("Seen").performClick()
-        rule.onNodeWithText("Done").performClick()
-        rule.onNodeWithText("Disk 91% on web-1").performTouchInput { longClick() }
+        meanwhile()
         answer.countDown()
         rule.waitUntil(5_000) { bg { app.db.query("SELECT message FROM notif WHERE id = 'demo-1'", arrayOf()).use { it.moveToFirst(); it.getString(0) } } == "marked" }
         app.io.submit {}.get() // the mark's own job is over, so its answer is on the main thread
         rule.waitForIdle()
-        rule.onNodeWithText("1 selected").assertExists()
+        rule.onNodeWithText(left).assertExists()
     }
 
     @Test fun selectLight() {
