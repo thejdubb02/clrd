@@ -31,9 +31,8 @@ private fun chooseTime(ctx: Context, send: (ZonedDateTime) -> Unit) {
 }
 
 @Composable
-internal fun laterTimes(send: (String) -> Unit): List<Pair<String, () -> Unit>> {
+internal fun laterTimes(account: Account, send: (String) -> Unit): List<Pair<String, () -> Unit>> {
     val ctx = LocalContext.current
-    val account = App.of(ctx).shown.value
     val generation = account.configGen
     val deliver = { at: ZonedDateTime? ->
         val body = at?.let { untilBody(it, System.currentTimeMillis()) }
