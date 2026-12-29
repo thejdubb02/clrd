@@ -134,7 +134,7 @@ internal fun PickBar(
                     Act(R.string.clear, b.clear) { clear(rows); done() }
                     if (tab == Tab.Inbox) Menu(R.string.tray_snooze, snooze.times.map { t ->
                         snoozeLabel(t) to { act(R.string.tray_snooze, rows.filter { !it.retainedRecovery }, "snooze", Snooze.body(t)) }
-                    } + laterTimes { body ->
+                    } + laterTimes(a) { body ->
                         act(R.string.tray_snooze, rows.filter { !it.retainedRecovery }, "snooze", body)
                     })
                 }
