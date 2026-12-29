@@ -105,8 +105,10 @@
       <p>Snooze a notification from its menu in the <a href="{{base}}/app">inbox</a> to hide it until later. It comes back and notifies again at that time.</p>
       {{else if eq .View "gone"}}<h2 class="text-foreground text-base font-semibold">This notification is gone</h2>
       <p>Cleared ones are removed after the keep-cleared time, or it is in a topic you cannot see. <a href="{{base}}/app">Open the inbox</a></p>
-      {{else}}<h2 class="text-foreground text-base font-semibold">Nothing cleared yet</h2>
-      <p>Cleared and resolved notifications stay here for a while, so you can restore one you cleared by mistake.</p>{{end}}
+      {{else}}<div class="grid gap-3" data-kept><h2 class="text-foreground text-base font-semibold">Nothing cleared yet</h2>
+      <p>Cleared and resolved notifications stay here for a while, so you can restore one you cleared by mistake.</p></div>
+      <div class="grid gap-3" data-dropped hidden><h2 class="text-foreground text-base font-semibold">Cleared items are removed here</h2>
+      <p>This browser does not show them. The server keeps its copy. <a href="{{base}}/app/settings#drop-cleared">Change this in Settings</a></p></div>{{end}}
     </div>
     {{end}}
   </main>
@@ -414,7 +416,7 @@ data-act and data-for as a card's, so inbox.js reads both the same way. */}}
     <section id="stack" data-setting data-keywords="group, fold, bundle, collapse" class="js-only grid gap-3">
       <h3 id="inbox-h" class="text-base font-semibold">Stack by topic</h3>
       <p class="text-body text-sm/relaxed">Shows two or more notifications from one topic as one card. This browser only.</p>
-      <label class="label"><input type="checkbox" role="switch" class="input" data-stack-setting> Stack by topic</label>
+      <label class="label"><input type="checkbox" role="switch" class="input" data-flag="clrd.stack"> Stack by topic</label>
     </section>
     <section id="keyboard-shortcuts" data-setting data-keywords="keys, keyboard, commands, accessibility" class="js-only grid gap-3">
       <h3 class="text-base font-semibold">Keyboard shortcuts</h3>
@@ -425,12 +427,18 @@ data-act and data-for as a card's, so inbox.js reads both the same way. */}}
     <section id="swipe" data-setting data-keywords="swipe, gesture, slide, buttons" class="js-only grid gap-3">
       <h3 id="swp-h" class="text-base font-semibold">Swipe buttons</h3>
       <p class="text-body text-sm/relaxed">The buttons a part way swipe shows on a card, on every device.</p>
-      <details class="more"><summary>Learn more</summary><p>Nothing changes until you tap a button; swipe back to hide them. The first button sits nearest the edge. Resolve shows only in the app.</p></details>
+      <details class="more"><summary>Learn more</summary><p>Nothing changes until you tap a button, unless Full swipe acts is on; swipe back to hide them. The first button sits nearest the edge. Resolve shows only in the app.</p></details>
       <form class="grid max-w-md gap-3" data-swipe-settings>
         <fieldset><legend class="label mb-1.5">Swipe left</legend><div class="flex gap-2" data-side="start"></div></fieldset>
         <fieldset><legend class="label mb-1.5">Swipe right</legend><div class="flex gap-2" data-side="end"></div></fieldset>
         <p class="meta" role="status" data-swipe-status></p>
       </form>
+    </section>
+    <section id="full-swipe" data-setting data-keywords="swipe, fast, gesture, one move" class="js-only grid gap-3">
+      <h3 class="text-base font-semibold">Full swipe acts</h3>
+      <p id="full-swipe-hint" class="text-body text-sm/relaxed">A swipe all the way across a card runs the first button on that side, the one nearest the edge. This browser only.</p>
+      <details class="more"><summary>Learn more</summary><p>Off, a swipe only shows the buttons, and nothing happens until you tap one. A clear can still be undone. Works on a touch screen.</p></details>
+      <label class="label"><input type="checkbox" role="switch" class="input" aria-describedby="full-swipe-hint" data-flag="clrd.fullswipe"> Full swipe acts</label>
     </section>
     <section id="snooze" data-setting data-keywords="later, remind, postpone, default time" class="js-only grid gap-3">
       <h3 id="snz-h" class="text-base font-semibold">Snooze times</h3>
@@ -457,6 +465,11 @@ data-act and data-for as a card's, so inbox.js reads both the same way. */}}
         <p class="meta" role="status" data-keep-status></p>
       </form>
     </section>{{end}}
+    <section id="drop-cleared" data-setting data-keywords="hide, cleared tab, remove" class="js-only grid gap-3">
+      <h3 class="text-base font-semibold">Remove cleared items</h3>
+      <p id="drop-cleared-hint" class="text-body text-sm/relaxed">A cleared item also leaves this browser, so the Cleared page stays empty. The server keeps its copy, and other devices still show it.</p>
+      <label class="label"><input type="checkbox" role="switch" class="input" aria-describedby="drop-cleared-hint" data-flag="clrd.drop"> Remove cleared items</label>
+    </section>
   </section>
   <section class="grid gap-8" aria-labelledby="g-display" data-settings-group>
     <h2 id="g-display" class="border-b pb-2 text-lg font-semibold tracking-tight">Display</h2>
