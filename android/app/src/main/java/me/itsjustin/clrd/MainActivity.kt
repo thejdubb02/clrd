@@ -227,7 +227,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) { handlePair(intent); handleOpen(intent) }
         setContent {
             val look by app.appearance.collectAsState()
-            ClrdTheme(look) {
+            val account by app.shown.collectAsState()
+            val colors by account.colors.collectAsState()
+            ClrdTheme(look, colors) {
                 Home(app, battery.value, resumes.value, opens.value, ::scan)
                 PairDialog(pair.value, { pair.value = it }, ::approvePair, ::claimLink)
             }
@@ -909,11 +911,14 @@ internal fun Card(
     n: Notif, menu: List<Pair<String, () -> Unit>> = emptyList(), actions: List<CardAction> = emptyList(),
     copyAccount: Account? = null, pick: Pick? = null, end: @Composable () -> Unit = {},
 ) {
-    val b = LocalBrand.current
+    val rules = LocalRules.current
+    val paint = remember(n, rules) { matchPaint(n, rules) }
+    val b = LocalBrand.current.forCard(paint)
     // Tap to read the whole message; tap again to fold it.
     var open by rememberSaveable(n.id) { mutableStateOf(false) }
     val picking = pick?.on != null
-    CardSurface(pick, n.title.ifEmpty { n.topic }, { open = !open }) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalBrand provides b) {
+      CardSurface(pick, n.title.ifEmpty { n.topic }, { open = !open }, paint) {
         Column(Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
                 // Orange only when something needs you.
@@ -999,6 +1004,7 @@ internal fun Card(
                 }
             }
         }
+      }
     }
 }
 
@@ -1085,7 +1091,7 @@ internal fun cardState(ctx: Context, n: Notif): String? {
 @Composable
 private fun StateChip(state: String, label: String) {
     val b = LocalBrand.current
-    val (bg, fg) = chip(state)
+    val (bg, fg) = b.stateChip(state)
     Text(label, style = Mono, color = if (bg == Color.Transparent) b.slate else fg,
         modifier = Modifier.padding(top = 4.dp).background(bg)
             .border(1.dp, if (bg == Color.Transparent) b.line else bg)
@@ -1099,7 +1105,7 @@ private fun CardButton(label: String, strong: Boolean = false, hold: (() -> Unit
     val shape = RoundedCornerShape(8.dp)
     Box(Modifier.padding(end = 4.dp).defaultMinSize(48.dp, 48.dp)
         .combinedClickable(role = Role.Button, onLongClick = hold, onClick = tap), contentAlignment = Alignment.Center) {
-        Text(label, color = if (strong) b.paper else b.ink, style = MaterialTheme.typography.labelLarge,
+        Text(label, color = when { !strong -> b.ink; b.themed -> b.clear.inkOn(); else -> b.paper }, style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold, maxLines = 1,
             modifier = Modifier.clip(shape).background(if (strong) b.clear else Color.Transparent)
                 .border(1.dp, if (strong) b.clear else b.line, shape).padding(horizontal = 7.dp, vertical = 7.dp))

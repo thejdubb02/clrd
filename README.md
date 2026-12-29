@@ -88,8 +88,7 @@ offline catches up the moment it reconnects.
   A silence mutes a topic or tag until a set time
   ([docs/silences.md](docs/silences.md)).
 - **Color rules.** Color cards by topic, tag, priority or title text, set in
-  Settings or by an agent, the same in every browser (not in the Android app
-  yet) ([docs/color-rules.md](docs/color-rules.md)).
+  web Settings or by an agent. Android shows the same rules and themes ([docs/color-rules.md](docs/color-rules.md)).
 - **ntfy compatible.** Publish and subscribe the ntfy way (JSON, SSE,
   WebSocket, Basic auth), so most ntfy scripts and the ntfy app work unchanged.
   You can also use the bundled [clrd CLI commands](docs/self-host.md#publish-and-subscribe-from-the-command-line).

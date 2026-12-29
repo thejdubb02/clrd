@@ -3,7 +3,7 @@
 Color rules color your cards, so a glance at the inbox says where something
 came from and how bad it is: Gatus alerts in red, anything tagged backup in
 blue. Rules live on the server, so every web inbox you sign in to shows the
-same colors. The Android app does not show them yet. With no rules, cards
+same colors. Android uses the same rules and themes, including device overrides. Edit them in the web inbox. With no rules, cards
 look as they always do.
 
 ## How a rule matches

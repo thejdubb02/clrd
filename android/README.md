@@ -10,6 +10,8 @@ Search filters the current Android tab and topic by title, message or tag, ignor
 
 Long press Snooze or use the selection menu to choose Tonight (20:00 while still ahead), Tomorrow (09:00) or a custom local date and time. Open Silences from the card menu or Settings to mute a topic for 1, 8 or 24 hours and see or end active silences.
 
+Android caches color rules and theme settings per account. It applies section 2.1 rules before sender colors and section 10 device theme overrides before the owner theme. Editors remain web only.
+
 ## Build
 
 Needs JDK 17 and an Android SDK with platform 35 and build-tools 35.
