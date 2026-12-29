@@ -658,7 +658,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                             if (tab == Tab.Cleared) Card(n, topicItems(n.topic), listOf(CardAction(stringResource(R.string.restore), { app.act(n.id, "reopen") })), pick = pick(listOf(n)))
                             else {
                                 // The buttons the shared setting names, minus any this card cannot take (#161).
-                                val later = laterTimes { app.act(n.id, "snooze", it) }
+                                val later = laterTimes(a) { app.act(n.id, "snooze", it) }
                                 val reveal = { names: List<String>, dir: Int ->
                                     val swiped = { // it slides away the way it went
                                         val t = SystemClock.uptimeMillis()
