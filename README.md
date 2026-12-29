@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="" width="72">
+
 # clrd
 
 **Self-hosted notifications. Dismiss once, gone everywhere.**
@@ -6,6 +8,11 @@ Send an alert with one HTTP request. Clear it in the Android app or web inbox,
 and clrd clears it on your other linked devices by default. Devices that were
 offline catch up when they reconnect. The sender can also resolve the alert
 when the problem is fixed.
+
+Small on purpose. The server is one 16.3 MB binary (measured 2026-12-02;
+ntfy 2.38.1: 77.5 MB) and the Android app is a 2.1 MB APK (clrd F-Droid
+build on 2026-11-26; ntfy 1.25.2: 9.3 MB measured 2026-11-20). CI fails any
+change that grows either past its [size budget](.github/size-budget).
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset=".github/images/inbox-phone-dark.png">
@@ -56,6 +63,15 @@ available from [clrd's own F-Droid repo](android/README.md#install-from-the-clrd
   topic or tag, pin important cards or enable full-screen urgent alerts for
   selected Android topics. Clearing in the inbox syncs by default. Swiping
   away an Android tray notification hides it locally by default.
+- **Catch silent failures.** Give a topic a check-in interval and clrd raises
+  an urgent alert when a backup or cron job stops reporting in.
+- **See who sends.** The Senders page lists every service that sends, and lets
+  you pause, mute, cap or reroute one.
+- **No token typing.** Link a phone or sign in a browser by scanning a QR code
+  and matching a 4-digit number.
+- **Approve agent commands from your phone.** The
+  [Claude Code plugin](docs/integrations/claude-code.md) and Codex setup can
+  ask you before running a command.
 - **Keep the tools you already use.** clrd accepts many ntfy clients,
   Gotify senders and scripts that can point their Pushover requests at clrd.
   Import existing [ntfy](docs/migrate-from-ntfy.md) or
@@ -90,7 +106,6 @@ message contents, so it does not provide end-to-end message encryption.
 | [Apprise](https://github.com/caronc/apprise#supported-notifications) | One gateway that fans out to email, SMS and chat services such as Discord and Slack. Apprise can also deliver to clrd using [ntfy or Gotify URLs](docs/integrations/apprise.md). |
 | [Pushbullet](https://docs.pushbullet.com/v15/#end-to-end-encryption) | Android notification mirroring, SMS and shared clipboard, with optional end-to-end encryption for those features. |
 | [Bark](https://github.com/Finb/Bark/blob/master/docs/en-us/tutorial.md) | Native iPhone and Apple Watch delivery, with a [self-hostable server](https://github.com/Finb/Bark/blob/master/docs/en-us/deploy.md). |
-| [Simplepush](https://simplepush.io/) | Native iOS and Android push with no sign-up and optional end-to-end encryption. |
 | [Pushcut](https://www.pushcut.io/support/notifications) | iOS automation with webhook-triggered notifications that can run Apple Shortcuts or HomeKit scenes. |
 | [Novu](https://docs.novu.co/platform/inbox) | An embeddable inbox for product notifications and [workflows](https://docs.novu.co/platform/workflow/add-and-configure-steps) with digests and delivery across multiple channels. |
 
