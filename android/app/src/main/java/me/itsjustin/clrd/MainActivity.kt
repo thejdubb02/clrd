@@ -537,8 +537,11 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
         }
     }
     val topicMenu: @Composable (String) -> Unit = { t -> if (subs?.filtered == true) TopicMenu(t, unsubscribe) }
+    var silence by remember { mutableStateOf<String?>(null) }
+    silence?.let { SilenceDialog(a, it) { silence = null } }
     val topicItems: @Composable (String) -> List<Pair<String, () -> Unit>> = { t ->
-        if (subs?.filtered == true) listOf(stringResource(R.string.unsubscribe_from, t) to { unsubscribe(t) }) else emptyList()
+        listOf(stringResource(R.string.silence_topic, t) to { silence = t }) +
+            if (subs?.filtered == true) listOf(stringResource(R.string.unsubscribe_from, t) to { unsubscribe(t) }) else emptyList()
     }
 
     Scaffold(
@@ -651,13 +654,14 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                             if (tab == Tab.Cleared) Card(n, topicItems(n.topic), listOf(CardAction(stringResource(R.string.restore), { app.act(n.id, "reopen") })), pick = pick(listOf(n)))
                             else {
                                 // The buttons the shared setting names, minus any this card cannot take (#161).
+                                val later = laterTimes(a) { app.act(n.id, "snooze", it) }
                                 val reveal = { names: List<String>, dir: Int ->
                                     val swiped = { // it slides away the way it went
                                         val t = SystemClock.uptimeMillis()
                                         toward.values.removeIf { t - it.second > FRESH_MS }
                                         toward[n.id] = dir to t
                                     }
-                                    val snoozeTimes = snooze.times.map { t -> snoozeLabel(t) to { swiped(); app.act(n.id, "snooze", Snooze.body(t)) } }
+                                    val snoozeTimes = snooze.times.map { t -> snoozeLabel(t) to { swiped(); app.act(n.id, "snooze", Snooze.body(t)) } } + later
                                     Swipes.shown(names, n.state == Notif.ACTIVE, tab == Tab.Inbox && !n.retainedRecovery).map { name ->
                                         when (name) {
                                             "clear" -> RevealAction(clearLabel, Icons.Filled.Check, b.clear, "reveal_clear") { swiped(); clear(n) }
@@ -674,7 +678,7 @@ private fun ServerHome(app: App, battery: Intent?, resumes: Int, scan: () -> Uni
                                     Card(n, topicItems(n.topic), listOfNotNull(
                                         if (n.state == Notif.ACTIVE) CardAction(ackLabel, { app.act(n.id, "ack") }) else null,
                                         if (tab == Tab.Inbox && !n.retainedRecovery) CardAction(snoozeFor, { app.act(n.id, "snooze", Snooze.body(snooze.default)) },
-                                            moved = snooze.times.map { t -> stringResource(R.string.snooze_for, snoozeLabel(t)) to { app.act(n.id, "snooze", Snooze.body(t)) } }) { SnoozeButton(app, n.id) } else null,
+                                            moved = snooze.times.map { t -> stringResource(R.string.snooze_for, snoozeLabel(t)) to { app.act(n.id, "snooze", Snooze.body(t)) } } + later) { SnoozeButton(app, n.id, later) } else null,
                                         CardAction(clearLabel, { clear(n) }, strong = true),
                                     ), copyAccount = a, pick = pick(listOf(n)))
                                 }
@@ -1351,7 +1355,7 @@ private fun Empty(tab: Tab) {
 /** Tap snoozes for the default time; a long press offers the other saved times, like the web (#193). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SnoozeButton(app: App, id: String) {
+private fun SnoozeButton(app: App, id: String, later: List<Pair<String, () -> Unit>>) {
     val s by app.snooze.collectAsState()
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -1359,6 +1363,9 @@ private fun SnoozeButton(app: App, id: String) {
             app.act(id, "snooze", Snooze.body(s.default))
         }
         DropdownMenu(menu, { menu = false }) {
+            later.forEach { (label, run) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; run() })
+            }
             s.times.forEach { t ->
                 DropdownMenuItem(text = { Text(snoozeLabel(t)) }, onClick = { menu = false; app.act(id, "snooze", Snooze.body(t)) })
             }
@@ -2357,6 +2364,7 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
     val open = mapOf(
         "full-screen-alerts" to (app.configured && alertTopics.isNotEmpty()),
         "subscriptions" to (app.configured && subs != null && !subsGone),
+        "silences" to (app.configured && canRead),
         "battery" to (battery != null && app.configured), "muted-topics" to topics.isNotEmpty(),
         "status-icons" to (app.configured && iconTopics.isNotEmpty()),
         "swipe" to app.configured, "formatting" to app.configured, "snooze" to (app.configured && canRead), "devices" to (app.configured && (canRead || rejected)), // rejected: a publish-only phone may still unlink itself (#643)
@@ -2506,6 +2514,13 @@ internal fun SettingsScreen(app: App, battery: Intent?, resumes: Int, scan: () -
                         })
                     }
                 }
+            }
+            "silences" -> androidx.compose.runtime.key(saved) {
+                Title(R.string.silences)
+                Explain(R.string.silence_explain)
+                var show by remember { mutableStateOf(false) }
+                TextButton(onClick = { show = true }) { Text(stringResource(R.string.silence_manage)) }
+                if (show) SilenceDialog(a, "") { show = false }
             }
             "muted-topics" -> {
                 Title(R.string.topics)

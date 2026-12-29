@@ -8,6 +8,8 @@ Android cards show #tags below the message. Priority dots use signal for 5, ink 
 
 Search filters the current Android tab and topic by title, message or tag, ignoring case. Clear all acts on the matching Inbox cards, including folded stacks. Undo restores that batch.
 
+Long press Snooze or use the selection menu to choose Tonight (20:00 while still ahead), Tomorrow (09:00) or a custom local date and time. Open Silences from the card menu or Settings to mute a topic for 1, 8 or 24 hours and see or end active silences.
+
 ## Build
 
 Needs JDK 17 and an Android SDK with platform 35 and build-tools 35.
