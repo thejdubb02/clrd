@@ -1191,6 +1191,16 @@
            ]
           }
          },
+         "topic_title_only": {
+          "type": "object",
+          "additionalProperties": {
+           "type": [
+            "boolean",
+            "null"
+           ]
+          },
+          "description": "Per-topic switch that hides the message body in browser notifications (including Web Push), showing only the title and topic. False or null turns it off."
+         },
          "snooze_intervals": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string"}, "description": "Distinct Go durations from 1m to 744h. If an update drops the default without setting a new one, the first entry becomes the default."},
          "snooze_default": {"type": "string", "description": "Must be one of snooze_intervals."},
          "topic_keep_cleared_days": {"type": "object", "additionalProperties": {"type": ["integer", "null"], "minimum": 0, "maximum": 36500}, "description": "Per-topic retention for cleared notifications. 0 keeps them forever. Null drops an override. Needs scope admin on each affected topic."},
@@ -7641,6 +7651,13 @@
        "type": "boolean"
       },
       "description": "Per-topic override of link_previews. A token limited to some topics only sees its own."
+     },
+     "topic_title_only": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "description": "Topics whose browser notifications (including Web Push) show only the title and topic, never the body. A token limited to some topics only sees its own."
      },
      "snooze_intervals": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "string"}, "default": ["1h", "4h"]},
      "snooze_default": {"type": "string", "default": "1h"},

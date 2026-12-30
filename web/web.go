@@ -664,6 +664,7 @@ type Snapshot struct {
 	// Display settings for message bodies (docs/SPEC.md section 2.1).
 	Formatting, Autolink, Favicons, LinkPreviews bool
 	TopicPreviews                                map[string]bool // overrides LinkPreviews for one topic
+	TopicTitleOnly                               map[string]bool // topics whose browser notifications hide the body (#1053)
 	KeepClearedDays                              int             // days cleared messages are kept, 0 = forever
 	TopicKeepClearedDays                         map[string]int  // overrides KeepClearedDays for one topic
 	Sound                                        string          // this device's own sound (SPEC 2.2), "default" when unset
@@ -1264,6 +1265,34 @@ func (s Snapshot) TopicPreview(topic string) string {
 		return "on"
 	}
 	return "off"
+}
+
+// TitleOnlyTopics lists, sorted, the topics for Settings' Show title only
+// switches: every topic with notifications, subscribed topics, plus any currently enabled (#1053).
+func (s Snapshot) TitleOnlyTopics() []string {
+	var out []string
+	for _, t := range s.Topics {
+		out = append(out, t.Name)
+	}
+	if s.Filtered {
+		for _, t := range s.SubTopics {
+			if !slices.Contains(out, t.Topic) {
+				out = append(out, t.Topic)
+			}
+		}
+	}
+	for t, on := range s.TopicTitleOnly {
+		if on && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsTitleOnly reports whether browser notifications for topic hide the body.
+func (s Snapshot) IsTitleOnly(topic string) bool {
+	return s.TopicTitleOnly[topic]
 }
 
 // snoozeLabel reads a Go duration as people say it: "1 hour", "2 days", "90 min".

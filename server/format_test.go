@@ -204,6 +204,37 @@ func TestSettingsSync(t *testing.T) {
 	if tp := st["topic_previews"].(map[string]any); len(tp) != 1 || tp["other"] != false {
 		t.Fatalf("null should drop the override: %v", st)
 	}
+
+	// topic_title_only (#1053): per-topic switch, default off, scoped to allowed topics, false/null clears.
+	if tt := st["topic_title_only"].(map[string]any); len(tt) != 0 {
+		t.Fatalf("topic_title_only should default empty: %v", st)
+	}
+	call(t, ts, "PUT", "/api/v1/settings", admin, map[string]any{"topic_title_only": map[string]any{"other": true}})
+	if code, _ := call(t, ts, "PUT", "/api/v1/settings", lim, map[string]any{"topic_title_only": map[string]any{"other": false}}); code != 403 {
+		t.Fatalf("limited token changed another topic's title_only: %d", code)
+	}
+	code, st = call(t, ts, "PUT", "/api/v1/settings", lim, map[string]any{"topic_title_only": map[string]any{"mine": true}})
+	if tt := st["topic_title_only"].(map[string]any); code != 200 || tt["mine"] != true || len(tt) != 1 {
+		t.Fatalf("limited token title_only view: %d %v", code, st)
+	}
+	_, st = call(t, ts, "PUT", "/api/v1/settings", admin, map[string]any{"topic_title_only": map[string]any{"mine": false, "other": nil}})
+	if tt := st["topic_title_only"].(map[string]any); len(tt) != 0 {
+		t.Fatalf("false and null should clear title_only: %v", st)
+	}
+
+	// Enable-then-publish ordering (#1053): settings frame must arrive before the live event.
+	live := dialWS(t, ts.URL, admin, 0)
+	live.until(func(m msg) bool { return m.Type == "ready" })
+	for i := 0; i < 10; i++ {
+		on := i%2 == 0
+		call(t, ts, "PUT", "/api/v1/settings", admin, map[string]any{"topic_title_only": map[string]any{"mine": on}})
+		call(t, ts, "POST", "/api/v1/notifications", admin, map[string]any{"topic": "mine", "title": "T", "message": "secret"})
+		first := live.next()
+		second := live.next()
+		if first.Type != "settings" || second.Type != "created" {
+			t.Fatalf("iter %d: want settings before created, got %q then %q", i, first.Type, second.Type)
+		}
+	}
 }
 
 func TestPreviewAndFavicon(t *testing.T) {

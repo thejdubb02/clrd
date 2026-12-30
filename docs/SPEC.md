@@ -388,15 +388,21 @@ shows messages the same way:
 
 ```json
 {"render_formatting": true, "autolink": true, "favicons": true, "link_previews": false,
- "topic_previews": {"news": true}, "snooze_intervals": ["1h", "4h"], "snooze_default": "1h",
+ "topic_previews": {"news": true}, "topic_title_only": {"secrets": true},
+ "snooze_intervals": ["1h", "4h"], "snooze_default": "1h",
  "keep_cleared_days": 30, "topic_keep_cleared_days": {"ci": 2}}
 ```
 
 `render_formatting` off shows Markdown as plain text. `autolink` turns bare
 http(s) URLs into links. `favicons` shows a site icon next to links.
 `link_previews` shows a card for links, and `topic_previews` overrides it per
-topic. `GET /api/v1/settings` reads them and `PUT` changes only the fields
-given (a topic mapped to `null` drops its override); both need scope read. A
+topic. `topic_title_only` hides the message body in browser notifications
+(including Web Push) for each topic mapped to `true`, showing only the title
+and topic until the notification is opened in the inbox; an untitled
+notification falls back to the topic name, never to the body, and `false` or
+`null` turns it off (off by default per topic). `GET /api/v1/settings` reads
+them and `PUT` changes only the fields given (a topic mapped to `null` drops
+its override); both need scope read. A
 token limited to some topics sees and sets only those topics' overrides and
 cannot change the four switches or the snooze times (403). `snooze_intervals`
 is the list of snooze times clients offer (1 to 8 Go durations such as `15m`
@@ -1889,8 +1895,13 @@ rules. Its token lives in the OS keychain and is sent only as an
   opts in. A site the browser blocks, or a subscription one side lost, is
   tidied to off on both sides at the next Settings load. The worker shows
   every push (fetching the notification by id when only the short form
-  came), and a tap opens or focuses the inbox. The system notification only
-  signals: closing it changes nothing on the server. Browsers allow Web Push
+  came), and a tap opens or focuses the inbox. For a topic in
+  `topic_title_only`, the server omits `message` and sets `title_only: true`
+  (cutting an oversized title to a safe UTF-8 prefix rather than falling back
+  to the topic), so the worker never fetches or shows the body and displays
+  only the title and topic (falling back to the topic name when untitled).
+  The system notification only signals: closing it changes nothing on the
+  server. Browsers allow Web Push
   only over HTTPS (or on localhost). A live or replayed clear or resolve
   closes the browser alert with that ID, unless the alert is newer than the
   event. On reconnect the inbox also checks displayed alerts against server
@@ -1930,6 +1941,7 @@ and no search box.
 | Notifications | `sound` | Sound | sound, chime, ring, audio, volume | both |
 | Notifications | `push` | Browser notifications | push, system notification, pop up, desktop, alert | web |
 | Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar | both. Web: one table, a row per topic, with Subscribed, Keep cleared, Previews and Icon columns |
+| Notifications | `title-only` | Show title only | title, hide body, lock screen, privacy, preview, topic | web |
 | Notifications | `watches` | Watches | poll, live cards, prices, stocks, crypto, health, uptime | web |
 | Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | both |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |

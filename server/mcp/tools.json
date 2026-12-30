@@ -432,6 +432,16 @@
      },
      "description": "Per-topic keep_cleared_days, like {\"alerts\": 7}; null drops a topic's own value so it follows keep_cleared_days again",
      "type": "object"
+    },
+    "topic_title_only": {
+     "additionalProperties": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "description": "Per-topic switch that hides the message body in browser notifications (including Web Push), like {\"alerts\": true}; false or null turns it off",
+     "type": "object"
     }
    },
    "type": "object"

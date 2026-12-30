@@ -77,3 +77,29 @@ subscription JSON (`endpoint` and `keys`) to `PUT /api/v1/push` or MCP
 `DELETE /api/v1/push` or MCP `delete_push()` stops delivery from the server.
 To remove the browser's copy too, call `unsubscribe()` on the subscription or
 turn notifications off in clrd Settings.
+
+## Show title only per topic
+
+To keep message bodies out of browser notifications and system trays for
+sensitive topics, open Settings, Notifications, Show title only and turn on the
+switch for each topic. The switch is off by default per topic. When enabled for
+a topic:
+
+- Browser notifications (including Web Push) show only the title and topic,
+  never the message body.
+- An untitled notification falls back to the topic name, never to the body.
+- Web Push omits the message body on the server so it never travels through the
+  browser push service. Oversized titles are trimmed to a safe prefix.
+- Opening the notification in the web inbox still shows the full message as
+  usual.
+
+Agents and scripts can set the same option with `PUT /api/v1/settings` or the
+MCP `settings` tool:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  -d '{"topic_title_only":{"secrets":true}}' \
+  https://clrd.example.com/api/v1/settings
+```
+
+Set a topic to `false` or `null` to turn it off again.

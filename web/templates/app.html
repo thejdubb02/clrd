@@ -6,7 +6,7 @@
 <body>
 <a class="skip" href="#main">Skip to notifications</a>
 {{$base := printf "%s/app" base}}{{if eq .View "snoozed" "cleared"}}{{$base = printf "%s/app/%s" base .View}}{{end}}
-<div class="grid min-h-dvh grid-cols-1 md:grid-cols-[248px_minmax(0,1fr)]" data-inbox{{if .Snap.DisableSingleKeyShortcuts}} data-no-single-key{{end}} data-view="{{.View}}" data-seq="{{.Snap.Seq}}" data-epoch="{{.Snap.Epoch}}" data-me="{{.Snap.Me}}" data-me-id="{{.Snap.MeID}}" data-ver="{{about.Version}}" data-snooze="{{.Snap.SnoozeDefault}}{{range .Snap.SnoozeIntervals}},{{.}}{{end}}" data-fmt="{{.Snap.Formatting}},{{.Snap.Autolink}},{{.Snap.Favicons}},{{.Snap.LinkPreviews}}" data-tprev="{{range $t, $v := .Snap.TopicPreviews}}{{$t}}={{$v}};{{end}}" data-keep="{{.Snap.KeepClearedDays}}" data-tkeep="{{range $t, $v := .Snap.TopicKeepClearedDays}}{{$t}}={{$v}};{{end}}" data-sound="{{.Snap.Sound}}" data-swipe-start="{{range .Snap.SwipeStart}}{{.}} {{end}}" data-swipe-end="{{range .Snap.SwipeEnd}}{{.}} {{end}}">
+<div class="grid min-h-dvh grid-cols-1 md:grid-cols-[248px_minmax(0,1fr)]" data-inbox{{if .Snap.DisableSingleKeyShortcuts}} data-no-single-key{{end}} data-view="{{.View}}" data-seq="{{.Snap.Seq}}" data-epoch="{{.Snap.Epoch}}" data-me="{{.Snap.Me}}" data-me-id="{{.Snap.MeID}}" data-ver="{{about.Version}}" data-snooze="{{.Snap.SnoozeDefault}}{{range .Snap.SnoozeIntervals}},{{.}}{{end}}" data-fmt="{{.Snap.Formatting}},{{.Snap.Autolink}},{{.Snap.Favicons}},{{.Snap.LinkPreviews}}" data-tprev="{{range $t, $v := .Snap.TopicPreviews}}{{$t}}={{$v}};{{end}}" data-ttitle="{{range $t, $v := .Snap.TopicTitleOnly}}{{if $v}}{{$t}};{{end}}{{end}}" data-keep="{{.Snap.KeepClearedDays}}" data-tkeep="{{range $t, $v := .Snap.TopicKeepClearedDays}}{{$t}}={{$v}};{{end}}" data-sound="{{.Snap.Sound}}" data-swipe-start="{{range .Snap.SwipeStart}}{{.}} {{end}}" data-swipe-end="{{range .Snap.SwipeEnd}}{{.}} {{end}}">
   <aside class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 md:sticky md:top-0 md:h-dvh md:flex-col md:flex-nowrap md:items-stretch md:gap-6 md:overflow-y-auto md:border-e md:border-b-0 md:px-3 md:py-5">
     <div class="md:px-2">{{template "brand" "/app"}}</div>
     <nav class="order-2 -mx-1 flex min-w-0 basis-full gap-1 overflow-x-auto px-1 md:order-none md:mx-0 md:flex-col md:overflow-visible md:px-0" aria-label="Views" data-live="views">
@@ -334,6 +334,15 @@ data-act and data-for as a card's, so inbox.js reads both the same way. */}}
         <p class="meta" role="status" data-topic-status></p>
       </form>{{else}}<p class="text-body text-sm">No topics yet.</p>{{end}}
     </section>
+    {{with .Snap.TitleOnlyTopics}}<section id="title-only" data-setting data-keywords="title, hide body, lock screen, privacy, preview, topic" class="js-only grid gap-3">
+      <h3 id="title-only-h" class="text-base font-semibold">Show title only</h3>
+      <p class="text-body text-sm/relaxed">Hide the message body in browser notifications for these topics. Only the title and topic show until you open clrd. An untitled message shows the topic name.</p>
+      <form class="grid max-w-xl gap-2" data-title-only-settings>
+        {{range .}}<label class="label justify-between gap-3"><span class="meta min-w-0 flex-1 [overflow-wrap:anywhere]">{{.}}</span>
+          <input type="checkbox" role="switch" class="input" data-title-only-topic="{{.}}"{{if $.Snap.IsTitleOnly .}} checked{{end}}></label>
+        {{end}}<span class="meta" role="status" data-title-only-status></span>
+      </form>
+    </section>{{end}}
     {{if .Snap.CanTemplates}}<section id="watches" data-setting data-keywords="poll, live cards, prices, stocks, crypto, health, uptime" class="js-only grid gap-3">
       <h3 class="text-base font-semibold">Watches</h3>
       <p class="text-body text-sm">Check a source and keep its alert card current. <a class="underline" href="{{base}}/docs/watches">Watch examples</a></p>

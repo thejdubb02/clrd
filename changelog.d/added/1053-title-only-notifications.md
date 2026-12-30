@@ -1,0 +1,1 @@
+- Per-topic "Show title only" setting (Settings, API `topic_title_only`, MCP `settings`) that hides the message body in browser notifications (including Web Push) and falls back to the topic name when untitled.
