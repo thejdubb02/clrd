@@ -4,6 +4,16 @@ The Android client for clrd. It keeps one connection open to your clrd server, s
 
 Package: `me.itsjustin.clrd`. Kotlin, Jetpack Compose, minSdk 26 (Android 8.0), targetSdk 35.
 
+Android cards show #tags below the message. Priority dots use signal for 5, ink for 4 and line otherwise. Urgent appears on active priority 5 cards. Pinned appears independently. State labels include the device or snooze time when available. Mark opens the mark dialog. Clear is filled and the other primary actions are outlined.
+
+Search filters the current Android tab and topic by title, message or tag, ignoring case. Clear all acts on the matching Inbox cards, including folded stacks. Undo restores that batch.
+
+Long press Snooze or use the selection menu to choose Tonight (20:00 while still ahead), Tomorrow (09:00) or a custom local date and time. Open Silences from the card menu or Settings to mute a topic for 1, 8 or 24 hours and see or end active silences.
+
+Android caches color rules and theme settings per account. It applies section 2.1 rules before sender colors and section 10 device theme overrides before the owner theme. Editors remain web only.
+
+Android Send accepts up to 20 linked device IDs. Selecting none omits devices and alerts all eligible devices. Device targeting only changes alerts, never access.
+
 ## Build
 
 Needs JDK 17 and an Android SDK with platform 35 and build-tools 35.
@@ -84,3 +94,10 @@ Clean builds (`./gradlew clean assembleRelease`) on two separate Linux machines 
 - Sender action buttons are stored but not shown in the tray yet.
 - The tray shows at most the 40 newest open notifications after a full refresh.
 - QR pairing, UnifiedPush and translations are later work.
+
+### Bundled fonts
+
+The Android Geist files keep all glyphs and layout tables. To save space in
+the release APK, the December 2026 card update removed TrueType hinting and
+PostScript glyph names using FontTools offline. No font tools are needed to
+build the app. See [the font license](licenses/Geist-OFL.txt).

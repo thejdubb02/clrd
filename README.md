@@ -61,6 +61,10 @@ offline catches up the moment it reconnects.
 - **State that syncs.** Dismiss (hide it), acknowledge (someone is on it),
   resolve (it is fixed) and snooze, each shown on every device. Snooze times
   and the default are one setting shared by every device.
+- Android cards show tags, Urgent and Pinned badges, a Mark button and a green Clear button.
+- Search Android notifications by title, message or tag. Clear all includes Undo.
+- Android offers Tonight, Tomorrow, a custom snooze time and timed topic silences.
+- Choose which linked devices alert from the Android Send dialog. Other readers still get the card quietly.
 - **Marks.** You (in the web inbox or Android app), another person or an agent with its own token can mark a card
   seen, or actioned with a note and link ("stew actioned: filed relay#512").
   It clears nothing; everyone on the topic sees who handled it.
@@ -85,8 +89,7 @@ offline catches up the moment it reconnects.
   A silence mutes a topic or tag until a set time
   ([docs/silences.md](docs/silences.md)).
 - **Color rules.** Color cards by topic, tag, priority or title text, set in
-  Settings or by an agent, the same in every browser (not in the Android app
-  yet) ([docs/color-rules.md](docs/color-rules.md)).
+  web Settings or by an agent. Android shows the same rules and themes ([docs/color-rules.md](docs/color-rules.md)).
 - **ntfy compatible.** Publish and subscribe the ntfy way (JSON, SSE,
   WebSocket, Basic auth), so most ntfy scripts and the ntfy app work unchanged.
   You can also use the bundled [clrd CLI commands](docs/self-host.md#publish-and-subscribe-from-the-command-line).

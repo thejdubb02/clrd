@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
@@ -208,6 +209,19 @@ class ScreensTest {
     }
 
     private fun state(id: String) = bg { app.db.query("SELECT state FROM notif WHERE id = ?", arrayOf(id)).use { it.moveToFirst(); it.getString(0) } }
+
+    @Test fun searchByTagClearAllAndUndo() {
+        renderHome("light")
+        rule.onNodeWithText("Search").performTextInput(" NAS ")
+        rule.onNodeWithText("Merge pull request 212?").assertDoesNotExist()
+        rule.onNodeWithText("Clear all").performClick()
+        rule.waitUntil(5_000) { state("demo-1") == Notif.DISMISSED }
+        org.junit.Assert.assertEquals(Notif.ACTIVE, state("demo-2"))
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil(5_000) { state("demo-1") == Notif.ACTIVE }
+        rule.onNodeWithContentDescription("Clear search").performClick()
+        rule.onNodeWithText("Merge pull request 212?").assertExists()
+    }
 
     @Test fun selectCopiesThenClearsOnlyTheSelectedCards() {
         pickTwo()

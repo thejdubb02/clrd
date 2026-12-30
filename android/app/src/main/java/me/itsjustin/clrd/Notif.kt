@@ -32,6 +32,7 @@ data class Notif(
     @ColumnInfo(defaultValue = "0") val silenced: Boolean = false, // a server silence matched this event: show, never alert (#328)
     @ColumnInfo(defaultValue = "") val marks: String = "", // raw JSON array of {by, mark, note, link}, "" if none
     @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
+    @ColumnInfo(defaultValue = "") val color: String = "",
     val checkedAt: Long? = null,
     val staleAt: Long? = null,
     val recoveredAt: Long? = null,
@@ -126,6 +127,7 @@ data class Notif(
             icon = o.str("icon") ?: "", // events logged before the server had icons leave it out
             attachment = o.optJSONObject("attachment")?.toString() ?: "",
             format = o.str("format") ?: "markdown", // events logged before formats existed are Markdown
+            color = o.str("color").orEmpty(),
             pinned = o.optBoolean("pinned"),
             silenced = o.optBoolean("silenced"), // missing on events logged before silences: not silenced
             marks = o.optJSONArray("marks")?.takeIf { it.length() > 0 }?.toString() ?: "",

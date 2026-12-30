@@ -34,6 +34,7 @@ data class Brand(
     val snooze: Color = Color(0xFFB7791F),
     /** Behind a notification's icon. Icons are drawn for light backgrounds, so dark ones (GitHub's) need a light tile in dark mode (#313). */
     val iconTile: Color = Color.Transparent,
+    val themed: Boolean = false,
 )
 
 val LightBrand = Brand(
@@ -66,8 +67,15 @@ val Mono = TextStyle(fontFamily = GeistMono, fontSize = 12.sp)
 val Wordmark = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, letterSpacing = (-0.05).em)
 
 @Composable
-fun ClrdTheme(appearance: String = "system", content: @Composable () -> Unit) {
-    val dark = when (appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+fun ClrdTheme(appearance: String = "system", colors: String = "{}", content: @Composable () -> Unit) {
+    val systemDark = when (appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    val settings = androidx.compose.runtime.remember(colors) { org.json.JSONObject(colors) }
+    val rules = androidx.compose.runtime.remember(settings) {
+        val a = settings.optJSONArray("color_rules")
+        if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }
+    }
+    val b = androidx.compose.runtime.remember(settings, systemDark) { palette(settings, systemDark) }
+    val dark = b.paper.inkOn() == Color.White
     // The status and navigation bar icons follow the pick too, not the phone's own mode. Scrims are the library's defaults.
     val act = LocalContext.current as? ComponentActivity
     LaunchedEffect(act, dark) {
@@ -76,9 +84,8 @@ fun ClrdTheme(appearance: String = "system", content: @Composable () -> Unit) {
             SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { dark },
         )
     }
-    val b = if (dark) DarkBrand else LightBrand
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = b.clear, onPrimary = b.paper, background = b.paper, onBackground = b.ink,
+        primary = b.clear, onPrimary = if (b.themed) b.clear.inkOn() else b.paper, background = b.paper, onBackground = b.ink,
         surface = b.paper, onSurface = b.ink, surfaceVariant = b.surface, onSurfaceVariant = b.slate,
         outline = b.line, secondaryContainer = b.line, onSecondaryContainer = b.ink,
         surfaceContainer = b.paper, inverseSurface = b.ink, inverseOnSurface = b.paper, inversePrimary = b.clear,
@@ -94,7 +101,7 @@ fun ClrdTheme(appearance: String = "system", content: @Composable () -> Unit) {
         titleMedium = t.titleMedium.copy(fontFamily = Geist),
         titleLarge = t.titleLarge.copy(fontFamily = Geist),
     )
-    CompositionLocalProvider(LocalBrand provides b) {
+    CompositionLocalProvider(LocalBrand provides b, LocalRules provides rules) {
         MaterialTheme(colorScheme = scheme, typography = type, content = content)
     }
 }

@@ -1732,6 +1732,11 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   A stack swipe and Clear all on several rows still only hide. Buttons ACK, SNOOZE (for `snooze_default`), CLEAR are deliberate taps and do sync.
 - An incoming `dismissed` or ordinary `resolved` event cancels the shade entry.
   A retained recovery updates it quietly with Clear as its only action.
+- Android cards show #tags below the message. Priority dots use signal for 5, ink for 4 and line otherwise. Urgent appears on active priority 5 cards. Pinned appears independently. State labels include the device or snooze time when available. Mark opens the mark dialog. Clear is filled and the other primary actions are outlined.
+- Search filters the current Android tab and topic by title, message or tag, ignoring case. Clear all acts on the matching Inbox cards, including folded stacks. Undo restores that batch.
+- Long press Snooze or use the selection menu to choose Tonight (20:00 while still ahead), Tomorrow (09:00) or a custom local date and time. Open Silences from the card menu or Settings to mute a topic for 1, 8 or 24 hours and see or end active silences.
+- Android caches color rules and theme settings per account. It applies section 2.1 rules before sender colors and section 10 device theme overrides before the owner theme. Editors remain web only.
+- Android Send accepts up to 20 linked device IDs. Selecting none omits devices and alerts all eligible devices. Device targeting only changes alerts, never access.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
 - Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
 - `fastlane/metadata/android/` for F-Droid. Reproducible build, no proprietary deps.
@@ -1926,7 +1931,7 @@ and no search box.
 | Notifications | `push` | Browser notifications | push, system notification, pop up, desktop, alert | web |
 | Notifications | `topics` | Topics | subscribe, unsubscribe, follow, hide, topic, keep, retention, delete, preview, icon, image, avatar | both. Web: one table, a row per topic, with Subscribed, Keep cleared, Previews and Icon columns |
 | Notifications | `watches` | Watches | poll, live cards, prices, stocks, crypto, health, uptime | web |
-| Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | web |
+| Notifications | `silences` | Silences | mute, quiet, quiet hours, do not disturb, pause | both |
 | Notifications | `subscriptions` | Topics | subscribe, unsubscribe, topic, follow, new topics | Android |
 | Notifications | `full-screen-alerts` | Priority 5 alerts over the lock screen | urgent, full-screen, alarm | Android, per topic and phone |
 | Notifications | `muted-topics` | Muted topics | mute, topic, pop up, quiet | Android |

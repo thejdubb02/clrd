@@ -274,6 +274,8 @@ class Account(private val ctx: Context, val id: Int) {
     /** The shared snooze times, as the server last sent them (every connect sends them). */
     val snooze by lazy { MutableStateFlow(prefs.getString("snooze", null)?.let { runCatching { Snooze.from(JSONObject(it)) }.getOrNull() } ?: Snooze()) }
 
+    val colors by lazy { MutableStateFlow(prefs.getString("colors", null) ?: "{}") }
+
     /** The buttons a swipe on a card shows (#161), as the server last sent them; the defaults until it does. */
     val swipes by lazy { MutableStateFlow(Swipes.parse(prefs.getString("swipes", null))) }
 
@@ -408,6 +410,11 @@ class Account(private val ctx: Context, val id: Int) {
     /** Keeps a server `settings` message. The sync client calls it through [RoomStore.settings], so an old server's message is dropped. */
     fun saveSettings(o: JSONObject) {
         settingsRev.value++
+        if (o.has("theme") || o.has("color_rules")) {
+            val saved = displayJson(o)
+            prefs.edit().putString("colors", saved).apply()
+            colors.value = saved
+        }
         if (o.has("sound")) serverSound(o.optString("sound"))
         app.serverAppearance(this, if (o.has("appearance")) o.optString("appearance") else null) // an older server, or a device with none yet, sends none
         if (o.has("keep_cleared_days")) { // the server's keep for cleared rows (#261): drop what it deleted
@@ -482,8 +489,9 @@ class Account(private val ctx: Context, val id: Int) {
                 db.dao().forget()
                 epoch = ""
                 // The old server's snooze times are not the new one's; defaults until its settings message arrives.
-                prefs.edit().remove("snooze").remove("sound_pending").remove("keep").remove("mark_id").remove("swipes").remove("subs").remove("favicons").remove("render_formatting").remove("autolink").remove("link_previews").remove("topic_previews").remove("full_screen_topics").remove("topic_status_icons").apply() // a choice the old server refused is not the new one's
+                prefs.edit().remove("snooze").remove("sound_pending").remove("keep").remove("mark_id").remove("swipes").remove("colors").remove("subs").remove("favicons").remove("render_formatting").remove("autolink").remove("link_previews").remove("topic_previews").remove("full_screen_topics").remove("topic_status_icons").apply() // a choice the old server refused is not the new one's
                 snooze.value = Snooze()
+                colors.value = "{}"
                 swipes.value = Swipes()
                 favicons.value = true
                 formatting.value = true
