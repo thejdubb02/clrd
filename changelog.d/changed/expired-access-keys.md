@@ -1,1 +1,0 @@
-- clrd automatically removes expired access keys, their watches and their linked devices at startup and during hourly cleanup.

@@ -1,1 +1,0 @@
-- Token expiry: the web Add a service page now accepts an optional expiry, in-flight stream writes stop at token expiry instead of waiting for the write timeout, and browser setup counts only unexpired admin tokens across the parent chain (#1040).

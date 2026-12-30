@@ -16,6 +16,33 @@ ones to `CHANGELOG-archive.md` in the repo when this file nears
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-30
+
+### Added
+
+- Web and Android match more closely: Android cards show tags, Urgent and Pinned badges, Mark and Clear, plus search, saved card colors, Tonight and Tomorrow snoozes, topic silences and a device picker when sending.
+- Android: optional Admin screens switch (off by default) that opens the server's web settings inside the app.
+- Web inbox: optional "Full swipe acts" and "Remove cleared items" switches.
+- Select several notifications and copy, acknowledge, snooze, mark, clear or restore them together.
+- Watches check prices or health URLs and alert once. Live cards show when a monitor goes quiet.
+- Pinned notifications, full-screen priority 5 alerts, pictures on cards, per-topic status bar icons, an Atom feed per topic and an optional local server address on Android.
+- Webhooks can send reply buttons, with a built-in Seerr approve and deny template.
+- Sign in to the web inbox through a trusted login proxy.
+
+### Changed
+
+- The web Settings page is easier to scan.
+- Android's inbox Send button is now off by default.
+- Expired access keys are removed automatically, with their watches and linked devices.
+
+### Security
+
+- HSTS over HTTPS, a Debian 13 Docker base and tighter handling of tokens, invites and links in the apps.
+
+### Fixed
+
+- Many fixes to Android sync, outgoing webhooks, desktop sync and GitHub hooks. The full list is in CHANGELOG-archive.md.
+
 ## 0.2.0 - 2026-12-04
 
 ### Added

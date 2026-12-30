@@ -1,1 +1,0 @@
-- Android can use an optional local address for the same server and fall back to its regular address without losing its place in sync.

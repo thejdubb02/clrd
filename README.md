@@ -126,9 +126,9 @@ message contents, so it does not provide end-to-end message encryption.
 
 ## Project status
 
-clrd is pre-1.0. The [v0.2.0 release](https://github.com/thejdubb02/clrd/releases/tag/v0.2.0)
-is a source tag. Build the server and the experimental Linux and Windows apps
-from source. The [changelog](CHANGELOG.md) tracks shipped changes.
+clrd is pre-1.0. The latest version is 0.3.0. Build the server and the
+experimental Linux and Windows apps from source. The [changelog](CHANGELOG.md)
+tracks shipped changes.
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and use
 [SECURITY.md](SECURITY.md) to report vulnerabilities privately. clrd is
