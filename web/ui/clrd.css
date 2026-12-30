@@ -103,7 +103,7 @@
   /* Then it slides away toward the swipe (--out is 1 or -1), and a new card
      slides in and wiggles once (SPEC section 10.1). The list clips only while
      a card is out past its edge, so focus rings are never cut off. */
-  [data-list]:has(.is-sliding) { overflow-x: clip; }
+  [data-list]:has(.is-sliding, [data-swipe-tray]) { overflow-x: clip; }
   @media (prefers-reduced-motion: no-preference) {
     article.card::before { transition: transform 420ms cubic-bezier(.2, .7, .2, 1); }
     article.card.is-leaving .gone path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: clrd-draw 260ms 180ms ease-out forwards; }

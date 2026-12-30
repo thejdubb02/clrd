@@ -453,7 +453,9 @@ rejected PUT changes no field. A client skips a button the card cannot take
 (Ack on a card already acknowledged, Snooze outside the Inbox, Resolve without
 scope publish on the card's topic) and any action it has no control for, and
 the device's own "Full swipe acts" switch runs the first button left on that
-side. Clear stays undoable from either side. Reads need scope read; a token
+side when the card is let go past the midpoint between its buttons and the far
+edge. That switch is off by default and is kept in the app or in that browser.
+Clear stays undoable from either side. Reads need scope read; a token
 limited to some topics or carrying per-topic grants cannot change them (403),
 as with the four switches. The web inbox shows them on a touch screen only (mouse and keyboard keep
 the card's own buttons) and has no Resolve control, so it skips Resolve.
@@ -1938,10 +1940,10 @@ and no search box.
 | Inbox | `stack` | Stack by topic | group, fold, bundle, collapse | both |
 | Inbox | `keyboard-shortcuts` | Keyboard shortcuts | keys, keyboard, commands, accessibility | web |
 | Inbox | `swipe` | Swipe buttons | swipe, gesture, slide, buttons | both |
-| Inbox | `full-swipe` | Full swipe acts | swipe, fast, gesture, one move | Android |
+| Inbox | `full-swipe` | Full swipe acts | swipe, fast, gesture, one move | both, kept per device |
 | Inbox | `snooze` | Snooze times | later, remind, postpone, default time | both |
 | Inbox | `keep-cleared` | Cleared messages | delete, keep, retention, history, days | web |
-| Inbox | `drop-cleared` | Remove cleared items | hide, cleared tab, remove | Android |
+| Inbox | `drop-cleared` | Remove cleared items | hide, cleared tab, remove | both, kept per device |
 | Display | `formatting` | Message text | markdown, formatting, links, preview, site icons | web |
 | Notifications | `topic-icons` | Topic icons | icon, image, avatar, picture | web: the Icon column of the Topics table |
 | Display | `format` | Message format check | format, markdown check, broken, warning | web, only with findings |

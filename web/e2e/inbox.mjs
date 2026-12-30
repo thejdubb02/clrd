@@ -2187,6 +2187,92 @@ try {
     await cb.locator('.badge[data-state=acknowledged]').waitFor();
     assert.equal((await get(laptop, b.id)).state, 'acknowledged', 'the tapped Ack acknowledges');
 
+    // "Full swipe acts" on in this browser: short of the midpoint only opens, past it the edge button runs.
+    await sp.goto(base + '/app/settings#full-swipe');
+    assert.equal(await sp.getByRole('switch', { name: 'Full swipe acts' }).isChecked(), false, 'full swipe is off by default');
+    await sp.getByRole('switch', { name: 'Full swipe acts' }).check();
+    const f = await api(laptop, '/api/v1/notifications', { topic: 'swp', title: 'swipe-f', message: 'full' });
+    await sp.goto(base + '/app');
+    const cf = sp.locator('article.card', { hasText: 'swipe-f' });
+    // From the far side, so the whole path stays on the screen.
+    const across = async (part, right, held) => {
+      const m = await cf.boundingBox(), y = m.y + 20, x = right ? m.x + 4 : m.x + m.width - 4, d = m.width * part * (right ? 1 : -1);
+      await touch('touchStart', x, y);
+      for (let i = 1; i <= 8; i++) { await touch('touchMove', x + d * i / 8, y); await sp.waitForTimeout(20); }
+      await sp.waitForTimeout(150);
+      assert.ok(await sp.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the slide never widens the page');
+      if (held) await held();
+      await touch('touchEnd');
+    };
+    await across(0.6);
+    assert.ok(await cf.evaluate(c => c.x === c.trayW), 'short of the midpoint the row only opens');
+    assert.equal((await get(laptop, f.id)).state, 'active', 'and nothing changes');
+    await cf.evaluate(() => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await tray(cf).waitFor({ state: 'detached' });
+    // The finger comes back while lifting: where it lets go decides, not the last move before it.
+    await cf.evaluate(() => document.addEventListener('pointerdown', e => { window.finger = e.pointerId; }, { once: true }));
+    await across(0.95, false, () => cf.evaluate(c => {
+      const b = c.getBoundingClientRect();
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: window.finger,
+        clientX: b.right - 4 - ((c.trayW + c.offsetWidth) / 2 - 6), clientY: b.y + 20 }));
+    }));
+    await sp.waitForTimeout(300);
+    assert.equal((await get(laptop, f.id)).state, 'active', 'let go short of the midpoint, nothing clears');
+    assert.ok(await cf.evaluate(c => c.x === c.trayW), 'the row opens instead');
+    await cf.evaluate(() => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await tray(cf).waitFor({ state: 'detached' });
+    await across(0.95, true);
+    await cf.locator('.badge[data-state=acknowledged]').waitFor();
+    assert.equal((await get(laptop, f.id)).state, 'acknowledged', 'a full swipe right acknowledges');
+    await across(0.95, true);
+    assert.equal(await tray(cf).count(), 0, 'a side whose only button does not fit stays shut');
+    await across(0.95);
+    await sp.locator('[data-toast]').getByRole('button', { name: 'Undo' }).waitFor();
+    assert.equal((await get(laptop, f.id)).state, 'dismissed', 'a full swipe left clears, not snoozes');
+    await sp.locator('[data-toast]').getByRole('button', { name: 'Undo' }).tap();
+    await until(sp, id => !!document.querySelector(`article.card[data-id="${id}"]:not(.is-leaving)`), f.id);
+    await api(laptop, `/api/v1/notifications/${f.id}/dismiss`);
+
+    // "Remove cleared items": this browser's Cleared page is empty, the server keeps its copy.
+    await sp.goto(base + '/app/cleared');
+    await cf.waitFor();
+    const other = await ctx.newPage();
+    await other.goto(base + '/app/settings#drop-cleared');
+    const dropSw = other.getByRole('switch', { name: 'Remove cleared items' });
+    assert.equal(await dropSw.isChecked(), false, 'removing is off by default');
+    const tally = 'a[href$="/app/cleared"] .count', had = await other.locator(tally).textContent();
+    assert.notEqual(had, '0', 'Settings counts the cleared ones');
+    await dropSw.check();
+    assert.equal(await other.locator(tally).textContent(), '0', 'the count in the tab with the switch follows too');
+    await sp.getByRole('heading', { name: 'Cleared items are removed here' }).waitFor(); // the open tab follows
+    // With no live connection to refresh it, the page still says why it is empty.
+    const still = await ctx.newPage();
+    await still.addInitScript(() => { window.WebSocket = class { close() {} send() {} }; });
+    await still.goto(base + '/app/cleared');
+    assert.equal(await still.locator('article.card').count(), 0, 'nothing on the Cleared page without a live connection');
+    assert.ok(await still.getByRole('heading', { name: 'Cleared items are removed here' }).isVisible(), 'and the note says why');
+    assert.ok(await still.locator('[data-pick-toggle]').isHidden(), 'nothing to select');
+    // A search there says so too, whether or not the server has a match.
+    for (const q of ['swipe', 'nosuchword']) {
+      await still.goto(`${base}/app/cleared?q=${q}`);
+      assert.ok(await still.getByRole('heading', { name: 'Cleared items are removed here' }).isVisible(), `the note shows for the search ${q}`);
+      assert.ok(await still.getByRole('heading', { name: 'No notifications match' }).isHidden(), `not "no match" for ${q}`);
+    }
+    await still.close();
+    await sp.reload();
+    await sp.getByRole('heading', { name: 'Cleared items are removed here' }).waitFor();
+    assert.equal(await sp.locator('article.card').count(), 0, 'nothing on the Cleared page');
+    assert.equal(await sp.locator('a[href$="/app/cleared"] .count').textContent(), '0', 'and no count for it');
+    assert.equal((await get(laptop, f.id)).state, 'dismissed', 'the server still has it');
+    await sp.goto(`${base}/app/n/${f.id}`);
+    await cf.waitFor(); // its own page still opens
+    await sp.goto(base + '/app/cleared');
+    await dropSw.uncheck();
+    await cf.waitFor(); // off again: they come back
+    await until(other, ([s, n]) => document.querySelector(s).textContent === n, [tally, had]); // and so does the count
+    await other.close();
+    await sp.evaluate(() => localStorage.removeItem('clrd.fullswipe'));
+
     // Settings move Ack to the left and leave the right empty.
     await sp.goto(base + '/app/settings#swipe');
     // Each pick saves at once; Ack picked on the left leaves the right.
@@ -2233,7 +2319,7 @@ try {
     await lp.locator('[data-swipe-status]:not(:empty)').waitFor();
     assert.ok(await lp.getByLabel('Swipe left, button 1').isDisabled(), 'read-only after a refused save');
     await lctx.close();
-    console.log('ok: on a touch screen a part swipe shows the chosen buttons and acts only on a tap; swipe back, vertical, full and mouse drags change nothing; settings move them; a refused save is read-only');
+    console.log('ok: on a touch screen a part swipe shows the chosen buttons and acts only on a tap; swipe back, vertical, full and mouse drags change nothing; settings move them; a refused save is read-only; Full swipe acts and Remove cleared items are off until switched on');
   }
 
   // Web Push (#164): nothing asks for permission on load; the switch subscribes

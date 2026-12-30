@@ -41,6 +41,17 @@ them. **Copy** gives one block of text with each title, message and link. After
 In the Android app, press and hold a card to start, or choose **Select** in its
 menu, then tap the others. Back leaves selecting.
 
+## Swipe and cleared items
+
+On a touch screen, swipe a card part way to show its buttons, then tap one.
+Two switches under **Settings**, **Inbox** change how this browser behaves.
+Both are off by default and match the ones in the Android app:
+
+- **Full swipe acts**: a swipe all the way across runs the first button on
+  that side, the one nearest the edge. A clear can still be undone.
+- **Remove cleared items**: the Cleared page stays empty in this browser. The
+  server keeps its copy, and other devices still show it.
+
 ## Pinned notifications
 
 Publish with `"pinned": true` in the [native API](./SPEC.md) or MCP `send`.

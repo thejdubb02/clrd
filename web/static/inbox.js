@@ -28,6 +28,25 @@
   let seq = Number(shell.dataset.seq) || 0;
   let epoch = shell.dataset.epoch || ''; // the database seq belongs to
 
+  // Inbox switches kept in this browser, each with its checkbox in Settings.
+  const flag = k => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
+  document.querySelectorAll('[data-flag]').forEach(sw => {
+    sw.checked = flag(sw.dataset.flag);
+    sw.addEventListener('change', () => { try { localStorage.setItem(sw.dataset.flag, sw.checked ? '1' : '0'); } catch {} flipped(sw.dataset.flag); });
+  });
+  // "Remove cleared items": the Cleared page stays empty in this browser. The
+  // server keeps its copy, and a notification's own page still opens.
+  const drop = doc => {
+    const on = flag('clrd.drop');
+    doc.querySelectorAll('[data-dropped]').forEach(el => { el.hidden = !on; });
+    doc.querySelectorAll('[data-kept]').forEach(el => { el.hidden = on; });
+    if (!on) return;
+    const n = doc.querySelector('[data-live=views] a[href$="/app/cleared"] .count');
+    if (n) n.textContent = '0';
+    if (shell.dataset.view === 'cleared' && !permalink) doc.querySelector('[data-list]')?.replaceChildren();
+  };
+  drop(document);
+
   // Times are rendered in UTC on the server. Recent ones read as relative
   // ("5 min. ago"), the rest as a date in the reader's zone; the title keeps
   // the full time.
@@ -208,8 +227,7 @@
   // The ids of a Clear all waiting for its reply. Until it comes, live events
   // and refreshes leave the screen alone, so the stacks fade as one (#387).
   const clearing = new Map();
-  let stacking = false;
-  try { stacking = localStorage.getItem('clrd.stack') === '1'; } catch {}
+  let stacking = flag('clrd.stack');
   const stackOn = () => stacking && !new URLSearchParams(location.search).has('topic');
   const byTopic = cs => { const m = new Map(); for (const c of cs) m.set(c.dataset.topic, [...(m.get(c.dataset.topic) || []), c]); return m; };
   const isPinned = c => c.hasAttribute('data-pinned');
@@ -262,6 +280,7 @@
     drawPicks();
   }
   restack();
+  if (flag('clrd.drop')) tidy(); // the load may have emptied the list: say why without waiting for a refresh
   // Tap a stack to open or close it in place.
   list && list.addEventListener('click', e => {
     const s = e.target.closest('[data-stack]');
@@ -271,12 +290,6 @@
     if (!unfolded.delete(t)) unfolded.add(t);
     restack({ t, sel: '[data-stack-toggle]' });
   });
-  // The switch in Settings, and the same switch flipped in another tab.
-  const stackSw = $('[data-stack-setting]');
-  if (stackSw) {
-    stackSw.checked = stacking;
-    stackSw.addEventListener('change', () => { try { localStorage.setItem('clrd.stack', stackSw.checked ? '1' : '0'); } catch {} });
-  }
   const store = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* storage can be disabled */ } };
   const colors = window.clrdPalette;
   const appearance = colors.bindAppearance($('[data-theme-setting]'), fetch);
@@ -412,7 +425,16 @@
     });
     override.addEventListener('change', () => savePalette('/api/v1/devices/this', { theme: override.value }));
   }
-  addEventListener('storage', e => { if (e.key === 'clrd.stack') { stacking = e.newValue === '1'; restack(); tidy(); } });
+  // A switch flipped here, or in another tab: storage events skip the tab that wrote.
+  function flipped(key) {
+    if (key === 'clrd.stack') { stacking = flag(key); restack(); tidy(); }
+    if (key === 'clrd.drop') { drop(document); tidy(); refresh(); }
+  }
+  addEventListener('storage', e => {
+    flipped(e.key);
+    const sw = e.key && $(`[data-flag="${CSS.escape(e.key)}"]`);
+    if (sw) sw.checked = e.newValue === '1';
+  });
 
   // After-update What's new note (#580): per browser in localStorage.
   // First open ever records the version quietly; a newer version shows the
@@ -704,6 +726,7 @@
       const html = await r.text();
       if (mine !== gen) return;
       doc = new DOMParser().parseFromString(html, 'text/html');
+      drop(doc);
       // A Clear all that started while this page was loading: its reply comes
       // first, then a fresh load (#397).
       if (clearing.size || (list && list.querySelector('.is-leaving'))) return refresh();
@@ -902,9 +925,12 @@
 
   // Swipe on a touch screen (#161): a part swipe on a card slides it to show
   // the buttons Settings picked for that side, and nothing changes until one
-  // is tapped. The slide stops at the buttons, so a full swipe never acts; a
-  // mostly vertical drag scrolls as before. Mouse and keyboard keep the card's
-  // own buttons, which the revealed ones press, so Clear keeps its Undo.
+  // is tapped. The slide stops at the buttons, unless "Full swipe acts" is on in
+  // this browser: then it follows the finger across, and letting go past the
+  // midpoint between the buttons and the far edge presses the button nearest the
+  // edge (as in the Android app). A mostly vertical drag scrolls as before.
+  // Mouse and keyboard keep the card's own buttons, which the revealed ones
+  // press, so Clear keeps its Undo.
   const words = s => (s || '').split(' ').filter(Boolean);
   const sides = { start: words(shell.dataset.swipeStart), end: words(shell.dataset.swipeEnd) };
   const swipeFor = { clear: ['[data-act=dismiss]', 'Clear'], ack: ['[data-act=ack]', 'Ack'], snooze: ['[data-snooze-main]', 'Snooze'] }; // no Resolve control here, so it is skipped
@@ -952,7 +978,7 @@
     if (opened && opened !== card) shut(opened); // a touch or click anywhere else closes it
     drag = card && !picking && !e.target.closest('input, textarea, select, [data-swipe-tray]') ? { card, id: e.pointerId, x: e.clientX, y: e.clientY, from: card.x || 0, on: false } : null;
   });
-  document.addEventListener('pointermove', e => {
+  const follow = e => {
     if (!drag || e.pointerId !== drag.id) return;
     const { card } = drag;
     const rtl = getComputedStyle(card).direction === 'rtl';
@@ -964,16 +990,21 @@
       clearTimeout(hold); down = null; // not a long press on Snooze
       card.setPointerCapture(e.pointerId);
     }
-    const w = card.trayW, x = drag.from + dx;
+    const w = flag('clrd.fullswipe') ? Math.max(card.trayW, card.offsetWidth) : card.trayW, x = drag.from + dx;
     slide(card, card.tray.dataset.swipeTray === 'start' ? Math.min(Math.max(x, 0), w) : Math.max(Math.min(x, 0), -w));
-  });
+  };
+  document.addEventListener('pointermove', follow);
   const release = e => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (drag.on && e.type === 'pointerup') follow(e); // where the finger lifts decides, not the last move before it
     const { card, on, from } = drag;
     drag = null;
     if (!on) return;
     if (e.type === 'pointercancel') from ? slide(card, from) : shut(card); // the browser took the gesture: back to how it was
-    else if (Math.abs(card.x) > card.trayW / 2) { slide(card, Math.sign(card.x) * card.trayW); opened = card; } else shut(card);
+    else if (flag('clrd.fullswipe') && Math.abs(card.x) > (card.trayW + card.offsetWidth) / 2) {
+      const bs = card.tray.children;
+      bs[card.tray.dataset.swipeTray === 'start' ? bs.length - 1 : 0].click();
+    } else if (Math.abs(card.x) > card.trayW / 2) { slide(card, Math.sign(card.x) * card.trayW); opened = card; } else shut(card);
   };
   document.addEventListener('pointerup', release);
   document.addEventListener('pointercancel', release);
