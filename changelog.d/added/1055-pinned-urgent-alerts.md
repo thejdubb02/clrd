@@ -1,1 +1,0 @@
-- Pin notifications through the API or MCP to keep them at the top of the web inbox until cleared or resolved. On Android, enable full-screen priority 5 alerts for selected topics.

@@ -1,1 +1,0 @@
-- Android cards show tags, Urgent and Pinned badges, a Mark button and a green Clear button.

@@ -3,6 +3,84 @@
 Older versions, newest first, moved out of [CHANGELOG.md](CHANGELOG.md)
 so the server binary carries only the recent ones.
 
+## 0.3.0 - 2026-12-30
+
+### Added
+
+- Token expiry: the web Add a service page now accepts an optional expiry, in-flight stream writes stop at token expiry instead of waiting for the write timeout, and browser setup counts only unexpired admin tokens across the parent chain (#1040).
+- Sign in to the web inbox from a trusted login proxy header (Authelia, Authentik, Tinyauth) by setting `CLRD_PROXY_AUTH_HEADER` and `CLRD_TRUSTED_PROXIES` (#1054).
+- Pin notifications through the API or MCP to keep them at the top of the web inbox until cleared or resolved. On Android, enable full-screen priority 5 alerts for selected topics.
+- Android: per-topic built-in monochrome status bar icons (`alert`, `bell`, `bolt`, `calendar`, `chat`, `check`, `code`, `home`, `mail`, `money`, `server`, `shield`), pickable in Settings and settable through `PUT /api/v1/topics/{topic}` and the `set_topic` MCP tool (#1056).
+- Android can use an optional local address for the same server and fall back to its regular address without losing its place in sync.
+- Read-only Atom 1.0 feed per topic at `GET /{topic}/atom`, supporting `?token=` URL authentication for feed readers and dashboards alongside standard header and `?auth=` credentials.
+- Live cards show when a monitor last checked in, when it goes quiet, and an optional recovery note that stays until you clear it.
+- Watches can check prices or health URLs, alert once, and keep their cards current without ringing again. Set them up in web Settings, over the API, or through MCP.
+- Server, Web, MCP: Incoming webhook templates can now render reply action buttons (`actions`), outgoing webhooks support templated URLs, custom HTTP methods (`method`), and write-only secret headers (`headers` / `has_headers`) while marking cards `actioned` or `failed` on action hook results, and a built-in `seerr` template adds Approve/Deny buttons for Jellyseerr and Overseerr requests (#1096).
+- Android: a new Admin screens switch in Settings, Integrations, off by
+  default. Turn it on to open the server's own web pages inside the app, for
+  watches, webhooks, templates, color rules and stats. The page is signed in
+  with a session that ends when you leave it and never gets this phone's token.
+  If the server cannot be reached then, the app keeps trying to end it.
+- The web inbox has two switches the Android app already had, both off by
+  default and kept in each browser: "Full swipe acts" runs the first button
+  when you swipe a card all the way across on a touch screen, and "Remove
+  cleared items" keeps the Cleared page empty there while the server keeps
+  its copy.
+- Android cards show tags, Urgent and Pinned badges, a Mark button and a green Clear button.
+- Android displays saved card colors and themes. Use web Settings to edit them.
+- Search Android notifications by title, message or tag. Clear all includes Undo.
+- Choose which linked devices alert from the Android Send dialog. Other readers still get the card quietly.
+- Android offers Tonight, Tomorrow, a custom snooze time and timed topic silences.
+- Show cover art and posters on cards from an image URL. clrd fetches, resizes
+  and stores the picture as an attachment. Works with API and MCP sends,
+  ntfy Attach URLs, and the Sonarr, Radarr and Jellyfin webhook templates (#1083).
+- Select several notifications in the web inbox, the desktop window and the
+  Android app, then copy, acknowledge, snooze, mark, clear or restore them
+  together. Copy gives one block of text with each title, message and link.
+  Undo after a Clear puts back only what that device cleared, never one
+  another device cleared first.
+- Fixed notification links, event polling during writes, ntfy delay validation,
+  imported-token sign-in, IPv6 local commands, and MCP reply wait limits.
+  Improved SDK error and timeout handling. Saved settings and sender drafts
+  survive live updates, push setup can be retried, and overlapping clears
+  and subscription saves no longer interrupt one another. Successful webhook
+  deliveries are recorded during shutdown. A refused webhook keeps what was
+  typed (except the secret), and the form shows only the fields its kind
+  uses. F-Droid version names follow the latest release tag.
+
+### Changed
+
+- Privacy page: lists your privacy rights, why each kind of data is kept, how a request is verified and how someone can ask on your behalf.
+- Android: the inbox Send button is now off by default, so it no longer covers a card's Clear while the Undo toast shows. Turn it on in Settings, Inbox, Send button.
+- clrd automatically removes expired access keys, their watches and their linked devices at startup and during hourly cleanup.
+- The web Settings page is easier to scan. A side list (a row of links on a
+  phone) opens one group at a time, and search still finds a setting in any
+  group. Subscribe, cleared-message keep time, link previews and icon for each
+  topic now sit in one Topics table. Each setting has one short line, with
+  the detail under "Learn more". Swipe buttons, snooze times and cleared
+  messages save as you change them and say "Saved.", and adding a webhook or
+  template opens from a button. Old links to a setting still work.
+
+### Fixed
+
+- The lists for signing a browser or phone back in as an old device now show each device's browser and system and when it was last seen (or linked), so two devices with the same name no longer look identical.
+- A GitHub hook no longer drops a close that arrives before clrd has saved the new issue's number: clrd holds it for up to an hour and resolves the notification once the number is saved.
+- Android shows the full-screen alert for a priority 5 alert it missed while offline, when the alert is under five minutes old, and closes the alert screen as soon as the alert is acknowledged, cleared or resolved on another device. The server now refuses a tray swipe that would clear a pinned notification, so older app builds can no longer clear a pin by swiping it.
+- Starting a different desktop link now returns an error while a link is waiting. On Android, late replies no longer replace a newer pairing dialog or restore a closed agent invite.
+- Every docs page now has its own search description, taken from its opening text, instead of one shared line.
+- Outgoing webhooks no longer retry a waiting delivery with a method you changed since. For plain webhooks, answering a card again (say Deny after Approve) drops the older answer still waiting for a retry and its mark on the card. After an upgrade from an earlier version, plain webhook answers still waiting for a retry are not sent, since a newer answer may have replaced them. They show as failed in the webhook's deliveries; to send one, reopen the card and answer it again.
+- Switching an outgoing webhook with a custom HTTP method to Discord, Slack or GitHub in Settings now saves cleanly. The OpenAPI schema lists `failed` as a notification mark, saving a Discord webhook after a rollback no longer drops its message IDs or waiting edits, and a delivery outcome stays recorded even if writing the card mark fails.
+- Android: clearing several cards in a row no longer drops a leaving card below the next one before it closes.
+- Android keeps signed-out servers when adding another server, keeps visible notifications in the tray after swipes, reports lost Do Not Disturb bypass on shared sound channels, retries unreadable approval prompts, saves server edits only after a successful test, checks the server database before saving missed notifications, and sends queued Ack, Clear and Snooze taps only to the server database they were made against.
+- Desktop sync can connect to plain HTTP servers at IPv6 literal addresses, backs off between repeated stream resets, and keeps a waiting device link and its check number while the server is slow.
+- `/sitemap.xml` is valid XML again, so search engines can read it. Its first line was sent with an escaped `<`.
+
+### Security
+
+- The web pages send a Strict-Transport-Security header when the server is reached over HTTPS, so browsers stop trying plain HTTP. Plain HTTP installs are unchanged.
+- Keep Android token drafts out of saved activity state, scope agent invites to their server sign-in, reuse the right client certificate when relinking, open only short web links from the tray, and require HTTPS downloads from HTTPS desktop update feeds.
+- The Docker image now runs on the Debian 13 distroless base. The Debian 12 base still trusts the emSign ECC Root CA - G3, whose intermediate keys were exposed (CVE-2026-144304); the Debian 13 certificate store no longer includes it, so outbound TLS from the server no longer accepts certificates chained to it.
+
 ## 0.2.0 - 2026-12-04
 
 ### Added

@@ -1,1 +1,0 @@
-- Sign in to the web inbox from a trusted login proxy header (Authelia, Authentik, Tinyauth) by setting `CLRD_PROXY_AUTH_HEADER` and `CLRD_TRUSTED_PROXIES` (#1054).
