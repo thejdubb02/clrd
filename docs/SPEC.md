@@ -855,6 +855,26 @@ scheme.
   one never falls back), cross-origin writes are blocked by `sameOrigin`, ntfy
   routes never accept the header, and proxy-authenticated sessions cannot link
   a phone, approve browser pairings, or register Web Push subscriptions.
+- **OpenID Connect (#1119):** off by default. Set `CLRD_OIDC_ISSUER`,
+  `CLRD_OIDC_CLIENT_ID` and `CLRD_OIDC_CLIENT_SECRET` together to show a
+  "Sign in with OpenID Connect" button on the web login page (partial setup
+  refuses to start). `CLRD_OIDC_CLAIM` picks the ID token claim used as the
+  user name (default `preferred_username`). `GET /api/v1/oidc/login` starts the
+  authorization code flow with PKCE (`S256`), `state` and `nonce`, and
+  `GET /api/v1/oidc/callback` exchanges the code and verifies the ID token
+  signature against the provider's JWKS (`RS256` and `ES256` only; `alg: none`
+  and HMAC algorithms are always rejected) along with `iss`, `aud` (and `azp`
+  when multiple audiences are present), `exp`, `nbf` and `nonce`. The issuer
+  must use `https` (`http` is allowed only for loopback). Outbound calls go
+  only to the configured issuer and the endpoints it publishes. The claim value
+  matches an existing `person` user in `people` by exact name (never an
+  `agent`, and never creates a user). On success clrd sets an HttpOnly
+  `clrd_session` cookie backed by an `oidc-<id>` token that lasts at most 7
+  days and has the same limits as a proxy session: `read` and `publish` scopes,
+  `approve` denied, never `admin`, access governed by `people.grants` on every
+  request, and no phone linking, browser pairing approval or Web Push
+  registration. Codes, tokens and the client secret are never logged, ntfy
+  routes are unaffected, and token login keeps working.
 - Bootstrap: first start with no users prints a one-time admin setup URL to the log.
   `clrd token create --name pixel-9 --scope read,publish` on the CLI.
 - Basic auth (`user:token`) and `?auth=` query param accepted for ntfy-client compatibility.
@@ -1686,6 +1706,13 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   `Remote-User`) accepted from listed `CLRD_TRUSTED_PROXIES` peers to sign in
   an existing person user on the web inbox and native API (section 4). Requires
   `CLRD_TRUSTED_PROXIES` to be set.
+  `CLRD_OIDC_ISSUER`, `CLRD_OIDC_CLIENT_ID`, `CLRD_OIDC_CLIENT_SECRET`
+  (unset; off): OpenID Connect provider settings for web inbox sign-in
+  (section 4). All three must be set together; partial setup refuses to start.
+  `CLRD_OIDC_ISSUER` must use `https` (`http` only for loopback).
+  `CLRD_OIDC_CLAIM` (`preferred_username`): ID token claim matched against an
+  existing `person` user's exact name. `CLRD_OIDC_CLIENT_SECRET` is never
+  returned by `GET /api/v1/server` or logged.
   `CLRD_HOOK_ALLOW` (`on`; `off` locks the webhook allow list of section 5
   empty, whatever is saved, and no token can change it).
   `CLRD_WATCH_ALLOW` (unset): comma-separated exact IP:port pairs that
@@ -1712,8 +1739,10 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
 - Tests: `go test ./...` must cover publish, external_id upsert, each state
   change, replay from seq, and the two-client sync proof (issue #1).
 - No telemetry. The server fetches favicons and link previews on request
-  (section 2.1). When configured, it also sends outgoing webhooks (section 5)
-  and Web Push (section 9).
+  (section 2.1). When configured, it also sends outgoing webhooks (section 5),
+  Web Push (section 9), and OpenID Connect discovery, token exchange and JWKS
+  requests only to the configured issuer and the endpoints it publishes
+  (section 4).
 
 ## 8. Android
 

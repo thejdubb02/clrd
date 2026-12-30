@@ -82,6 +82,13 @@ type Options struct {
 	// matches TrustedProxies (never implicitly trusted when TrustedProxies is empty).
 	ProxyAuthHeader string
 
+	// OpenID Connect web sign-in (#1119). Off by default; set Issuer, ClientID
+	// and ClientSecret together. Claim defaults to "preferred_username".
+	OIDCIssuer       string // CLRD_OIDC_ISSUER
+	OIDCClientID     string // CLRD_OIDC_CLIENT_ID
+	OIDCClientSecret string // CLRD_OIDC_CLIENT_SECRET (never logged or returned by /api/v1/server)
+	OIDCClaim        string // CLRD_OIDC_CLAIM, default "preferred_username"
+
 	Config          string // CLRD_CONFIG, JSON users and tokens applied at startup (#155)
 	NtfyTemplateDir string // CLRD_NTFY_TEMPLATE_DIR, unset disables on-disk templates (#843)
 }
@@ -199,6 +206,15 @@ func ConfigFromEnv() (Options, error) {
 			return o, errors.New("CLRD_PROXY_AUTH_HEADER: set CLRD_TRUSTED_PROXIES to the addresses of your proxies")
 		}
 		o.ProxyAuthHeader = h
+	}
+	o.OIDCIssuer = strings.TrimSpace(os.Getenv("CLRD_OIDC_ISSUER"))
+	o.OIDCClientID = strings.TrimSpace(os.Getenv("CLRD_OIDC_CLIENT_ID"))
+	o.OIDCClientSecret = strings.TrimSpace(os.Getenv("CLRD_OIDC_CLIENT_SECRET"))
+	o.OIDCClaim = strings.TrimSpace(os.Getenv("CLRD_OIDC_CLAIM"))
+	if oc, err := checkOIDCConfig(o.OIDCIssuer, o.OIDCClientID, o.OIDCClientSecret, o.OIDCClaim); err != nil {
+		return o, err
+	} else if oc != nil {
+		o.OIDCClaim = oc.claim
 	}
 	return o, nil
 }
@@ -332,6 +348,7 @@ type Server struct {
 	setupCode    string
 	pairMu       sync.Mutex
 	pairs        map[string]*pairing // browser sign-ins waiting for approval, by code (pair.go)
+	oidc         *oidcClient         // nil when OIDC web sign-in is off (#1119)
 
 	settingsChanged signal // fires after every settings change
 	devicesChanged  signal // fires when a stream connects, catches up or ends (#300)
@@ -398,6 +415,16 @@ func New(opt Options) (*Server, error) {
 		}
 		opt.ProxyAuthHeader = h
 	}
+	oidcClient, err := checkOIDCConfig(opt.OIDCIssuer, opt.OIDCClientID, opt.OIDCClientSecret, opt.OIDCClaim)
+	if err != nil {
+		return nil, err
+	}
+	if oidcClient != nil {
+		opt.OIDCIssuer = oidcClient.issuer
+		opt.OIDCClientID = oidcClient.clientID
+		opt.OIDCClientSecret = oidcClient.clientSecret
+		opt.OIDCClaim = oidcClient.claim
+	}
 	if opt.NtfyTemplateDir != "" {
 		info, err := os.Stat(opt.NtfyTemplateDir)
 		if err != nil {
@@ -415,7 +442,7 @@ func New(opt Options) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{opt: opt, baseSet: baseSet, db: db, log: opt.Logger, mux: http.NewServeMux(), prefix: strings.TrimSuffix(base.Path, "/"),
-		pwLimit: newLimiter(10, time.Minute), tokLimit: perMinute(opt.RateToken), topicLimit: perMinute(opt.RateTopic)}
+		pwLimit: newLimiter(10, time.Minute), tokLimit: perMinute(opt.RateToken), topicLimit: perMinute(opt.RateTopic), oidc: oidcClient}
 	if opt.NtfyRequestsPerMinute > 0 {
 		s.ntfyReqLimit = perMinute(opt.NtfyRequestsPerMinute)
 	}
@@ -576,6 +603,7 @@ func (s *Server) effectiveEnv() map[string]string {
 		"CLRD_IMAGE_ALLOW": strings.Join(imageAllow, ","),
 		"CLRD_RATE_TOKEN":  rate(o.RateToken), "CLRD_RATE_TOPIC": rate(o.RateTopic), "CLRD_TRUSTED_PROXIES": strings.Join(proxies, ","),
 		"CLRD_PROXY_AUTH_HEADER": o.ProxyAuthHeader, "CLRD_CONFIG": o.Config, "CLRD_HOOK_ALLOW": hookAllow, "CLRD_METRICS": metrics,
+		"CLRD_OIDC_ISSUER": o.OIDCIssuer, "CLRD_OIDC_CLIENT_ID": o.OIDCClientID, "CLRD_OIDC_CLAIM": o.OIDCClaim,
 		"CLRD_NTFY_TEMPLATE_DIR":     o.NtfyTemplateDir,
 		"CLRD_NTFY_IMPLICIT_UPLOADS": implicitUploads, "CLRD_NTFY_CACHE_TOPICS": strings.Join(o.NtfyCacheTopics, ","),
 		"CLRD_NTFY_REQUESTS_PER_MINUTE": rate(o.NtfyRequestsPerMinute), "CLRD_NTFY_MAX_SUBSCRIPTIONS": rate(o.NtfyMaxSubscriptions),
@@ -898,6 +926,7 @@ func (s *Server) routesSetup() {
 	s.route("GET /setup", s.handleSetup)
 	s.route("POST /setup", s.handleSetup)
 	s.route("POST /api/v1/session", s.handleSession)
+	s.oidcRoutes()
 	s.settingsRoutes()
 	s.fetchRoutes()
 	s.watchRoutes()

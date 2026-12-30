@@ -226,14 +226,14 @@ func (s *Server) userRoutes() {
 		var gone []string
 		_, err := s.write(r.Context(), func(tx *sql.Tx) ([]Event, error) {
 			var n int
-			if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM tokens WHERE user_id = ? AND id NOT LIKE 'proxy-%'`, id).Scan(&n); err != nil {
+			if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM tokens WHERE user_id = ? AND id NOT LIKE 'proxy-%' AND id NOT LIKE 'oidc-%'`, id).Scan(&n); err != nil {
 				return nil, err
 			}
 			if n > 0 {
 				return nil, errf(409, "conflict", "the user still has tokens: detach them first")
 			}
 			var err error
-			if gone, err = dropTokens(r.Context(), tx, `SELECT id FROM tokens WHERE user_id = ? AND id LIKE 'proxy-%'`, id); err != nil {
+			if gone, err = dropTokens(r.Context(), tx, `SELECT id FROM tokens WHERE user_id = ? AND (id LIKE 'proxy-%' OR id LIKE 'oidc-%')`, id); err != nil {
 				return nil, err
 			}
 			res, err := tx.ExecContext(r.Context(), `DELETE FROM people WHERE id = ?`, id)
@@ -273,7 +273,7 @@ func (s *Server) userRoutes() {
 		err := s.changeSubs(r.Context(), owner, nil, true, "", func(tx *sql.Tx, _ bool) error {
 			// Only a typed-in token: a browser or phone follows the token it came from.
 			res, err := tx.ExecContext(r.Context(), `UPDATE tokens SET user_id = NULLIF(?, '') WHERE id = ?
-			  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
+			  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT LIKE 'oidc-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
 			  AND NOT `+anonymousWhere, *in.User, id)
 			if err != nil && strings.Contains(err.Error(), "FOREIGN KEY") {
 				return errf(400, "bad_request", "no user %q", *in.User)

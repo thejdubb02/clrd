@@ -1346,3 +1346,39 @@ func TestWebSaveHookSwitchPUTToDiscord(t *testing.T) {
 		t.Errorf("keep: kind=%q method=%q, want plain and PUT", h.Kind, h.Method)
 	}
 }
+
+// Issue #1119: when OIDC is configured, the sign-in page shows the OpenID
+// Connect button (and error alert on ?error=oidc), and hides it when off.
+func TestWebOIDCSignInPage(t *testing.T) {
+	// Off by default: sign-in page does not show OIDC button.
+	_, tsOff, _ := realServer(t)
+	code, body, _ := fetch(t, http.DefaultClient, tsOff.URL+"/app")
+	if code != 401 || strings.Contains(body, "data-oidc") || strings.Contains(body, "/api/v1/oidc/login") {
+		t.Fatalf("/app with OIDC off: code=%d, unexpectedly showed OIDC button", code)
+	}
+
+	// Enabled: sign-in page shows OIDC button and error=oidc alert.
+	s, err := server.New(server.Options{
+		DB:               filepath.Join(t.TempDir(), "clrd.db"),
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OIDCIssuer:       "https://auth.example.com",
+		OIDCClientID:     "clrd-web",
+		OIDCClientSecret: "secret-value",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	mountWeb(s, "", false)
+	ts := httptest.NewServer(s)
+	t.Cleanup(ts.Close)
+
+	code, body, _ = fetch(t, http.DefaultClient, ts.URL+"/app")
+	if code != 401 || !strings.Contains(body, "Sign in with OpenID Connect") || !strings.Contains(body, `/api/v1/oidc/login?next=%2Fapp`) {
+		t.Fatalf("/app with OIDC on: code=%d, missing OIDC sign-in button", code)
+	}
+	code, body, _ = fetch(t, http.DefaultClient, ts.URL+"/app?error=oidc")
+	if code != 401 || !strings.Contains(body, "OpenID Connect sign-in failed") {
+		t.Fatalf("/app?error=oidc: code=%d, missing OIDC failure alert", code)
+	}
+}

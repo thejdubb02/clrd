@@ -80,6 +80,13 @@ func (t *Token) Limited() bool { return t.limited() }
 // IsProxy reports whether the token represents a trusted-proxy sign-in (#1054).
 func (t *Token) IsProxy() bool { return t != nil && strings.HasPrefix(t.ID, "proxy-") }
 
+// IsOIDC reports whether the token represents an OpenID Connect web session (#1119).
+func (t *Token) IsOIDC() bool { return t != nil && strings.HasPrefix(t.ID, "oidc-") }
+
+// IsWebOnly reports whether the token is a proxy or OIDC web session, which
+// cannot link a phone, approve a browser pairing or register Web Push.
+func (t *Token) IsWebOnly() bool { return t.IsProxy() || t.IsOIDC() }
+
 // may reports whether the token may use scope on topic. Topic "" asks only
 // about the scope. Every topic check goes through here.
 func (t *Token) may(scope, topic string) bool {
@@ -419,7 +426,7 @@ func (s *Server) RotateToken(ctx context.Context, tok *Token, id string) (string
 	var gone []string
 	_, err := s.write(ctx, func(tx *sql.Tx) ([]Event, error) {
 		res, err := tx.ExecContext(ctx, `UPDATE tokens SET hash = ? WHERE id = ? AND config = 0 AND NOT `+anonymousWhere+`
-		  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
+		  AND id NOT IN (SELECT token_id FROM sessions) AND id NOT LIKE 'pushover-%' AND id NOT LIKE 'proxy-%' AND id NOT LIKE 'oidc-%' AND id NOT IN (SELECT token_id FROM gotify_apps)
 		  AND id NOT IN (SELECT token_id FROM users)`, hashToken(raw), id)
 		if err == nil {
 			err = tokenMiss(ctx, tx, res, id, "only a typed-in token is rotated: make a new Gotify or Pushover key, an ntfy password or a CLRD_CONFIG entry instead")
@@ -616,7 +623,11 @@ func (s *Server) Authenticate(r *http.Request) *Token {
 func (s *Server) auth(r *http.Request, cookie bool) *Token {
 	if authHeader(r) != "" {
 		raw, _ := rawToken(r, false)
-		return s.lookupToken(r.Context(), raw)
+		t := s.lookupToken(r.Context(), raw)
+		if t.IsOIDC() {
+			return nil
+		}
+		return t
 	}
 	if !cookie {
 		return nil
@@ -709,6 +720,18 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string,
 		SameSite: http.SameSiteLaxMode, Secure: s.https(r) || r.Header.Get("X-Forwarded-Proto") == "https"}) // behind a TLS proxy; a spoofed header only adds Secure
 }
 
+// safeNext keeps only a clean same-site path for sign-in redirects, else /app.
+// Parse first: a control character fails url.Parse, http.Redirect then skips
+// its cleaning, and a browser strips "/\t/evil.com" to "//evil.com". No
+// backslash anywhere: http.Redirect cleans "/./\evil.com" to "/\evil.com".
+func safeNext(next string) string {
+	if u, err := url.Parse(next); err != nil || u.Scheme != "" || u.Host != "" ||
+		!strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
+		return "/app"
+	}
+	return next
+}
+
 // handleSession signs a browser in: JSON {"token"} or a form post with
 // token and optional next.
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) error {
@@ -730,14 +753,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) error {
 	} else if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	// Parse first: a control character fails url.Parse, http.Redirect then
-	// skips its cleaning, and a browser strips "/\t/evil.com" to "//evil.com".
-	// No backslash anywhere: http.Redirect cleans "/./\evil.com" to "/\evil.com".
-	next := in.Next
-	if u, err := url.Parse(next); err != nil || u.Scheme != "" || u.Host != "" ||
-		!strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
-		next = "/app"
-	}
+	next := safeNext(in.Next)
 	t := s.lookupToken(r.Context(), strings.TrimSpace(in.Token))
 	if t == nil && isForm { // back to the page, which shows the error (issue #14)
 		u, err := url.Parse(next)
@@ -1091,7 +1107,7 @@ func (s *Server) endSession(r *http.Request, keep string) error {
 		return nil
 	}
 	var id string
-	err = s.db.QueryRowContext(r.Context(), `SELECT token_id FROM sessions JOIN tokens ON id = token_id WHERE hash = ?`,
+	err = s.db.QueryRowContext(r.Context(), `SELECT id FROM tokens WHERE hash = ? AND (id IN (SELECT token_id FROM sessions) OR id LIKE 'oidc-%')`,
 		hashToken(c.Value)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && id == keep {
 		return nil

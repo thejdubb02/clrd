@@ -214,7 +214,11 @@ Create with POST /api/v1/watches or MCP create_watch. Input fields: topic, url, 
     <p class="text-body text-sm/relaxed">Your notifications are private to your clrd server. Paste a token to sign in on this browser. On a new server, open the setup link it printed to its log first.</p>
   </header>
   {{if .Failed}}<div class="alert" data-variant="destructive" role="alert">{{template "i-circle-alert"}}<h2>That token did not work</h2><section>Check it and try again.</section></div>{{end}}
+  {{if .OIDCFailed}}<div class="alert" data-variant="destructive" role="alert">{{template "i-circle-alert"}}<h2>OpenID Connect sign-in failed</h2><section>Your provider did not sign you in, or your account does not match a user on this server.</section></div>{{end}}
   {{if .SignedOut}}<div class="alert" role="status" data-signed-out>{{template "i-circle-alert"}}<h2>This browser was signed out</h2><section>Another device unlinked it, or its token was revoked. Sign in again to keep using it here.</section></div>{{end}}
+  {{if .OIDC}}<section class="grid gap-3 border-b pb-6" data-oidc>
+    <a class="btn w-full" data-variant="primary" data-size="lg" href="{{base}}/api/v1/oidc/login?next={{.Path | urlquery}}">Sign in with OpenID Connect</a>
+  </section>{{end}}
   <form class="signin-form" method="post" action="{{base}}/api/v1/session">
     <div class="field"{{if .Failed}} data-invalid="true"{{end}}>
       <label for="token">Token</label>

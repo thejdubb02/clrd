@@ -142,8 +142,8 @@ func (s *Server) pairRoutes() {
 		return nil
 	})
 	s.api("POST /api/v1/pair/{code}/approve", func(w http.ResponseWriter, r *http.Request, tok *Token) error {
-		if tok.IsProxy() {
-			return errf(403, "forbidden", "approving a browser sign-in is not available for proxy-authenticated sessions")
+		if tok.IsWebOnly() {
+			return errf(403, "forbidden", "approving a browser sign-in is not available for proxy or OpenID Connect sessions")
 		}
 		return s.decidePair(w, r, tok, true)
 	})
@@ -269,7 +269,7 @@ func (s *Server) handlePairPage(w http.ResponseWriter, r *http.Request) error {
 		return s.renderPairPage(w, map[string]any{"Msg": "That code expired or was already used. Make a new one on the computer."})
 	}
 	data := map[string]any{"Code": code, "Name": name}
-	if tok := s.auth(r, true); tok != nil && !tok.IsProxy() {
+	if tok := s.auth(r, true); tok != nil && !tok.IsWebOnly() {
 		data["As"] = tok.Name
 		// A browser signed out by cleared cookies can take its old row back (#1012).
 		if ds, err := s.Devices(r.Context(), tok); err == nil {

@@ -170,6 +170,45 @@
     "security": []
    }
   },
+  "/api/v1/oidc/callback": {
+   "get": {
+    "description": "Completes an OpenID Connect web sign-in: verifies state, exchanges the authorization code with PKCE, checks the ID token signature (RS256 or ES256), issuer, audience, expiry and nonce, matches an existing person user by the configured claim, sets a 7-day clrd_session cookie, and redirects to next. Returns 404 when OpenID Connect is not configured.",
+    "responses": {
+     "303": {
+      "description": "Redirect to next on success, or to /app?error=oidc on failure."
+     },
+     "404": {
+      "description": "OpenID Connect sign-in is not configured."
+     }
+    },
+    "security": [],
+    "summary": "OpenID Connect sign-in callback",
+    "tags": [
+     "auth"
+    ]
+   }
+  },
+  "/api/v1/oidc/login": {
+   "get": {
+    "description": "Starts an OpenID Connect web sign-in using the authorization code flow with PKCE, state and nonce. Redirects to the configured provider. Returns 404 when OpenID Connect is not configured.",
+    "responses": {
+     "302": {
+      "description": "Redirect to the OpenID Connect provider's authorization endpoint."
+     },
+     "303": {
+      "description": "Redirect to /app?error=oidc if discovery failed."
+     },
+     "404": {
+      "description": "OpenID Connect sign-in is not configured."
+     }
+    },
+    "security": [],
+    "summary": "Start OpenID Connect web sign-in",
+    "tags": [
+     "auth"
+    ]
+   }
+  },
   "/api/v1/session": {
    "post": {
     "summary": "Web sign-in: swap a token for a session cookie",

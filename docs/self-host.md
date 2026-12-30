@@ -191,6 +191,10 @@ browsers. Ctrl or Cmd+K still opens the command palette. Agents can send
 | `CLRD_NTFY_MAX_SUBSCRIPTIONS` | `0` (off) | Maximum open ntfy subscriptions per client address. A finite poll uses no subscription slot. A rejected open subscription gets 429 without a retry time. |
 | `CLRD_TRUSTED_PROXIES` | unset | Comma-separated CIDRs or addresses of your reverse proxies, for example `127.0.0.1,172.16.0.0/12`. Only these may set the client address with `X-Forwarded-For`, the link scheme with `X-Forwarded-Proto`, or sign in a user with `CLRD_PROXY_AUTH_HEADER`. Unset, any loopback or private-network peer may set `X-Forwarded-For` and `X-Forwarded-Proto`, but `CLRD_PROXY_AUTH_HEADER` is never trusted. |
 | `CLRD_PROXY_AUTH_HEADER` | unset (off) | HTTP header name (for example `Remote-User`) that a login proxy sets to the signed-in clrd user's name, so the web inbox needs no second login. Requires `CLRD_TRUSTED_PROXIES`; requests from any unlisted address ignore the header. See [Sign in from a login proxy](#sign-in-from-a-login-proxy). |
+| `CLRD_OIDC_ISSUER` | unset (off) | OpenID Connect issuer URL (`https`, or `http` only for loopback) for web inbox sign-in. Must be set with `CLRD_OIDC_CLIENT_ID` and `CLRD_OIDC_CLIENT_SECRET`. See [Sign in with OpenID Connect](#sign-in-with-openid-connect). |
+| `CLRD_OIDC_CLIENT_ID` | unset (off) | OpenID Connect client ID. Must be set with `CLRD_OIDC_ISSUER` and `CLRD_OIDC_CLIENT_SECRET`. |
+| `CLRD_OIDC_CLIENT_SECRET` | unset (off) | OpenID Connect client secret. Never logged or returned by `GET /api/v1/server`. |
+| `CLRD_OIDC_CLAIM` | `preferred_username` | ID token claim matched by exact name against an existing `person` user in clrd (for example `preferred_username` or `email`). |
 | `CLRD_IMAGE_ALLOW` | unset | Comma-separated IP:port pairs to allow for [card image fetches](card-images.md). By default only public destinations on ports 80 and 443 are allowed. An entry like `192.168.1.10:8096` allows that exact destination. |
 | `CLRD_HOOK_ALLOW` | `on` | `off` locks the [webhook LAN allow list](integrations/webhooks-out.md#receivers-on-your-lan) empty: webhooks reach only public addresses on ports 80 and 443, whatever an admin saved, and no token can change it. Set it on a box that runs other services on loopback or a private network. |
 | `CLRD_WATCH_ALLOW` | unset | Extra exact IP:port pairs that [watches](watches.md#source-access) may contact, comma-separated. Only public addresses on ports 80 and 443 are allowed by default. |
@@ -198,8 +202,9 @@ browsers. Ctrl or Cmd+K still opens the command palette. Agents can send
 | `CLRD_CONFIG` | unset | A JSON file of users and tokens applied at every start. See [Users and tokens in a config file](#users-and-tokens-in-a-config-file). |
 
 `GET /api/v1/server` with an admin token returns every one of these as in
-effect, defaults filled in, so an agent can check a setup. They change only by
-setting the variable and restarting.
+effect, defaults filled in (except `CLRD_OIDC_CLIENT_SECRET`, which is never
+returned), so an agent can check a setup. They change only by setting the
+variable and restarting.
 
 ## More than one server on a phone
 
@@ -362,6 +367,49 @@ clrd.example.com {
 		reverse_proxy clrd:8080
 	}
 }
+```
+
+### Sign in with OpenID Connect
+
+Optional and off by default. Set `CLRD_OIDC_ISSUER`, `CLRD_OIDC_CLIENT_ID` and
+`CLRD_OIDC_CLIENT_SECRET` to let people sign in to the web inbox through an
+OpenID Connect provider such as Authelia, Authentik, Keycloak or Google. clrd
+refuses to start if only some of these variables are set, or if the issuer URL
+is not `https` (`http` is allowed only for loopback).
+
+Register this redirect URI in your provider:
+
+```
+https://clrd.example.com/api/v1/oidc/callback
+```
+
+Include any sub-path from `CLRD_BASE_URL` if you run clrd under one (for
+example `https://example.com/clrd/api/v1/oidc/callback`).
+
+clrd uses the authorization code flow with PKCE (`S256`), `state` and `nonce`,
+and verifies ID tokens with `RS256` or `ES256` keys from the provider's JWKS.
+Outbound calls go only to the configured issuer and the endpoints it publishes.
+
+By default, clrd reads the `preferred_username` claim from the ID token; set
+`CLRD_OIDC_CLAIM` (for example `email` for Google) to pick another claim. The
+claim value must match an existing `person` user's exact name (create users
+with `POST /api/v1/users` or in `CLRD_CONFIG`). Agent users are rejected, and
+clrd never creates users automatically.
+
+An OIDC web session lasts at most 7 days and has the same limits as a
+proxy-authenticated session: `read` and `publish` scoped to the user's grants
+on every request, `approve` denied, never `admin`, and no phone linking,
+browser pairing approval or Web Push registration. Token login and ntfy routes
+keep working unchanged.
+
+Example environment variables for Authelia, Authentik or Keycloak:
+
+```sh
+CLRD_BASE_URL=https://clrd.example.com
+CLRD_OIDC_ISSUER=https://auth.example.com
+CLRD_OIDC_CLIENT_ID=clrd
+CLRD_OIDC_CLIENT_SECRET=your-client-secret
+CLRD_OIDC_CLAIM=preferred_username
 ```
 
 ## Publish and subscribe from the command line

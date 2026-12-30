@@ -109,13 +109,15 @@ type webAPI struct{ s *server.Server }
 // ponytail: the page lists up to 500 rows per state (the counts are exact); add paging if an inbox needs more on screen.
 const webLimit = 500
 
+func (a webAPI) OIDCEnabled() bool { return a.s.OIDCEnabled() }
+
 func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 	tok := a.s.Authenticate(r)
 	if tok == nil {
 		return web.Snapshot{}, web.ErrUnauthorized
 	}
 	ctx := r.Context()
-	snap := web.Snapshot{Seq: a.s.CurrentSeq(), Epoch: a.s.Epoch(), Me: tok.Name, MeID: tok.ID, ProxyAuth: tok.IsProxy()} // seq first, so replay cannot skip an event
+	snap := web.Snapshot{Seq: a.s.CurrentSeq(), Epoch: a.s.Epoch(), Me: tok.Name, MeID: tok.ID, ProxyAuth: tok.IsWebOnly()} // seq first, so replay cannot skip an event
 	// One notification's link (#814): in a topic it may not read, not found too.
 	if q.ID != "" {
 		n, err := a.s.Get(ctx, tok, q.ID)
