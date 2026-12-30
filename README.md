@@ -218,6 +218,7 @@ dismisses, acks, resolves, snoozes or replies. Setup for each, and which ones re
 - [docs/migrate-from-gotify.md](docs/migrate-from-gotify.md): switch from Gotify
 - [docs/integrations/README.md](docs/integrations/README.md): every integration guide and what its test runs
 - [docs/SPEC.md](docs/SPEC.md): the API, sync model, states and auth
+- [docs/design/README.md](docs/design/README.md): design proposals before they enter the spec
 - [android/README.md](android/README.md): build the Android app
 - [web/README.md](web/README.md): how the web pages are served
 
