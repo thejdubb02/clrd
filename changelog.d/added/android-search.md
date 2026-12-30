@@ -1,1 +1,0 @@
-- Search Android notifications by title, message or tag. Clear all includes Undo.

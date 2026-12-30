@@ -1,1 +1,0 @@
-- Every docs page now has its own search description, taken from its opening text, instead of one shared line.

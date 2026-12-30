@@ -1,1 +1,0 @@
-- Privacy page: lists your privacy rights, why each kind of data is kept, how a request is verified and how someone can ask on your behalf.
