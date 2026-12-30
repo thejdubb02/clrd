@@ -55,6 +55,14 @@
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
+        <!-- Turning the phone keeps the page and its sign-in instead of starting over. -->
+        <activity
+            android:name=".AdminActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+
         <!-- The scanner turns with the phone instead of staying in the library's landscape default.
              Lint flags any screenOrientation, but this one removes a lock rather than adding one. -->
         <activity

@@ -70,6 +70,7 @@ android {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "/META-INF/*.version",
+                "/kotlin/*.kotlin_builtins",
                 "/kotlin/**/*.kotlin_builtins",
                 "/DebugProbesKt.bin",
                 "/kotlin-tooling-metadata.json",

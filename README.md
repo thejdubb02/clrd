@@ -65,7 +65,8 @@ available from [clrd's own F-Droid repo](android/README.md#install-from-the-clrd
   away an Android tray notification hides it locally by default.
 - **Full Android inbox.** Search cards, clear the matches with Undo, snooze to
   tonight, tomorrow or a custom time, silence a topic, use your web color rules
-  and themes, and choose which devices a sent note alerts.
+  and themes, and choose which devices a sent note alerts. An Admin screens
+  switch (off by default) opens the server's web settings pages inside the app.
 - **Catch silent failures.** Give a topic a check-in interval and clrd raises
   an urgent alert when a backup or cron job stops reporting in.
 - **See who sends.** The Senders page lists every service that sends, and lets
