@@ -1747,14 +1747,17 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
   showing the sign-in page. The
   session ends (`DELETE /api/v1/session`) and the cookie goes when the screen closes, the switch goes off,
   the server is switched or removed, or its address or token changes. All of those but closing the screen
-  also clear what the pages kept on the phone, the disk cache too.
-  A `DELETE` that gets no 204 is tried again, 5 seconds later and then up to 15 minutes apart, about a day
-  in all, while the app runs. The cookie is never written to a file for this, so the session outlives the screen when
-  the server cannot be reached, until a try gets through; when Android ends the app first, or the tries run
-  out; when the server made the session but its answer was lost; and when the server wants a client
-  certificate that went with the removal or change. What is left then ends when the screen signs in
-  again with the same token, as one phone has one such session, or when that session, or the
-  phone it hangs under, is unlinked or its token revoked.
+  also clear what the pages kept on the phone, the disk cache too. If the WebView cannot do that then, the
+  app does it before the screen loads its next page.
+  A `DELETE` that gets no 204 is tried again, 5 seconds later and then up to 15 minutes apart, for a day
+  at most, while the app runs. Removing a second or later server stops the tries after the one sent at
+  that moment, as each can offer the server's client certificate. The cookie is never written to a file
+  for this, so the session outlives the screen when the server cannot be reached, until a try gets
+  through; when Android ends the app first, the tries run out, or removing the server stops them; when
+  the server made the session but its answer was lost; and when the server wants a client certificate
+  that went with the removal or change. What is left then ends when the screen signs in again with the
+  same token, as one phone has one such session, or when that session, or the phone it hangs under, is
+  unlinked or its token revoked.
 - `fastlane/metadata/android/` for F-Droid. Reproducible build, no proprietary deps.
 - UnifiedPush distributor support is a later issue, not v0.
 

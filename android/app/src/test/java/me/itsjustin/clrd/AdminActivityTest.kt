@@ -2,6 +2,7 @@ package me.itsjustin.clrd
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.Looper
 import android.security.KeyChain
 import android.view.View
@@ -39,12 +40,14 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowWebView
 import java.io.IOException
 import java.security.KeyPairGenerator
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /** Robolectric has no service worker controller of its own. This one remembers the client it was given. */
@@ -79,9 +82,15 @@ class LateJarShadow {
 /** Counts the times the disk cache, one for the whole app, was cleared, whichever web view did it. */
 @Implements(WebView::class)
 class CacheShadow : ShadowWebView() {
-    @Implementation override fun clearCache(includeDiskFiles: Boolean) { if (includeDiskFiles) cleared++ }
+    @Implementation override fun clearCache(includeDiskFiles: Boolean) {
+        check(!broken)
+        if (includeDiskFiles) cleared++
+    }
 
-    companion object { var cleared = 0 }
+    companion object {
+        var cleared = 0
+        var broken = false // as when the phone's WebView is missing or turned off
+    }
 }
 
 /** Has a key for every alias. */
@@ -116,7 +125,10 @@ class AdminActivityTest {
         app.adminWeb = true
     }
 
-    @After fun tearDown() = server.shutdown()
+    @After fun tearDown() {
+        CacheShadow.broken = false
+        server.shutdown()
+    }
 
     private fun ours(base: String, url: String) = isOurs(base.toHttpUrl(), url)
 
@@ -316,6 +328,58 @@ class AdminActivityTest {
         assertEquals(List(3) { "clrd_session=s1" }, sent.filter { it.method == "DELETE" }.map { it.getHeader("Cookie") })
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.HOURS)
         assertEquals(emptyList<RecordedRequest>(), requests()) // the third one worked
+    }
+
+    private fun deletesIn(time: Duration): Int {
+        shadowOf(Looper.getMainLooper()).idleFor(time)
+        return requests().count { it.method == "DELETE" }
+    }
+
+    /** A try offers the server's client certificate, so none may follow once the server is removed. */
+    @Test fun removingTheServerStopsTheSignOutTries() {
+        refusals = Int.MAX_VALUE
+        for (closedBefore in listOf(true, false)) {
+            val id = app.addAccount(server.url("/").toString(), "tok").id
+            app.show(id)
+            drain()
+            val a = open().get()
+            if (closedBefore) a.finish()
+            else app.removeAccount(id)
+            drain()
+            assertEquals(1, deletesIn(Duration.ZERO)) // the one sent as the screen closed
+            if (closedBefore) app.removeAccount(id)
+            drain()
+            assertEquals("closed before: $closedBefore", 0, deletesIn(Duration.ofHours(1)))
+        }
+    }
+
+    /** Waiting stands still while the phone sleeps, so the day is measured by the clock and not by the tries. */
+    @Test fun signOutTriesStopAfterADayAsleep() {
+        refusals = Int.MAX_VALUE
+        open().get().finish()
+        drain()
+        assertEquals(1, deletesIn(Duration.ZERO))
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(6)) // the next try is due, and the phone slept before it could run
+        Handler(Looper.getMainLooper()).postAtFrontOfQueue { ShadowSystemClock.simulateDeepSleep(Duration.ofHours(25)) }
+        assertEquals(0, deletesIn(Duration.ZERO))
+    }
+
+    @Test fun aClearThatFailedRunsBeforeTheNextPageLoads() {
+        open().get().finish()
+        CacheShadow.broken = true
+        app.removeAccount(0) // which also drops every setting that is not the phone's own
+        drain()
+        app.serverUrl = server.url("/").toString()
+        app.token = "tok"
+        assertTrue(open().get().isFinishing) // still owed, so nothing loads
+        CacheShadow.broken = false
+        CacheShadow.cleared = 0
+        val a = open().get()
+        assertEquals(1, CacheShadow.cleared)
+        assertEquals(server.url("/app/settings").toString(), shadowOf(web(a)!!).lastLoadedUrl)
+        a.finish()
+        open()
+        assertEquals(1, CacheShadow.cleared) // paid once
     }
 
     private class CertAsk(private val at: okhttp3.HttpUrl) : ClientCertRequest() {

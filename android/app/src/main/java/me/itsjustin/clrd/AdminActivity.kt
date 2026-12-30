@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.ClientCertRequest
@@ -41,6 +42,9 @@ private const val COOKIE = "clrd_session"
 
 /** Set while the web view may hold something of a server's pages. */
 internal const val KEPT = "admin_web_kept"
+
+/** Set from when that must go until it is gone, so a clear that failed runs before the next page loads. */
+internal const val OWED = "admin_web_owed"
 
 /**
  * True when [url] is a page of the server saved as [base]: the same scheme, host and port, no user name in it,
@@ -140,6 +144,7 @@ class AdminActivity : Activity() {
             ServiceWorkerController.getInstance().setServiceWorkerClient(NoWorker)
             val w = WebView(this)
             web = w
+            if (app.prefs.getBoolean(OWED, false)) clear(app).getOrThrow()
             w.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -201,7 +206,7 @@ class AdminActivity : Activity() {
         val line = session ?: return
         session = null
         if (showing.get() === this) clear(null)
-        endSession(http, Request.Builder().url(sessionUrl(base)).header("Cookie", line.substringBefore(';')).delete().build())
+        endSession(acct, http, Request.Builder().url(sessionUrl(base)).header("Cookie", line.substringBefore(';')).delete().build())
     }
 
     private inner class Pages : WebViewClient() {
@@ -255,30 +260,34 @@ class AdminActivity : Activity() {
         fun end(app: App) {
             main.post {
                 showing.get()?.apply { finish(); dropWeb() } // first, so nothing it still loads lands in the cleared cache
-                if (app.prefs.getBoolean(KEPT, false)) clear(app)
+                if (app.prefs.getBoolean(KEPT, false)) {
+                    app.prefs.edit().putBoolean(OWED, true).apply()
+                    clear(app)
+                }
             }
         }
 
         /** Takes out the session cookie, and with [app] everything the pages kept, the disk cache too. */
-        private fun clear(app: App?) {
-            runCatching { // a phone can have its WebView missing or turned off; what is kept then goes at the next end
-                CookieManager.getInstance().removeAllCookies(null)
-                WebView.clearClientCertPreferences(null)
-                if (app == null) return
+        private fun clear(app: App?) = runCatching { // a phone can have its WebView missing or turned off
+            CookieManager.getInstance().removeAllCookies(null)
+            WebView.clearClientCertPreferences(null)
+            if (app != null) {
                 WebStorage.getInstance().deleteAllData()
                 WebView(app).apply { clearCache(true); destroy() } // one cache for the whole app, which only a web view can clear
-                app.prefs.edit().remove(KEPT).apply()
+                app.prefs.edit().remove(KEPT).remove(OWED).apply()
             }
         }
 
         /**
          * Ends a session on the server. Anything but its 204 is tried again, after 5 seconds and then up to 15 minutes
-         * apart, about a day in all, for as long as the app runs. The cookie is never written to a file to go on after that.
+         * apart, for a day (sleep counts) and for as long as the app runs. The cookie is never written to a file to go on
+         * after that. Once the server is removed there is no other try, as each one can offer its client certificate.
          */
-        private fun endSession(http: OkHttpClient, req: Request, tries: Int = 0) {
+        private fun endSession(acct: Account, http: OkHttpClient, req: Request, until: Long = SystemClock.elapsedRealtime() + 86_400_000L, tries: Int = 0) {
+            fun over() = acct.removed || SystemClock.elapsedRealtime() > until
             http.newCall(req).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (tries < 100) main.postDelayed({ endSession(http, req, tries + 1) }, minOf(5_000L shl minOf(tries, 8), 900_000L))
+                    if (!over()) main.postDelayed({ if (!over()) endSession(acct, http, req, until, tries + 1) }, minOf(5_000L shl minOf(tries, 8), 900_000L))
                 }
 
                 override fun onResponse(call: Call, response: Response) {

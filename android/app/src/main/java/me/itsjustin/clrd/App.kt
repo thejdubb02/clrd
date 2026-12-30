@@ -414,7 +414,7 @@ class App : Application() {
         /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "config_gen" is kept so a sign-in number never comes back. */
         val APPEARANCES = setOf("system", "light", "dark")
         const val UNSENT = "appearance_unsent" // per server, in its own file
-        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "send_button", "admin_web", KEPT, "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
+        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "send_button", "admin_web", KEPT, OWED, "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
 
