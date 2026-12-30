@@ -2252,6 +2252,12 @@ try {
     assert.equal(await still.locator('article.card').count(), 0, 'nothing on the Cleared page without a live connection');
     assert.ok(await still.getByRole('heading', { name: 'Cleared items are removed here' }).isVisible(), 'and the note says why');
     assert.ok(await still.locator('[data-pick-toggle]').isHidden(), 'nothing to select');
+    // A search there says so too, whether or not the server has a match.
+    for (const q of ['swipe', 'nosuchword']) {
+      await still.goto(`${base}/app/cleared?q=${q}`);
+      assert.ok(await still.getByRole('heading', { name: 'Cleared items are removed here' }).isVisible(), `the note shows for the search ${q}`);
+      assert.ok(await still.getByRole('heading', { name: 'No notifications match' }).isHidden(), `not "no match" for ${q}`);
+    }
     await still.close();
     await sp.reload();
     await sp.getByRole('heading', { name: 'Cleared items are removed here' }).waitFor();
