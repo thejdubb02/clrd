@@ -149,6 +149,12 @@ offline catches up the moment it reconnects.
 - **Add devices by QR code.** Sign a new browser in by scanning its code with
   the app, or link a phone from Settings in a signed-in browser. Both screens
   show the same 4-digit number, so no token is typed or copied.
+- **OpenID Connect and proxy sign-in.** Sign in to the web inbox with
+  Authelia, Authentik, Keycloak, Google or any OpenID Connect provider
+  ([docs/self-host.md](docs/self-host.md#sign-in-with-openid-connect)), or
+  from a forward-auth login proxy header
+  ([docs/self-host.md](docs/self-host.md#sign-in-from-a-login-proxy)). Both
+  are off by default and scoped to each user's topic grants.
 - **Add an agent in one step.** Press Add agent in Settings, give it a name
   and its topics, and hand it the one-use invite. The agent gets its own user
   and token held to those topics, cannot approve its own prompts, and shows in

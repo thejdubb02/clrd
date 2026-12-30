@@ -1699,6 +1699,7 @@ func Handler(api API, baseURL string) http.Handler {
 				next := *r.URL // keep the filters, drop a stale ?auth= that would beat the new cookie
 				v := next.Query()
 				failed := v.Get("error") == "token" // the server sends a bad token back here
+				oidcFailed := v.Get("error") == "oidc"
 				name := ""
 				if failed {
 					name = v.Get("name") // and the device name typed, so it need not be typed again
@@ -1708,11 +1709,15 @@ func Handler(api API, baseURL string) http.Handler {
 				v.Del("name")
 				next.RawQuery = v.Encode()
 				_, stale := r.Cookie("clrd_session") // a session that no longer works: unlinked or revoked (#246)
+				oidc := false
+				if p, ok := api.(interface{ OIDCEnabled() bool }); ok {
+					oidc = p.OIDCEnabled()
+				}
 				page(w, "signin", http.StatusUnauthorized, struct {
 					meta
-					Failed, SignedOut bool
-					Name              string
-				}{meta{Title: "Sign in: clrd", Path: next.RequestURI(), Base: base(r)}, failed, !failed && stale == nil, name})
+					Failed, OIDCFailed, SignedOut, OIDC bool
+					Name                                string
+				}{meta{Title: "Sign in: clrd", Path: next.RequestURI(), Base: base(r)}, failed, oidcFailed, !failed && !oidcFailed && stale == nil, oidc, name})
 				return
 			}
 			if err != nil {

@@ -1,0 +1,1 @@
+- Sign in to the web inbox with OpenID Connect (Authelia, Authentik, Keycloak, Google and other OIDC providers) using `CLRD_OIDC_ISSUER`, `CLRD_OIDC_CLIENT_ID`, `CLRD_OIDC_CLIENT_SECRET` and optional `CLRD_OIDC_CLAIM`. Off by default; matches an existing `person` user by exact name and grants a 7-day web session with the same limits as trusted proxy sign-in.

@@ -123,6 +123,7 @@
       <div><dt>Any ntfy client</dt><dd>The ntfy app, CLI and libraries publish and subscribe unchanged.</dd></div>
       <div><dt>Gotify senders</dt><dd>Scripts and tools that post to Gotify's <code>/message</code> keep working with a clrd app token, Watchtower too.</dd></div>
       <div><dt>Pushover scripts</dt><dd>Scripts that post to Pushover's <code>/1/messages.json</code> keep working with a clrd app key.</dd></div>
+      <div><dt>OpenID Connect</dt><dd>Sign in to the web inbox with Authelia, Authentik, Keycloak, Google or any OIDC provider (off by default, scoped to each user's grants).</dd></div>
     </dl>
   </div>
 </section>
@@ -172,7 +173,7 @@
   <div class="mx-auto grid max-w-6xl grid-cols-1 items-start gap-10 px-4 py-14 sm:px-6 lg:grid-cols-2 lg:gap-14 lg:py-18 [&_pre]:bg-background [&_pre]:mb-3">
     <div>
       <h2 class="text-foreground text-[28px]/tight font-semibold tracking-[-0.035em] sm:text-[32px]" id="self-host">Self-host it</h2>
-      <p>One Go binary and one SQLite file. No Redis, no message broker, no account on anyone else's service. clrd sends no telemetry, and the only pages it fetches are site icons and link previews your devices ask for.</p>
+      <p>One Go binary and one SQLite file. No Redis, no message broker, no account on anyone else's service. clrd sends no telemetry. Outbound calls are limited to site icons and link previews you ask for, plus any outgoing webhooks, Web Push or OpenID Connect provider you configure.</p>
       <p class="mt-3">The only setting you need is the HTTPS address your proxy serves it on. Open the setup link it prints to make your admin token, scan the Link a phone code with the app and approve it, and send. Check-ins, webhooks, icons and snooze times are optional, and display settings, topics, tokens and webhooks are all on the REST API, so an AI agent can set them up for you.</p>
       <p class="text-muted-foreground mt-3 text-sm">The Compose file builds the image from source. You can also build the binary with Go 1.24 or newer. See <a href="{{base}}/docs/self-host#server-environment">optional server settings</a>.</p>
     </div>

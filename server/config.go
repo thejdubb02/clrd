@@ -175,7 +175,7 @@ func applyConfigTx(ctx context.Context, tx *sql.Tx, c *Config) (gone, kept []str
 	// A dropped user goes back to the API, as it was, when the API made it or
 	// a token made there still points at it (#440); the rest are deleted.
 	rows, err := tx.QueryContext(ctx, `UPDATE people SET config = 0 WHERE config != 0 AND kind != 'agent' AND name NOT IN (`+marks+`)
-	  AND (config = 2 OR id IN (SELECT user_id FROM tokens WHERE user_id IS NOT NULL AND id NOT LIKE 'proxy-%')) RETURNING name`, names...)
+	  AND (config = 2 OR id IN (SELECT user_id FROM tokens WHERE user_id IS NOT NULL AND id NOT LIKE 'proxy-%' AND id NOT LIKE 'oidc-%')) RETURNING name`, names...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -187,7 +187,7 @@ func applyConfigTx(ctx context.Context, tx *sql.Tx, c *Config) (gone, kept []str
 	if err := rows.Close(); err != nil {
 		return nil, nil, err
 	}
-	ids, err = dropTokens(ctx, tx, `SELECT id FROM tokens WHERE id LIKE 'proxy-%'
+	ids, err = dropTokens(ctx, tx, `SELECT id FROM tokens WHERE (id LIKE 'proxy-%' OR id LIKE 'oidc-%')
 	  AND user_id IN (SELECT id FROM people WHERE config = 1 AND kind != 'agent' AND name NOT IN (`+marks+`))`, names...)
 	if err != nil {
 		return nil, nil, err

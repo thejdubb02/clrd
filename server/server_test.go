@@ -520,9 +520,10 @@ func TestServerEnvAndGrantsOverAPI(t *testing.T) {
 	code, out := call(t, ts, "GET", "/api/v1/server", admin, nil)
 	env, _ := out["env"].(map[string]any)
 	if code != 200 || env["CLRD_RATE_TOKEN"] != "60" || env["CLRD_BASE_URL"] != "" || env["CLRD_PUBLIC_PAGES"] != "on" ||
-		env["CLRD_RETENTION"] != "720h0m0s" || env["CLRD_DB"] != s.DBPath() || len(env) != 21 || env["CLRD_HOOK_ALLOW"] != "on" || env["CLRD_METRICS"] != "off" ||
+		env["CLRD_RETENTION"] != "720h0m0s" || env["CLRD_DB"] != s.DBPath() || len(env) != 24 || env["CLRD_HOOK_ALLOW"] != "on" || env["CLRD_METRICS"] != "off" ||
 		env["CLRD_NTFY_IMPLICIT_UPLOADS"] != "off" || env["CLRD_NTFY_CACHE_TOPICS"] != "" || env["CLRD_NTFY_TEMPLATE_DIR"] != "" || env["CLRD_IMAGE_ALLOW"] != "" ||
-		env["CLRD_NTFY_REQUESTS_PER_MINUTE"] != "0" || env["CLRD_NTFY_MAX_SUBSCRIPTIONS"] != "0" || env["CLRD_PROXY_AUTH_HEADER"] != "" {
+		env["CLRD_NTFY_REQUESTS_PER_MINUTE"] != "0" || env["CLRD_NTFY_MAX_SUBSCRIPTIONS"] != "0" || env["CLRD_PROXY_AUTH_HEADER"] != "" ||
+		env["CLRD_OIDC_ISSUER"] != "" || env["CLRD_OIDC_CLIENT_ID"] != "" || env["CLRD_OIDC_CLAIM"] != "" {
 		t.Fatalf("server settings: %d %v", code, out)
 	}
 	s2, err := New(Options{DB: filepath.Join(t.TempDir(), "c.db"), BaseURL: "https://u:pw@clrd.example.com/c", RateToken: -1, NtfyImplicitUploads: true})
