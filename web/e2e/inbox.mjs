@@ -2195,17 +2195,30 @@ try {
     await sp.goto(base + '/app');
     const cf = sp.locator('article.card', { hasText: 'swipe-f' });
     // From the far side, so the whole path stays on the screen.
-    const across = async (part, right) => {
+    const across = async (part, right, held) => {
       const m = await cf.boundingBox(), y = m.y + 20, x = right ? m.x + 4 : m.x + m.width - 4, d = m.width * part * (right ? 1 : -1);
       await touch('touchStart', x, y);
       for (let i = 1; i <= 8; i++) { await touch('touchMove', x + d * i / 8, y); await sp.waitForTimeout(20); }
       await sp.waitForTimeout(150);
       assert.ok(await sp.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the slide never widens the page');
+      if (held) await held();
       await touch('touchEnd');
     };
     await across(0.6);
     assert.ok(await cf.evaluate(c => c.x === c.trayW), 'short of the midpoint the row only opens');
     assert.equal((await get(laptop, f.id)).state, 'active', 'and nothing changes');
+    await cf.evaluate(() => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await tray(cf).waitFor({ state: 'detached' });
+    // The finger comes back while lifting: where it lets go decides, not the last move before it.
+    await cf.evaluate(() => document.addEventListener('pointerdown', e => { window.finger = e.pointerId; }, { once: true }));
+    await across(0.95, false, () => cf.evaluate(c => {
+      const b = c.getBoundingClientRect();
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: window.finger,
+        clientX: b.right - 4 - ((c.trayW + c.offsetWidth) / 2 - 6), clientY: b.y + 20 }));
+    }));
+    await sp.waitForTimeout(300);
+    assert.equal((await get(laptop, f.id)).state, 'active', 'let go short of the midpoint, nothing clears');
+    assert.ok(await cf.evaluate(c => c.x === c.trayW), 'the row opens instead');
     await cf.evaluate(() => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
     await tray(cf).waitFor({ state: 'detached' });
     await across(0.95, true);
@@ -2227,8 +2240,19 @@ try {
     await other.goto(base + '/app/settings#drop-cleared');
     const dropSw = other.getByRole('switch', { name: 'Remove cleared items' });
     assert.equal(await dropSw.isChecked(), false, 'removing is off by default');
+    const tally = 'a[href$="/app/cleared"] .count', had = await other.locator(tally).textContent();
+    assert.notEqual(had, '0', 'Settings counts the cleared ones');
     await dropSw.check();
+    assert.equal(await other.locator(tally).textContent(), '0', 'the count in the tab with the switch follows too');
     await sp.getByRole('heading', { name: 'Cleared items are removed here' }).waitFor(); // the open tab follows
+    // With no live connection to refresh it, the page still says why it is empty.
+    const still = await ctx.newPage();
+    await still.addInitScript(() => { window.WebSocket = class { close() {} send() {} }; });
+    await still.goto(base + '/app/cleared');
+    assert.equal(await still.locator('article.card').count(), 0, 'nothing on the Cleared page without a live connection');
+    assert.ok(await still.getByRole('heading', { name: 'Cleared items are removed here' }).isVisible(), 'and the note says why');
+    assert.ok(await still.locator('[data-pick-toggle]').isHidden(), 'nothing to select');
+    await still.close();
     await sp.reload();
     await sp.getByRole('heading', { name: 'Cleared items are removed here' }).waitFor();
     assert.equal(await sp.locator('article.card').count(), 0, 'nothing on the Cleared page');
@@ -2239,6 +2263,7 @@ try {
     await sp.goto(base + '/app/cleared');
     await dropSw.uncheck();
     await cf.waitFor(); // off again: they come back
+    await until(other, ([s, n]) => document.querySelector(s).textContent === n, [tally, had]); // and so does the count
     await other.close();
     await sp.evaluate(() => localStorage.removeItem('clrd.fullswipe'));
 

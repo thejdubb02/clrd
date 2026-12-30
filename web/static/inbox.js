@@ -32,7 +32,7 @@
   const flag = k => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
   document.querySelectorAll('[data-flag]').forEach(sw => {
     sw.checked = flag(sw.dataset.flag);
-    sw.addEventListener('change', () => { try { localStorage.setItem(sw.dataset.flag, sw.checked ? '1' : '0'); } catch {} });
+    sw.addEventListener('change', () => { try { localStorage.setItem(sw.dataset.flag, sw.checked ? '1' : '0'); } catch {} flipped(sw.dataset.flag); });
   });
   // "Remove cleared items": the Cleared page stays empty in this browser. The
   // server keeps its copy, and a notification's own page still opens.
@@ -280,6 +280,7 @@
     drawPicks();
   }
   restack();
+  if (flag('clrd.drop')) tidy(); // the load may have emptied the list: say why without waiting for a refresh
   // Tap a stack to open or close it in place.
   list && list.addEventListener('click', e => {
     const s = e.target.closest('[data-stack]');
@@ -424,10 +425,13 @@
     });
     override.addEventListener('change', () => savePalette('/api/v1/devices/this', { theme: override.value }));
   }
-  // The same switch flipped in another tab.
+  // A switch flipped here, or in another tab: storage events skip the tab that wrote.
+  function flipped(key) {
+    if (key === 'clrd.stack') { stacking = flag(key); restack(); tidy(); }
+    if (key === 'clrd.drop') { drop(document); tidy(); refresh(); }
+  }
   addEventListener('storage', e => {
-    if (e.key === 'clrd.stack') { stacking = e.newValue === '1'; restack(); tidy(); }
-    if (e.key === 'clrd.drop') { drop(document); refresh(); }
+    flipped(e.key);
     const sw = e.key && $(`[data-flag="${CSS.escape(e.key)}"]`);
     if (sw) sw.checked = e.newValue === '1';
   });
@@ -974,7 +978,7 @@
     if (opened && opened !== card) shut(opened); // a touch or click anywhere else closes it
     drag = card && !picking && !e.target.closest('input, textarea, select, [data-swipe-tray]') ? { card, id: e.pointerId, x: e.clientX, y: e.clientY, from: card.x || 0, on: false } : null;
   });
-  document.addEventListener('pointermove', e => {
+  const follow = e => {
     if (!drag || e.pointerId !== drag.id) return;
     const { card } = drag;
     const rtl = getComputedStyle(card).direction === 'rtl';
@@ -988,9 +992,11 @@
     }
     const w = flag('clrd.fullswipe') ? Math.max(card.trayW, card.offsetWidth) : card.trayW, x = drag.from + dx;
     slide(card, card.tray.dataset.swipeTray === 'start' ? Math.min(Math.max(x, 0), w) : Math.max(Math.min(x, 0), -w));
-  });
+  };
+  document.addEventListener('pointermove', follow);
   const release = e => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (drag.on && e.type === 'pointerup') follow(e); // where the finger lifts decides, not the last move before it
     const { card, on, from } = drag;
     drag = null;
     if (!on) return;
