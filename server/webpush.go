@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Web Push (#164): a browser that subscribes gets an encrypted push (RFC
@@ -48,17 +49,18 @@ type pushSub struct {
 
 // pushMsg is what a push carries (docs/SPEC.md section 9).
 type pushMsg struct {
-	Type     string   `json:"type"`
-	Via      string   `json:"via,omitempty"`
-	Seq      int64    `json:"seq"`
-	ID       string   `json:"id"`
-	Topic    string   `json:"topic"`
-	Title    string   `json:"title,omitempty"`
-	Message  string   `json:"message,omitempty"`
-	Priority int      `json:"priority,omitempty"`
-	Tags     []string `json:"tags,omitempty"`
-	Click    string   `json:"click,omitempty"`
-	Icon     string   `json:"icon,omitempty"`
+	Type      string   `json:"type"`
+	Via       string   `json:"via,omitempty"`
+	Seq       int64    `json:"seq"`
+	ID        string   `json:"id"`
+	Topic     string   `json:"topic"`
+	Title     string   `json:"title,omitempty"`
+	Message   string   `json:"message,omitempty"`
+	TitleOnly bool     `json:"title_only,omitempty"`
+	Priority  int      `json:"priority,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	Click     string   `json:"click,omitempty"`
+	Icon      string   `json:"icon,omitempty"`
 }
 
 // loadVAPID makes the server's VAPID key on first start and reads it back.
@@ -240,7 +242,8 @@ func (s *Server) sendPushes(ctx context.Context, e Event) {
 	}
 	rows.Close()
 	n := e.Notification
-	body := pushPayload(e)
+	st, _ := s.loadSettings(ctx, s.db)
+	body := pushPayload(e, st.titleOnly(n.Topic))
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for _, p := range subs {
@@ -288,9 +291,54 @@ func (s *Server) recordPushFailure(ctx context.Context, topic string) {
 }
 
 // pushPayload is e as a push carries it, cut to fit: the message first,
-// then everything but type, seq, id and topic.
-func pushPayload(e Event) []byte {
+// then everything but type, seq, id and topic. When titleOnly is true,
+// the body and unused metadata are omitted and Title is always non-empty
+// (falling back to Topic when untitled, or cut to a safe prefix when
+// oversized) so pre-upgrade workers never fetch the body.
+func pushPayload(e Event, titleOnly bool) []byte {
 	n := e.Notification
+	if titleOnly {
+		title := n.Title
+		if title == "" {
+			title = n.Topic
+		}
+		if title == "" {
+			title = "clrd"
+		}
+		m := pushMsg{Type: e.Type, Via: e.Via, Seq: e.Seq, ID: n.ID, Topic: n.Topic, Title: title, TitleOnly: true}
+		if b, _ := json.Marshal(m); len(b) <= pushMax {
+			return b
+		}
+		// Cut to the longest valid UTF-8 prefix that fits in pushMax; never
+		// fall back to Topic when the notification had a title (#1053).
+		s := title
+		if len(s) > pushMax {
+			cut := pushMax
+			for cut > 0 && !utf8.RuneStart(s[cut]) {
+				cut--
+			}
+			s = s[:cut]
+		}
+		runes := []rune(s)
+		lo, hi := 0, len(runes)
+		var best []byte
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			m.Title = string(runes[:mid])
+			if cand, _ := json.Marshal(m); len(cand) <= pushMax {
+				lo = mid
+				best = cand
+			} else {
+				hi = mid - 1
+			}
+		}
+		if best != nil {
+			return best
+		}
+		m.Title = ""
+		b, _ := json.Marshal(m)
+		return b
+	}
 	m := pushMsg{Type: e.Type, Via: e.Via, Seq: e.Seq, ID: n.ID, Topic: n.Topic, Title: n.Title, Message: n.Message,
 		Priority: n.Priority, Tags: n.Tags, Click: n.Click, Icon: n.Icon}
 	for {

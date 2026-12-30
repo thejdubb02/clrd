@@ -214,6 +214,7 @@ func TestTools(t *testing.T) {
 		{"counts", map[string]any{"keep_cleared_days": 5, "topic": "infra"}, "GET /api/v1/counts?keep_cleared_days=5&topic=infra", nil},
 		{"counts", map[string]any{"keep_cleared_days": "default", "topic": "infra"}, "GET /api/v1/counts?keep_cleared_days=default&topic=infra", nil},
 		{"settings", map[string]any{"topic_keep_cleared_days": map[string]any{"infra": 3, "ci": nil}}, "PUT /api/v1/settings", map[string]any{"topic_keep_cleared_days": map[string]any{"infra": float64(3), "ci": nil}}},
+		{"settings", map[string]any{"topic_title_only": map[string]any{"secrets": true, "other": nil}}, "PUT /api/v1/settings", map[string]any{"topic_title_only": map[string]any{"secrets": true, "other": nil}}},
 		{"format_check", map[string]any{"topic": "infra"}, "GET /api/v1/format-check?topic=infra", nil},
 		{"format_check", map[string]any{"topic": "infra", "by": "sender"}, "GET /api/v1/format-check?by=sender&topic=infra", nil},
 		{"format_dismiss", map[string]any{"topic": "infra", "rule": "no_title", "dismissed": false}, "POST /api/v1/format-check/dismiss", map[string]any{"topic": "infra", "rule": "no_title", "dismissed": false}},

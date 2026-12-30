@@ -5,13 +5,15 @@
 self.addEventListener('push', e => e.waitUntil((async () => {
   let d = {};
   try { d = e.data.json(); } catch {}
-  if (d.id && !d.title && !d.message) { // too big for a push: fetch the rest
+  if (d.id && !d.title && !d.message && !d.title_only) { // too big for a push: fetch the rest
     const r = await fetch(`../api/v1/notifications/${encodeURIComponent(d.id)}`).catch(() => null);
     if (r && r.ok) d = { ...(await r.json().catch(() => ({}))), ...d };
   }
   // Always show one: a push with nothing shown breaks the browser's rules.
-  await self.registration.showNotification(d.title || d.topic || 'clrd', {
-    body: d.message || '', icon: '../apple-touch-icon.png', data: { id: d.id, seq: d.seq },
+  const title = d.title || d.topic || 'clrd';
+  const body = d.title_only ? (d.title && d.topic && d.title !== d.topic ? d.topic : '') : (d.message || '');
+  await self.registration.showNotification(title, {
+    body, icon: '../apple-touch-icon.png', data: { id: d.id, seq: d.seq, topic: d.topic, title_only: !!d.title_only },
     ...(d.id && { tag: d.id, renotify: true }), // a repeat rings again
   });
   const app = new URL('../app', self.location).pathname;

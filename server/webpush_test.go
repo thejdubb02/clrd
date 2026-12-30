@@ -212,6 +212,50 @@ func TestWebPush(t *testing.T) {
 		t.Fatalf("big payload: title %q message %d bytes", m.Title, len(m.Message))
 	}
 
+	// Title-only topic (#1053): message body and unused metadata never leave the server,
+	// and Title is always non-empty so pre-upgrade workers never fetch the full notification.
+	call(t, ts, "PUT", "/api/v1/settings", admin, map[string]any{"topic_title_only": map[string]any{"alerts": true}})
+	publish(map[string]any{"topic": "alerts", "title": "Secret alert", "message": "sensitive body", "tags": []string{"priv"}, "click": "https://secret.example"})
+	ps = pushes()
+	if len(ps) != 1 {
+		t.Fatalf("title-only push: %d", len(ps))
+	}
+	m = pushMsg{}
+	json.Unmarshal(decryptPush(t, ps[0].body, ua, auth), &m)
+	if !m.TitleOnly || m.Title != "Secret alert" || m.Topic != "alerts" || m.Message != "" || len(m.Tags) != 0 || m.Click != "" {
+		t.Fatalf("title-only payload leaked body or metadata: %+v", m)
+	}
+	// Untitled notification on a title-only topic sets Title to the topic name and omits body.
+	publish(map[string]any{"topic": "alerts", "message": "only body"})
+	ps = pushes()
+	if len(ps) != 1 {
+		t.Fatalf("title-only untitled push: %d", len(ps))
+	}
+	m = pushMsg{}
+	json.Unmarshal(decryptPush(t, ps[0].body, ua, auth), &m)
+	if !m.TitleOnly || m.Title != "alerts" || m.Topic != "alerts" || m.Message != "" {
+		t.Fatalf("title-only untitled payload: %+v", m)
+	}
+	// Oversized titles (including JSON-escaped characters that expand past raw byte length)
+	// must cut to a safe UTF-8 prefix and never fall back to the topic name (#1053).
+	for _, longTitle := range []string{
+		strings.Repeat("é", 4000),
+		strings.Repeat("<", 1000),
+		"prefix " + strings.Repeat("\"", 3000),
+	} {
+		publish(map[string]any{"topic": "alerts", "title": longTitle, "message": "secret"})
+		ps = pushes()
+		if len(ps) != 1 || len(ps[0].body) > 4096 {
+			t.Fatalf("title-only oversized push: %d (len=%d)", len(ps), len(ps[0].body))
+		}
+		m = pushMsg{}
+		json.Unmarshal(decryptPush(t, ps[0].body, ua, auth), &m)
+		if !m.TitleOnly || m.Title == "" || m.Title == "alerts" || !strings.HasPrefix(longTitle, m.Title) || !utf8.ValidString(m.Title) || m.Message != "" {
+			t.Fatalf("title-only oversized payload: title=%q (len=%d) valid=%v msg=%q", m.Title, len(m.Title), utf8.ValidString(m.Title), m.Message)
+		}
+	}
+	call(t, ts, "PUT", "/api/v1/settings", admin, map[string]any{"topic_title_only": map[string]any{"alerts": false}})
+
 	// A 500 records a Web Push failure for delivery health (#661), while a 410
 	// drops the stale subscription without counting as a failure.
 	status = 500

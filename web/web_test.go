@@ -1184,3 +1184,35 @@ func TestHookMethodHeadersForm(t *testing.T) {
 		t.Fatalf("bad header line: code=%d", w.Code)
 	}
 }
+
+// Settings > Show title only lists topics with their switch state (#1053).
+func TestTitleOnlySettings(t *testing.T) {
+	s := Snapshot{
+		Topics:         []Topic{{Name: "alerts"}, {Name: "ops"}},
+		TopicTitleOnly: map[string]bool{"alerts": true, "gone": true},
+	}
+	_, body := get(t, Handler(snapOf{s: s}, ""), "/app/settings")
+	for _, want := range []string{
+		`id="title-only"`,
+		`data-ttitle="alerts;gone;"`,
+		`data-title-only-topic="alerts" checked`,
+		`data-title-only-topic="gone" checked`,
+		`data-title-only-topic="ops"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings title-only missing %q", want)
+		}
+	}
+	if strings.Contains(body, `data-title-only-topic="ops" checked`) {
+		t.Error("ops should not be checked")
+	}
+	// Hidden when there are no topics and no enabled overrides.
+	if _, empty := get(t, Handler(snapOf{s: Snapshot{}}, ""), "/app/settings"); strings.Contains(empty, `id="title-only"`) {
+		t.Error("title-only section should hide when there are no topics")
+	}
+	// Raw key ordering ("a" before "a-b") matches inbox.js settings comparison (#1053).
+	_, dash := get(t, Handler(snapOf{s: Snapshot{TopicTitleOnly: map[string]bool{"a-b": true, "a": true}}}, ""), "/app/settings")
+	if !strings.Contains(dash, `data-ttitle="a;a-b;"`) {
+		t.Error("data-ttitle must sort raw keys (a before a-b)")
+	}
+}

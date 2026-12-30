@@ -148,6 +148,7 @@ func (a webAPI) Snapshot(r *http.Request, q web.Query) (web.Snapshot, error) {
 	snap.TopicKeepClearedDays = ds.TopicKeepClearedDays
 	snap.Formatting, snap.Autolink, snap.Favicons = ds.RenderFormatting, ds.Autolink, ds.Favicons
 	snap.LinkPreviews, snap.TopicPreviews = ds.LinkPreviews, ds.TopicPreviews
+	snap.TopicTitleOnly = ds.TopicTitleOnly
 	snap.Sound = ds.Sound
 	palette, _ := json.Marshal(ds.ThemeSettings)
 	snap.Palette = string(palette)

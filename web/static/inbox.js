@@ -594,6 +594,8 @@
   }
 
   const cleared = state => state === 'dismissed' || state === 'resolved';
+  let titleOnly = new Set((shell.dataset.ttitle || '').split(';').filter(Boolean));
+  let alertSync = null, pendingReset = null;
   const syncAlerts = async (id, through) => {
     if (!workers || window.Notification?.permission !== 'granted') return;
     try {
@@ -607,9 +609,31 @@
           return;
         }
         const res = await fetch('/api/v1/notifications/' + encodeURIComponent(alert.tag), { cache: 'no-store' });
-        if (res.status === 404 || (res.ok && cleared((await res.json()).state))) alert.close();
+        if (res.status === 404) { alert.close(); return; }
+        if (!res.ok) return;
+        const n = await res.json();
+        if (cleared(n.state)) alert.close();
+        else if (titleOnly.has(n.topic) && !alert.data?.title_only) {
+          await reg.showNotification(n.title || n.topic || 'clrd', {
+            body: n.title && n.topic && n.title !== n.topic ? n.topic : '',
+            icon: pushScope + '../apple-touch-icon.png',
+            silent: true,
+            tag: alert.tag,
+            data: { id: n.id, seq: n.seq, topic: n.topic, title_only: true },
+          }).catch(() => alert.close());
+        }
       }));
     } catch {} // The inbox still syncs if the browser's notification store is unavailable.
+  };
+  const queueAlertSync = () => {
+    const p = (alertSync ? alertSync.then(() => syncAlerts()) : syncAlerts()).finally(() => {
+      if (alertSync === p) {
+        alertSync = null;
+        if (pendingReset) { const fn = pendingReset; pendingReset = null; fn(); }
+      }
+    });
+    alertSync = p;
+    return p;
   };
   workers?.addEventListener('message', e => {
     // A push queued before a clear can arrive after the live event.
@@ -1129,12 +1153,13 @@
   // display forms are locked: an edit made then would be lost (#214), and an
   // older save cannot land after a newer one.
   const disp = $('[data-display-settings]');
+  const titleOnlyForm = $('[data-title-only-settings]');
   const keep = $('[data-keep-settings]');
   const sil = $('[data-silence-form]');
   const watch = $('[data-watch-form]');
   const swp = $('[data-swipe-settings]');
   const crf = $('[data-color-rules]');
-  const forms = [snz, disp, keep, sil, ttab, crf, swp];
+  const forms = [snz, disp, titleOnlyForm, keep, sil, ttab, crf, swp];
   const lock = on => forms.forEach(f => f && [...f.elements].forEach(c => { c.disabled = on; }));
   // A form that is locked takes no second submit (Enter and change can both fire).
   document.addEventListener('submit', e => { if (forms.includes(e.target) && e.target.elements[0]?.disabled) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
@@ -1166,6 +1191,11 @@
       if ('render_formatting' in st) {
         shell.dataset.fmt = `${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}`;
         shell.dataset.tprev = topicValues(st.topic_previews);
+      }
+      if ('topic_title_only' in st) {
+        const keys = Object.entries(st.topic_title_only || {}).filter(([, v]) => v).map(([k]) => k).sort();
+        titleOnly = new Set(keys);
+        shell.dataset.ttitle = keys.map(k => `${k};`).join('');
       }
     }
     rememberSaved(field);
@@ -1416,6 +1446,21 @@
     lock(true);
     const r = await settingsPut({ [sw.name]: sw.checked });
     if (r?.ok) return finishSettingsField(r, sw, status);
+    sw.checked = !sw.checked;
+    lock(false);
+    status.textContent = await subsWhy(r);
+  });
+
+  // Settings: per-topic title-only switches (#1053), each saved on its own.
+  titleOnlyForm && titleOnlyForm.addEventListener('change', async e => {
+    const sw = e.target, status = $('[data-title-only-status]'), to = sw.dataset.titleOnlyTopic;
+    if (!to) return;
+    lock(true);
+    const r = await settingsPut({ topic_title_only: { [to]: sw.checked } });
+    if (r?.ok) {
+      if (sw.checked) { titleOnly.add(to); await queueAlertSync(); }
+      return finishSettingsField(r, sw, status);
+    }
     sw.checked = !sw.checked;
     lock(false);
     status.textContent = await subsWhy(r);
@@ -1952,6 +1997,7 @@
       }
       else if (m.type === 'reset') {
         if (subsSaves) subsReload = true; // the first saved switch must not abort another PUT
+        else if (alertSync) pendingReset = reset;
         else reset();
       }
       else if (m.type === 'devices') refresh(); // a device connected, caught up or dropped: redraw the dots (#295)
@@ -1959,6 +2005,12 @@
         // Settings changed on another device: the cards and the forms are stale.
         // Edits not saved here yet are kept; saving them replaces the other change (#182, #883).
         const st = m.settings || {};
+        const toKeys = Object.entries(st.topic_title_only || {}).filter(([, v]) => v).map(([k]) => k).sort();
+        if ('topic_title_only' in st) {
+          const add = toKeys.some(k => !titleOnly.has(k));
+          titleOnly = new Set(toKeys);
+          if (add) queueAlertSync();
+        }
         if (st.theme) syncPalette(st);
         if (typeof st.single_key_shortcuts === 'boolean' && st.single_key_shortcuts !== shortcutsOn) setShortcuts(st.single_key_shortcuts);
         if (st.color_rules) refresh(); // recolor the cards (#165)
@@ -1969,12 +2021,16 @@
           // to reload here. A reload could lose a one-time secret or draft.
           if (!list && shell.dataset.view !== 'settings') return;
           const ed = edited();
-          if (!ed.size) return reset();
+          if (!ed.size) {
+            if (alertSync) { pendingReset = reset; return; }
+            return reset();
+          }
           ed.forEach(f => { const n = f && [...f.querySelectorAll('[role=status]')].pop(); if (n) n.textContent = 'Settings changed on another device. Saving here replaces that change.'; });
         };
         if (st.snooze_default && [st.snooze_default, ...(st.snooze_intervals || [])].join(',') !== shell.dataset.snooze) stale();
         else if ('keep_cleared_days' in st && (`${st.keep_cleared_days}` !== shell.dataset.keep || topicValues(st.topic_keep_cleared_days) !== shell.dataset.tkeep)) stale();
         else if ('render_formatting' in st &&(`${st.render_formatting},${st.autolink},${st.favicons},${st.link_previews}` !== shell.dataset.fmt || topicValues(st.topic_previews) !== shell.dataset.tprev)) stale();
+        else if ('topic_title_only' in st && toKeys.map(k => `${k};`).join('') !== shell.dataset.ttitle) stale();
         else if ('swipe_start' in st && [st.swipe_start, st.swipe_end].map(s => (s || []).map(a => `${a} `).join('')).join('|') !== `${shell.dataset.swipeStart}|${shell.dataset.swipeEnd}`) stale(); // the buttons would be stale too
       }
       else if (m.notification) {

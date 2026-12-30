@@ -55,6 +55,8 @@ type Settings struct {
 	LinkPreviews     bool `json:"link_previews"`
 	// TopicPreviews overrides LinkPreviews for one topic.
 	TopicPreviews map[string]bool `json:"topic_previews"`
+	// TopicTitleOnly hides the message body in system notifications for a topic (#1053).
+	TopicTitleOnly map[string]bool `json:"topic_title_only"`
 	// SnoozeIntervals are the choices in a Snooze menu, as Go durations
 	// ("30m", "4h"). SnoozeDefault is one of them: a plain tap uses it.
 	SnoozeIntervals []string `json:"snooze_intervals"`
@@ -237,7 +239,7 @@ func checkSwipe(start, end []string) error {
 
 func defaultSettings() Settings {
 	return Settings{RenderFormatting: true, Autolink: true, Favicons: true, TopicPreviews: map[string]bool{},
-		TopicKeepClearedDays: map[string]int{}, SnoozeIntervals: []string{"1h", "4h"}, SnoozeDefault: "1h",
+		TopicTitleOnly: map[string]bool{}, TopicKeepClearedDays: map[string]int{}, SnoozeIntervals: []string{"1h", "4h"}, SnoozeDefault: "1h",
 		SwipeStart: []string{"clear", "snooze"}, SwipeEnd: []string{"ack"}, ColorRules: []ColorRule{}}
 }
 
@@ -251,6 +253,7 @@ type SettingsPatch struct {
 	Favicons          *bool            `json:"favicons"`
 	LinkPreviews      *bool            `json:"link_previews"`
 	TopicPreviews     map[string]*bool `json:"topic_previews"`
+	TopicTitleOnly    map[string]*bool `json:"topic_title_only"`
 	SnoozeIntervals   []string         `json:"snooze_intervals"`
 	SnoozeDefault     *string          `json:"snooze_default"`
 	SwipeStart        json.RawMessage  `json:"swipe_start"` // raw so null is refused, not read as "not given"
@@ -278,6 +281,11 @@ func (s *Server) Settings(ctx context.Context, tok *Token) (Settings, error) {
 	for t := range st.TopicPreviews {
 		if !tok.Allows(t) {
 			delete(st.TopicPreviews, t)
+		}
+	}
+	for t := range st.TopicTitleOnly {
+		if !tok.Allows(t) {
+			delete(st.TopicTitleOnly, t)
 		}
 	}
 	for t := range st.TopicKeepClearedDays {
@@ -342,6 +350,9 @@ func (s *Server) loadSettings(ctx context.Context, q interface {
 	}
 	if st.TopicPreviews == nil {
 		st.TopicPreviews = map[string]bool{}
+	}
+	if st.TopicTitleOnly == nil {
+		st.TopicTitleOnly = map[string]bool{}
 	}
 	if st.TopicKeepClearedDays == nil {
 		st.TopicKeepClearedDays = map[string]int{}
@@ -424,6 +435,14 @@ func (s *Server) UpdateSettings(ctx context.Context, tok *Token, p SettingsPatch
 			return Settings{}, errf(403, "forbidden", "token may not use topic %q", t)
 		}
 	}
+	for t := range p.TopicTitleOnly {
+		if err := validTopic(t); err != nil {
+			return Settings{}, err
+		}
+		if !tok.Allows(t) {
+			return Settings{}, errf(403, "forbidden", "token may not use topic %q", t)
+		}
+	}
 	var colorRules []ColorRule
 	if p.ColorRules != nil {
 		var err error
@@ -457,6 +476,13 @@ func (s *Server) UpdateSettings(ctx context.Context, tok *Token, p SettingsPatch
 				delete(st.TopicPreviews, t)
 			} else {
 				st.TopicPreviews[t] = *v
+			}
+		}
+		for t, v := range p.TopicTitleOnly {
+			if v == nil || !*v {
+				delete(st.TopicTitleOnly, t)
+			} else {
+				st.TopicTitleOnly[t] = true
 			}
 		}
 		if p.SnoozeIntervals != nil {
@@ -508,18 +534,24 @@ func (s *Server) UpdateSettings(ctx context.Context, tok *Token, p SettingsPatch
 		if _, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('display', ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw)); err == nil {
 			if err = githubPauseTransition(ctx, tx, wasGitHubPaused, st.GitHubHooksPaused); err == nil {
-				err = tx.Commit()
+				if err = tx.Commit(); err == nil {
+					// Fire under s.mu so any publish that acquires s.mu afterwards
+					// sees settingsChanged already closed (#1053).
+					s.settingsChanged.fire()
+				}
 			}
 		}
 	}
 	s.mu.Unlock()
 	if err == nil && p.Sound != nil {
 		_, err = s.SetSound(ctx, tok, tok.ID, *p.Sound)
+		if err == nil {
+			s.settingsChanged.fire()
+		}
 	}
 	if err != nil {
 		return Settings{}, err
 	}
-	s.settingsChanged.fire()
 	return s.Settings(ctx, tok)
 }
 
@@ -529,6 +561,11 @@ func (st Settings) previewsOn(topic string) bool {
 		return v
 	}
 	return st.LinkPreviews
+}
+
+// titleOnly reports whether system notifications for topic hide the body.
+func (st Settings) titleOnly(topic string) bool {
+	return topic != "" && st.TopicTitleOnly[topic]
 }
 
 // signal wakes every waiter once per fire: wait returns a channel that

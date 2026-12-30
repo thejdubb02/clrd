@@ -391,6 +391,14 @@ replay:
 				}
 				return errDropped
 			}
+			// Flush any committed settings update before delivering a live event (#1053).
+			select {
+			case <-changed:
+				if err := sendSettings(); err != nil {
+					return err
+				}
+			default:
+			}
 			if e.Notification.Live { // never stored, so outside the seq order: last stays
 				if visible(tok, topics, e.Notification.Topic) {
 					if err := send(rawFor(tok, e), e.Seq); err != nil {
