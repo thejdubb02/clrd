@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.ViewGroup
 import android.webkit.ClientCertRequest
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -22,6 +23,8 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.Toast
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -29,11 +32,15 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
 import java.lang.ref.WeakReference
 
 private const val COOKIE = "clrd_session"
+
+/** Set while the web view may hold something of a server's pages. */
+internal const val KEPT = "admin_web_kept"
 
 /**
  * True when [url] is a page of the server saved as [base]: the same scheme, host and port, no user name in it,
@@ -141,9 +148,13 @@ class AdminActivity : Activity() {
                 safeBrowsingEnabled = false // it asks Google about addresses, and only this server's pages load here
             }
             w.webViewClient = Pages()
+            app.prefs.edit().putBoolean(KEPT, true).apply()
             w.webChromeClient = WebChromeClient() // without one, the page's own "are you sure" boxes answer no
             val jar = CookieManager.getInstance()
             jar.removeAllCookies { // one jar for the whole app: nothing of another server, or of a killed process
+                // It answers later: a screen closed since then has cleaned up, and must not get its cookie back.
+                if (isFinishing || isDestroyed) return@removeAllCookies
+                if (stale()) return@removeAllCookies finish()
                 jar.setCookie(base.toString(), line) { ok ->
                     if (isFinishing || isDestroyed) return@setCookie
                     if (!ok) return@setCookie fail(IOException("no cookie"))
@@ -173,17 +184,24 @@ class AdminActivity : Activity() {
 
     override fun onDestroy() {
         signOut()
-        web?.destroy()
+        dropWeb()
         super.onDestroy()
+    }
+
+    /** Ends the web view and what it is still loading. Not from inside one of its own callbacks. */
+    private fun dropWeb() {
+        val w = web ?: return
+        web = null
+        (w.parent as? ViewGroup)?.removeView(w)
+        w.destroy()
     }
 
     /** Ends the session on the server and takes its cookie out of the web view. A newer screen's cookie is left alone. */
     private fun signOut() {
         val line = session ?: return
         session = null
-        if (showing.get() === this) clear(false)
-        val req = Request.Builder().url(sessionUrl(base)).header("Cookie", line.substringBefore(';')).delete().build()
-        app.io.execute { runCatching { http.newCall(req).execute().close() } }
+        if (showing.get() === this) clear(null)
+        endSession(http, Request.Builder().url(sessionUrl(base)).header("Cookie", line.substringBefore(';')).delete().build())
     }
 
     private inner class Pages : WebViewClient() {
@@ -212,7 +230,13 @@ class AdminActivity : Activity() {
         override fun onReceivedClientCertRequest(v: WebView, r: ClientCertRequest) {
             val (alias, at) = acct.certOffer() ?: return r.ignore()
             if (!r.host.equals(at.first, true) || r.port != at.second) return r.ignore()
-            app.io.execute { acct.certKey(alias)?.let { (k, c) -> r.proceed(k, c) } ?: r.ignore() }
+            app.io.execute {
+                val key = acct.certKey(alias)
+                runOnUiThread { // where the web view wants its answer; by now the screen can be closed or the pick changed
+                    if (key == null || isFinishing || isDestroyed || stale() || acct.certOffer() != alias to at) r.ignore()
+                    else r.proceed(key.first, key.second)
+                }
+            }
         }
 
         override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
@@ -222,23 +246,46 @@ class AdminActivity : Activity() {
     }
 
     companion object {
+        private val main = Handler(Looper.getMainLooper())
+
         /** The screen that is open. One at a time, as all share one cookie jar. */
         @Volatile private var showing = WeakReference<AdminActivity>(null)
 
         /** The switch goes off, or the server or token changes: close the screen and forget what its pages kept. Any thread. */
         fun end(app: App) {
-            if (app.adminWeb) Handler(Looper.getMainLooper()).post {
-                showing.get()?.finish()
-                clear(true)
+            main.post {
+                showing.get()?.apply { finish(); dropWeb() } // first, so nothing it still loads lands in the cleared cache
+                if (app.prefs.getBoolean(KEPT, false)) clear(app)
             }
         }
 
-        private fun clear(all: Boolean) {
-            runCatching { // no WebView on this phone, so nothing kept either
+        /** Takes out the session cookie, and with [app] everything the pages kept, the disk cache too. */
+        private fun clear(app: App?) {
+            runCatching { // a phone can have its WebView missing or turned off; what is kept then goes at the next end
                 CookieManager.getInstance().removeAllCookies(null)
                 WebView.clearClientCertPreferences(null)
-                if (all) WebStorage.getInstance().deleteAllData()
+                if (app == null) return
+                WebStorage.getInstance().deleteAllData()
+                WebView(app).apply { clearCache(true); destroy() } // one cache for the whole app, which only a web view can clear
+                app.prefs.edit().remove(KEPT).apply()
             }
+        }
+
+        /**
+         * Ends a session on the server. Anything but its 204 is tried again, after 5 seconds and then up to 15 minutes
+         * apart, about a day in all, for as long as the app runs. The cookie is never written to a file to go on after that.
+         */
+        private fun endSession(http: OkHttpClient, req: Request, tries: Int = 0) {
+            http.newCall(req).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (tries < 100) main.postDelayed({ endSession(http, req, tries + 1) }, minOf(5_000L shl minOf(tries, 8), 900_000L))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.close()
+                    if (response.code != 204) onFailure(call, IOException())
+                }
+            })
         }
     }
 }

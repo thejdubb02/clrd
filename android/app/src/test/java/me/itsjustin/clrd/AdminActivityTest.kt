@@ -1,12 +1,17 @@
 package me.itsjustin.clrd
 
+import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import android.security.KeyChain
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ClientCertRequest
 import android.webkit.CookieManager
+import android.webkit.RoboCookieManager
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
+import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -34,7 +39,12 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowWebView
 import java.io.IOException
+import java.security.KeyPairGenerator
+import java.security.Principal
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 
 /** Robolectric has no service worker controller of its own. This one remembers the client it was given. */
@@ -50,17 +60,55 @@ class WorkerControllerShadow {
     }
 }
 
+/** A cookie jar that answers removeAllCookies when the test says so, as a real one answers later. */
+@Implements(CookieManager::class)
+class LateJarShadow {
+    companion object {
+        var answer: ValueCallback<Boolean>? = null
+        val jar = object : RoboCookieManager() {
+            override fun removeAllCookies(callback: ValueCallback<Boolean>?) {
+                super.removeAllCookies(null)
+                if (callback != null) answer = callback
+            }
+        }
+
+        @JvmStatic @Implementation fun getInstance(): CookieManager = jar
+    }
+}
+
+/** Counts the times the disk cache, one for the whole app, was cleared, whichever web view did it. */
+@Implements(WebView::class)
+class CacheShadow : ShadowWebView() {
+    @Implementation override fun clearCache(includeDiskFiles: Boolean) { if (includeDiskFiles) cleared++ }
+
+    companion object { var cleared = 0 }
+}
+
+/** Has a key for every alias. */
+@Implements(KeyChain::class)
+class KeyChainShadow {
+    companion object {
+        @JvmStatic @Implementation fun getPrivateKey(c: Context, alias: String): PrivateKey = KeyPairGenerator.getInstance("RSA").generateKeyPair().private
+        @JvmStatic @Implementation fun getCertificateChain(c: Context, alias: String): Array<X509Certificate> = emptyArray()
+    }
+}
+
 /** The admin screens (#1111): which addresses may load, what the session cookie says, and when it ends. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], shadows = [WorkerControllerShadow::class])
+@Config(sdk = [34], shadows = [WorkerControllerShadow::class, CacheShadow::class])
 class AdminActivityTest {
     private val app = ApplicationProvider.getApplicationContext<App>()
     private val server = MockWebServer()
+    @Volatile private var refusals = 0 // how many sign-outs the server answers with an error first
     private var answer = MockResponse().setBody("{}").addHeader("Set-Cookie", "clrd_session=s1; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
 
     @Before fun setUp() {
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) = if (request.method == "POST") answer else MockResponse().setResponseCode(204)
+            override fun dispatch(request: RecordedRequest) = when {
+                request.method == "POST" -> answer
+                refusals-- > 0 -> MockResponse().setResponseCode(503)
+                else -> MockResponse().setResponseCode(204)
+            }
         }
         server.start()
         app.serverUrl = server.url("/").toString()
@@ -128,7 +176,7 @@ class AdminActivityTest {
         return find(a.window.decorView)
     }
     private fun jar(): String? = CookieManager.getInstance().getCookie(app.serverUrl)
-    private fun requests() = generateSequence { server.takeRequest(100, TimeUnit.MILLISECONDS) }.filter { it.path == "/api/v1/session" }.toList()
+    private fun requests() = generateSequence { server.takeRequest(500, TimeUnit.MILLISECONDS) }.filter { it.path == "/api/v1/session" }.toList()
     private fun req(url: String, main: Boolean = true) = object : WebResourceRequest {
         override fun getUrl() = android.net.Uri.parse(url)
         override fun isForMainFrame() = main
@@ -238,5 +286,91 @@ class AdminActivityTest {
         val a = open().get()
         assertTrue(a.isFinishing)
         assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("invalid token"))
+    }
+
+    @Test @Config(shadows = [LateJarShadow::class]) fun closedWhileTheJarEmptiesSetsNoCookie() {
+        val a = open().get()
+        val late = LateJarShadow.answer!!
+        a.finish()
+        late.onReceiveValue(true)
+        assertEnded(a)
+    }
+
+    @Test @Config(shadows = [LateJarShadow::class]) fun changedWhileTheJarEmptiesSetsNoCookie() {
+        val a = open().get()
+        app.account.configGen++
+        LateJarShadow.answer!!.onReceiveValue(true)
+        assertEnded(a)
+    }
+
+    @Test fun refusedSignOutIsTriedAgain() {
+        refusals = 2
+        val a = open().get()
+        a.finish()
+        val sent = mutableListOf<RecordedRequest>()
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (sent.count { it.method == "DELETE" } < 3 && System.nanoTime() < end) {
+            sent += requests()
+            shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+        }
+        assertEquals(List(3) { "clrd_session=s1" }, sent.filter { it.method == "DELETE" }.map { it.getHeader("Cookie") })
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.HOURS)
+        assertEquals(emptyList<RecordedRequest>(), requests()) // the third one worked
+    }
+
+    private class CertAsk(private val at: okhttp3.HttpUrl) : ClientCertRequest() {
+        val said = mutableListOf<String>()
+        private fun say(what: String) { said += if (Looper.myLooper() == Looper.getMainLooper()) what else "$what off the main thread" }
+        override fun getHost() = at.host
+        override fun getPort() = at.port
+        override fun getKeyTypes(): Array<String>? = null
+        override fun getPrincipals(): Array<Principal>? = null
+        override fun proceed(k: PrivateKey?, c: Array<X509Certificate>?) = say("proceed")
+        override fun ignore() = say("ignore")
+        override fun cancel() = say("cancel")
+    }
+
+    @Test @Config(shadows = [KeyChainShadow::class]) fun certificateIsGivenOnTheMainThreadAndNotAfterClosing() {
+        app.account.pickClientCert("mine")
+        val a = open().get()
+        val w = web(a)!!
+        val c = w.webViewClient
+        val first = CertAsk(server.url("/"))
+        c.onReceivedClientCertRequest(w, first)
+        drain()
+        assertEquals(listOf("proceed"), first.said)
+        val late = CertAsk(server.url("/"))
+        c.onReceivedClientCertRequest(w, late)
+        a.finish()
+        drain()
+        assertEquals(listOf("ignore"), late.said)
+    }
+
+    @Test fun removingTheServerClearsTheDiskCache() {
+        val id = app.addAccount(server.url("/").toString(), "tok").id
+        app.show(id)
+        drain()
+        val a = open().get()
+        CacheShadow.cleared = 0
+        app.removeAccount(id)
+        drain()
+        assertTrue(CacheShadow.cleared > 0)
+        assertTrue(a.isFinishing)
+    }
+
+    @Test fun diskCacheIsClearedWithNoScreenOpenAndOnlyWhenOneWas() {
+        CacheShadow.cleared = 0
+        app.adminWeb = false
+        drain()
+        assertEquals(0, CacheShadow.cleared) // never opened: no web view is started for nothing
+        app.adminWeb = true
+        val c = open()
+        c.get().finish()
+        c.pause().stop().destroy()
+        drain()
+        CacheShadow.cleared = 0
+        app.removeAccount(0)
+        drain()
+        assertEquals(1, CacheShadow.cleared)
     }
 }
