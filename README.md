@@ -117,7 +117,7 @@ offline catches up the moment it reconnects.
   or computer. Server-rendered, live over WebSocket, the main actions
   work without JavaScript, Markdown formatting and links, link previews,
   Share and Copy on each card, [select several](docs/web-app.md#select-several-notifications) to copy,
-  snooze or clear them together, a part swipe on a phone that shows a card's buttons, optional stacking by topic, a Ctrl+K command
+  snooze or clear them together, a part swipe on a phone that shows a card's buttons (or a full swipe that acts, if you turn it on), optional stacking by topic, a Ctrl+K command
   palette, a Send box for a quick note to your phone, a sound for new
   notifications (pick one in Settings, silenced ones stay quiet), system
   notifications through Web Push even with the tab closed (off until you
