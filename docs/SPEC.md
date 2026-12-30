@@ -1739,6 +1739,27 @@ failed send (502) or a request over 4000 characters (413) sends the agent back t
 - Android Send accepts up to 20 linked device IDs. Selecting none omits devices and alerts all eligible devices. Device targeting only changes alerts, never access.
 - Inbox screen per the brand board: filter pills by topic, a swipe that reveals round buttons (by default Clear and Snooze to the left, Ack to the right; the settings `swipe_start` and `swipe_end` in section 2.1 choose them, and Settings sets them on the server, read-only for a token that gets 403; a card skips a button it cannot take, like Ack on an acknowledged card or Resolve, which the app has no button for yet) and changes nothing until one is tapped (#161; a "Full swipe acts" setting, off by default, lets a swipe all the way across run the first button, the one nearest the edge), tabs Inbox, Snoozed, Cleared, Settings.
 - Settings: server URL + token (QR scan of a pairing URL later), per-topic mute.
+- Admin screens (#1111): a setting, off by default, that shows the server's own `/app` pages in the
+  platform WebView. It signs in as the desktop app does (section 8.1): the app asks
+  `POST /api/v1/session` itself, without following redirects, and puts that cookie in the WebView for
+  the server's host only, HttpOnly and with no expiry. The token never reaches a page, a URL or a file.
+  There is no JavaScript bridge. The WebView stays on the server's scheme, host and port, and under its
+  path when it has one; other http and https links open in the browser, and anything else goes nowhere. The
+  inbox's service worker does not install there, so the app sees a 401 and closes the screen instead of
+  showing the sign-in page. The
+  session ends (`DELETE /api/v1/session`) and the cookie goes when the screen closes, the switch goes off,
+  the server is switched or removed, or its address or token changes. All of those but closing the screen
+  also clear what the pages kept on the phone, the disk cache too. If the WebView cannot do that then, the
+  app does it before the screen loads its next page.
+  A `DELETE` that gets no 204 is tried again, 5 seconds later and then up to 15 minutes apart, for a day
+  at most, while the app runs. Removing a second or later server stops the tries after the one sent at
+  that moment, as each can offer the server's client certificate. The cookie is never written to a file
+  for this, so the session outlives the screen when the server cannot be reached, until a try gets
+  through; when Android ends the app first, the tries run out, or removing the server stops them; when
+  the server made the session but its answer was lost; and when the server wants a client certificate
+  that went with the removal or change. What is left then ends when the screen signs in again with the
+  same token, as one phone has one such session, or when that session, or the phone it hangs under, is
+  unlinked or its token revoked.
 - `fastlane/metadata/android/` for F-Droid. Reproducible build, no proprietary deps.
 - UnifiedPush distributor support is a later issue, not v0.
 
@@ -1956,6 +1977,7 @@ and no search box.
 | Devices | `client-cert` | Client certificate | certificate, mtls, mutual tls, tls, key | Android: picked from the Android key store, offered only to the server origin (host and port) it was picked for |
 | Devices | `add-agent` | Add an agent | agent, ai, bot, invite, mcp, token | web, admin only |
 | Integrations | `senders` | Senders | sender, rules, bot, agent, allow | both, only where the token may manage senders |
+| Integrations | `admin-web` | Admin screens | admin, web, watch, webhook, template, color, stats | Android, off by default (section 8) |
 | Integrations | `test-send` | Send a test notification | test, curl, publish, try, api | web |
 | Integrations | `webhooks` | Webhooks | webhook, outgoing, callback, post, integration, discord, slack, github | web, admin only. Adding one sits behind "Add a webhook" |
 | Integrations | `templates` | Webhook templates | incoming, template, github, grafana, json | web. Adding one sits behind "Add a template" |

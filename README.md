@@ -140,6 +140,8 @@ offline catches up the moment it reconnects.
   six built-in notification sounds (or the phone's default, or none), kept
   on the server so an agent can set it. Trusts
   certificate authorities you install, for a server on a home-lab CA.
+  An Admin screens switch (off by default) opens the server's own web pages in
+  the app, for watches, webhooks, templates and the other admin settings.
   Settings, About shows the app's and the server's version side by side and
   What's new (from the server, or the app's own copy offline), with a
   dismissible note after the app updates.

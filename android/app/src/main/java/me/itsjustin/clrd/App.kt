@@ -46,6 +46,7 @@ class App : Application() {
     fun show(id: Int) {
         val a = account(id) ?: return
         prefs.edit().putInt("shown_server", id).apply()
+        if (shown.value !== a) AdminActivity.end(this)
         shown.value = a
         synchronized(lookLock) { if (!a.prefs.getBoolean(UNSENT, false)) a.prefs.getString("appearance_server", null)?.let(::look) } // #583
     }
@@ -106,6 +107,7 @@ class App : Application() {
             a.sync?.stop()
             a.sync = null
         }
+        AdminActivity.end(this)
         io.execute {
             if (id == 0) {
                 a.saveServer("", "")
@@ -290,6 +292,14 @@ class App : Application() {
         get() = prefs.getBoolean("send_button", false)
         set(v) = prefs.edit().putBoolean("send_button", v).apply()
 
+    /** The server's own pages in the app, for the admin screens (#1111). Off until a person turns it on. */
+    var adminWeb: Boolean
+        get() = prefs.getBoolean("admin_web", false)
+        set(v) {
+            if (!v) AdminActivity.end(this)
+            prefs.edit().putBoolean("admin_web", v).apply()
+        }
+
     var dropCleared: Boolean
         get() = prefs.getBoolean("drop_cleared", false)
         set(v) = prefs.edit().putBoolean("drop_cleared", v).apply()
@@ -404,7 +414,7 @@ class App : Application() {
         /** The keys in the "clrd" file that belong to the phone, not to account 0's server (#78). "config_gen" is kept so a sign-in number never comes back. */
         val APPEARANCES = setOf("system", "light", "dark")
         const val UNSENT = "appearance_unsent" // per server, in its own file
-        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "send_button", "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
+        val PHONE_KEYS = setOf("stack", "shade_clears", "fast_swipe", "send_button", "admin_web", KEPT, OWED, "drop_cleared", "appearance", "install_seed", "servers", "removing", "next_server_id", "shown_server", "config_gen", "whats_new", "seen_version")
     }
 }
 
