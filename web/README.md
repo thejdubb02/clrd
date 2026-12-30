@@ -99,3 +99,10 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "127.0.0.1:8080/api/v1/notificati
 link, the 401 page leaks nothing, hostile notification fields are escaped, the
 mount beside the ntfy routes, robots.txt names the AI crawlers, the CSP header,
 and no em dash, en dash or ellipsis character anywhere we ship.
+
+The [browser workflow](../.github/workflows/web-e2e.yml) runs
+`web/e2e/screens.mjs` against the real binary with demo data. To refresh the
+project images, run the same script with `SET=readme`, `CLRD_BIN` pointing to
+the built server, and `OUT` pointing to a scratch directory. Copy the three
+inbox and settings captures into `.github/images/` and the social preview
+`og.png` into `assets/`.

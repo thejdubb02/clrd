@@ -24,14 +24,14 @@ body:
     attributes:
       label: Which part
       multiple: true
-      options: [Server, Web inbox, Android app, SDK or GitHub Action, Integration, Docs]
+      options: [Server, Web inbox, Android app, Desktop app, SDK or GitHub Action, Integration, Docs]
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Version or commit
-      description: The commit or image you run, and how (Docker, binary, Android build).
+      description: Include the server version and how you installed it. For app issues, include the app version and your operating system.
   - type: textarea
     id: logs
     attributes:

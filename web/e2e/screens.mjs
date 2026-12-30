@@ -16,6 +16,7 @@ import { AxeBuilder } from '@axe-core/playwright';
 
 const bin = process.env.CLRD_BIN || 'clrd';
 const out = process.env.OUT || 'shots';
+const readme = process.env.SET === 'readme';
 mkdirSync(out, { recursive: true });
 
 const freePort = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -60,14 +61,16 @@ try {
   };
   const send = n => api('/api/v1/notifications', n);
 
-  // Every state, every priority, a reply question, links, and text that does not wrap on its own.
+  // The README renders the usual cards. The full suite also exercises unbroken text.
   await send({ topic: 'home', title: 'Washer done', message: 'Cycle finished at 40 degrees.', priority: 2 });
-  await send({ topic: 'agents', title: 'Merge pull request 212?', message: 'All 48 checks pass. The agent is waiting for your answer.', actions: [{ label: 'Approve', reply: 'yes' }, { label: 'Reject', reply: 'no' }] });
-  await send({ topic: 'backups', title: 'Nightly backup failed', message: 'restic exited 1 after 4m 12s: repository is locked by another process.', priority: 5, tags: ['restic', 'nas'], actions: [{ label: 'Open logs', url: 'https://example.com/logs' }] });
-  await send({ topic: 'infra', title: 'Disk 91% on web-1', message: '/var is filling at 2 GB an hour.', priority: 4, tags: ['disk'] });
-  await send({ topic: 'infra', title: 'Averyveryverylongunbrokentitlethatcomesfromamonitorwithnospacesatall_' + 'x'.repeat(60), message: 'https://example.com/' + 'a'.repeat(120) });
   const acked = await send({ topic: 'infra', title: 'Load high on db-1', message: 'load average 14 for 10 minutes' });
   await api(`/api/v1/notifications/${acked.id}/ack`);
+  await send({ topic: 'infra', title: 'Disk 91% on web-1', message: '/var is filling at 2 GB an hour.', priority: 4, tags: ['disk'] });
+  await send({ topic: 'agents', title: 'Merge pull request 212?', message: 'All 48 checks passed. The agent is waiting for your answer.', priority: 4, actions: [{ label: 'Approve', reply: 'yes' }, { label: 'Reject', reply: 'no' }] });
+  await send({ topic: 'backups', title: 'Nightly backup failed', message: 'restic exited 1 after 4m 12s: repository is locked by another process.', priority: 5, tags: ['restic', 'nas'], actions: [{ label: 'Open logs', url: 'https://example.com/logs' }] });
+  if (!readme) {
+    await send({ topic: 'infra', title: 'Averyveryverylongunbrokentitlethatcomesfromamonitorwithnospacesatall_' + 'x'.repeat(60), message: 'https://example.com/' + 'a'.repeat(120) });
+  }
   const snz = await send({ topic: 'certs', title: 'Certificate renews in 7 days', message: 'clrd.example.com' });
   await api(`/api/v1/notifications/${snz.id}/snooze`, { until: '2031-06-01T14:00:00Z' });
   const dis = await send({ topic: 'home', title: 'Front door open', message: 'Open for 5 minutes.' });
@@ -111,10 +114,9 @@ try {
     ['signin-error', '/app?error=token&name=work+laptop', { signedOut: true }],
   ];
 
-  // SET=readme: only the pictures README shows (#592), the same on every run.
+  // SET=readme: capture the README images and social preview with demo data.
   // The browser clock stands two minutes after the sends, so every card reads
   // the same age.
-  const readme = process.env.SET === 'readme';
   const now = Date.now() + 120000;
   const shots = [
     ['inbox-light', 'light', 'desktop', '/app'],
@@ -131,6 +133,15 @@ try {
     if (act) await act(page);
     await page.screenshot({ path: join(out, `${name}.png`), animations: 'disabled' });
     await ctx.close();
+  }
+
+  if (readme) {
+    // Keep the 1.91:1 share crop small enough to ship inside the server binary.
+    const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 2 / 3, colorScheme: 'light', reducedMotion: 'reduce', locale: 'en-US' });
+    await page.goto(main.base, { waitUntil: 'networkidle' });
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: join(out, 'og.png'), animations: 'disabled' });
+    await page.close();
   }
 
   for (const scheme of readme ? [] : ['light', 'dark']) {

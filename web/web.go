@@ -1647,7 +1647,7 @@ func Handler(api API, baseURL string) http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		page(w, "landing", 200, meta{
 			Title: "clrd: dismiss once, gone everywhere",
-			Desc:  "clrd is a self-hosted notification server. Send an alert with one HTTP call; clear it on any device and it clears on all of them. ntfy compatible, open source.",
+			Desc:  "clrd is an open-source notification server with an Android app and web inbox. Clears sync across linked devices by default. Self-hosted with Go and SQLite.",
 			Path:  "/", Base: base(r),
 		})
 	})

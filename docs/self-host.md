@@ -14,6 +14,9 @@ docker compose up -d
 docker compose logs clrd    # shows the one-time setup link
 ```
 
+Compose builds the image from the checkout. For a loopback-only trial with
+Go, use the [README quick start](../README.md#quick-start).
+
 Or plain Docker:
 
 ```sh
@@ -33,13 +36,15 @@ Or the binary (Go 1.24+, no C compiler needed):
 ```sh
 go run ./server/cmd/pack
 CGO_ENABLED=0 go build -tags packed -trimpath -ldflags="-s -w" -o clrd ./server/cmd/clrd
-./clrd
+CLRD_BASE_URL=https://clrd.example.com CLRD_LISTEN=127.0.0.1:8080 ./clrd
 ```
 
 `pack` stores the docs and web files gzipped, which makes the binary smaller.
 A plain `go build` without it and without `-tags packed` works too.
 
-No settings are needed. The first log line says where the database went.
+Use the HTTPS address served by your proxy as `CLRD_BASE_URL`. The first log
+line shows the database path. Set `CLRD_DB` explicitly to choose where that
+file lives.
 
 ## First run
 

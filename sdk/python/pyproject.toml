@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clrd"
 version = "0.1.0"
-description = "Tiny client for clrd: self-hosted notifications where dismissing on one device clears every device."
+description = "Python client for clrd, a self-hosted notification server with synced alert state."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Justin Willhite" }]

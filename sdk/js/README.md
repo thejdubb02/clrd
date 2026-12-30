@@ -1,7 +1,8 @@
 # clrd for JavaScript
 
 No dependencies. ESM, types included. Node 18+, Deno, Bun. In a browser it only works on pages served by the clrd server itself: the API sends no CORS headers, so other origins are blocked.
-Not on npm yet. Install from a checkout with `npm install ./clrd/sdk/js`; it will be published as `clrd-client` (the `clrd` name on npm belongs to an unrelated project).
+Install `clrd-client` from a checkout with `npm install ./clrd/sdk/js`. The `clrd` name
+on npm belongs to an unrelated project.
 
 ```js
 import { send, resolve, Client } from "clrd-client";

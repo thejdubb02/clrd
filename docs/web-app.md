@@ -3,13 +3,15 @@
 Open `/app` on your clrd server over HTTPS and sign in.
 
 - **Chrome and Edge:** choose Install in the address bar or browser menu.
-- **iPhone and iPad (16.4 or later):** open the inbox in Safari, use Share,
+- **iPhone and iPad (16.4 or later):** clrd uses an installable web inbox on
+  iOS and iPadOS. Open the inbox in Safari, use Share,
   then Add to Home Screen. Open clrd from the new icon to turn on browser
   notifications. [WebKit's platform notes](https://webkit.org/blog/13878/)
 - **Safari on macOS Sonoma or later:** choose File, then Add to Dock.
   [Apple's instructions](https://support.apple.com/104996)
 
-In clrd, go to Settings, Browser notifications, and choose Turn on
+In clrd, go to Settings, then Notifications, then Browser notifications,
+and choose Turn on
 notifications. Allow notifications when the browser asks. Installation and
 notification permission are separate. The inbox still works in a browser tab.
 Web Push uses HTTPS or localhost and the browser's own push service. clrd
