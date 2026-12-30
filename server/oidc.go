@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,10 +58,11 @@ type oidcClient struct {
 }
 
 type oidcDiscovery struct {
-	Issuer                string `json:"issuer"`
-	AuthorizationEndpoint string `json:"authorization_endpoint"`
-	TokenEndpoint         string `json:"token_endpoint"`
-	JWKSURI               string `json:"jwks_uri"`
+	Issuer                            string   `json:"issuer"`
+	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
+	TokenEndpoint                     string   `json:"token_endpoint"`
+	JWKSURI                           string   `json:"jwks_uri"`
+	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
 }
 
 type oidcJWK struct {
@@ -353,17 +355,28 @@ func (c *oidcClient) exchange(ctx context.Context, code, redirectURI, verifier s
 	if err != nil {
 		return "", err
 	}
+	usePost := len(doc.TokenEndpointAuthMethodsSupported) > 0 &&
+		!slices.Contains(doc.TokenEndpointAuthMethodsSupported, "client_secret_basic") &&
+		slices.Contains(doc.TokenEndpointAuthMethodsSupported, "client_secret_post")
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"redirect_uri":  {redirectURI},
-		"client_id":     {c.clientID},
-		"client_secret": {c.clientSecret},
 		"code_verifier": {verifier},
+	}
+	if usePost {
+		form.Set("client_id", c.clientID)
+		form.Set("client_secret", c.clientSecret)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, doc.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
+	}
+	if !usePost {
+		// RFC 6749 section 2.3.1: client_secret_basic encodes id and secret with
+		// application/x-www-form-urlencoded before HTTP Basic base64, and does
+		// not repeat the secret in the form body.
+		req.SetBasicAuth(url.QueryEscape(c.clientID), url.QueryEscape(c.clientSecret))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")

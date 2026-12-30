@@ -44,6 +44,7 @@ type fakeOIDCProvider struct {
 	overrideNonce *string
 	claimName     string
 	claimValue    string
+	postOnlyAuth  bool // true: advertise and require client_secret_post; false (default): require client_secret_basic only
 	lastCode      string
 	lastChallenge string
 	lastNonce     string
@@ -74,12 +75,21 @@ func newFakeOIDCProvider(t *testing.T, clientID, clientSecret string) *fakeOIDCP
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
+		p.mu.Lock()
+		postOnly := p.postOnlyAuth
+		p.mu.Unlock()
+		doc := map[string]any{
 			"issuer":                 p.srv.URL,
 			"authorization_endpoint": p.srv.URL + "/authorize",
 			"token_endpoint":         p.srv.URL + "/token",
 			"jwks_uri":               p.srv.URL + "/jwks",
-		})
+		}
+		if postOnly {
+			doc["token_endpoint_auth_methods_supported"] = []string{"client_secret_post"}
+		} else {
+			doc["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic"}
+		}
+		json.NewEncoder(w).Encode(doc)
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
@@ -141,12 +151,33 @@ func newFakeOIDCProvider(t *testing.T, clientID, clientSecret string) *fakeOIDCP
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if r.FormValue("grant_type") != "authorization_code" ||
-			r.FormValue("client_id") != p.clientID ||
-			r.FormValue("client_secret") != p.clientSecret ||
-			r.FormValue("code") != p.lastCode {
+		if r.FormValue("grant_type") != "authorization_code" || r.FormValue("code") != p.lastCode {
 			http.Error(w, "invalid_grant", 400)
 			return
+		}
+		if p.postOnlyAuth {
+			if _, _, hasBasic := r.BasicAuth(); hasBasic {
+				http.Error(w, "unexpected_basic_auth", 400)
+				return
+			}
+			if r.FormValue("client_id") != p.clientID || r.FormValue("client_secret") != p.clientSecret {
+				http.Error(w, "invalid_client", 401)
+				return
+			}
+		} else {
+			// Default: Basic-only (as Authelia defaults to client_secret_basic).
+			// Reject any form-body secret so credentials are never sent twice.
+			if r.FormValue("client_secret") != "" {
+				http.Error(w, "secret_in_body_not_allowed", 400)
+				return
+			}
+			bu, bp, ok := r.BasicAuth()
+			du, uerr := url.QueryUnescape(bu)
+			dp, perr := url.QueryUnescape(bp)
+			if !ok || uerr != nil || perr != nil || du != p.clientID || dp != p.clientSecret {
+				http.Error(w, "invalid_client", 401)
+				return
+			}
 		}
 		// Verify PKCE S256 verifier matches challenge.
 		sum := sha256.Sum256([]byte(r.FormValue("code_verifier")))
@@ -711,5 +742,56 @@ func TestOIDCCustomClaimKeyRotationSignOutAndExpiry(t *testing.T) {
 	expiredResp.Body.Close()
 	if expiredResp.StatusCode != 401 {
 		t.Fatalf("expired OIDC session: got %d, want 401", expiredResp.StatusCode)
+	}
+}
+
+func TestOIDCTokenEndpointPostFallback(t *testing.T) {
+	// Providers that advertise only client_secret_post still work.
+	const clientID = "clrd-post:id"
+	const clientSecret = "clrd+post/secret=1"
+	prov := newFakeOIDCProvider(t, clientID, clientSecret)
+	prov.postOnlyAuth = true
+
+	s, err := New(Options{
+		DB:               filepath.Join(t.TempDir(), "clrd.db"),
+		Logger:           slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		OIDCIssuer:       prov.srv.URL,
+		OIDCClientID:     clientID,
+		OIDCClientSecret: clientSecret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	admin := mkToken(t, s, "admin", []string{ScopeAdmin}, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	s.opt.BaseURL = srv.URL
+	s.baseSet = true
+
+	call(t, srv, "POST", "/api/v1/users", admin, map[string]any{"name": "alice"})
+
+	jar, _ := cookiejar.New(nil)
+	noRedir := &http.Client{
+		Jar:           jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	r1, err := noRedir.Get(srv.URL + "/api/v1/oidc/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.Body.Close()
+	r2, err := noRedir.Get(r1.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	r3, err := noRedir.Get(r2.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r3.Body.Close()
+	if r3.StatusCode != 303 || r3.Header.Get("Location") != "/app" {
+		t.Fatalf("client_secret_post callback: status=%d loc=%q, want 303 /app", r3.StatusCode, r3.Header.Get("Location"))
 	}
 }
