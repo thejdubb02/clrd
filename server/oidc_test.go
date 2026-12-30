@@ -184,13 +184,13 @@ func (p *fakeOIDCProvider) signIDTokenLocked() string {
 		nonce = *p.overrideNonce
 	}
 	claims := map[string]any{
-		"iss":        iss,
-		"sub":        "sub-" + p.claimValue,
-		"aud":        aud,
-		"exp":        exp,
-		"iat":        time.Now().Unix(),
-		"nonce":      nonce,
-		p.claimName:  p.claimValue,
+		"iss":       iss,
+		"sub":       "sub-" + p.claimValue,
+		"aud":       aud,
+		"exp":       exp,
+		"iat":       time.Now().Unix(),
+		"nonce":     nonce,
+		p.claimName: p.claimValue,
 	}
 	if p.overrideAzp != "" {
 		claims["azp"] = p.overrideAzp

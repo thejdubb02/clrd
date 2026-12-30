@@ -47,13 +47,13 @@ type oidcClient struct {
 	allowHTTP    bool // true only when issuer is http on loopback
 	http         *http.Client
 
-	mu            sync.Mutex
-	doc           *oidcDiscovery
-	docAt         time.Time
-	keys          []oidcJWK
-	keysAt        time.Time
-	refreshLimit  *limiter
-	flows         map[string]oidcFlow
+	mu           sync.Mutex
+	doc          *oidcDiscovery
+	docAt        time.Time
+	keys         []oidcJWK
+	keysAt       time.Time
+	refreshLimit *limiter
+	flows        map[string]oidcFlow
 }
 
 type oidcDiscovery struct {
